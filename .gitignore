@@ -1,0 +1,10 @@
+bin/
+obj/
+artifacts/
+test-results/
+dist/
+.vs/
+*.user
+__pycache__/
+*.pyc
+.venv*/

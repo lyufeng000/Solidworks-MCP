@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "solidworks": {
+      "command": "C:\\Program Files\\dotnet\\dotnet.exe",
+      "args": ["F:\\Code\\Project\\Solidworks MCP\\artifacts\\server\\SolidworksMcp.dll"],
+      "env": {
+        "SW_INSTALL_DIR": "C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS"
+      }
+    }
+  }
+}

@@ -1,0 +1,651 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using SolidWorks.Interop.sldworks;
+using SolidWorks.Interop.swconst;
+
+namespace SolidworksMcp;
+
+public sealed partial class SwWorker
+{
+    static double Mm(double value) { if (!double.IsFinite(value)) throw new ArgumentException("尺寸必须是有限数。"); return value / 1000; }
+    static double Positive(double value) { if (value <= 0) throw new ArgumentException("尺寸必须大于零。"); return Mm(value); }
+    static void Need(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); }
+    static T Required<T>(object? o, string action) where T : class => o as T ?? throw new InvalidOperationException(action + " 未返回有效对象。请检查选择、约束和文档状态。");
+    static string Absolute(string path)
+    {
+        if (!Path.IsPathFullyQualified(path)) throw new ArgumentException("必须提供绝对路径。");
+        return Path.GetFullPath(path);
+    }
+
+    public object NewDocument(string kind, string? template)
+    {
+        int type = kind switch { "part" => 1, "assembly" => 2, "drawing" => 3, _ => throw new ArgumentException("kind=part/assembly/drawing") };
+        template = string.IsNullOrEmpty(template) ? App.GetDocumentTemplate(type, "", 0, 0, 0) : Absolute(template);
+        Need(!string.IsNullOrEmpty(template) && File.Exists(template), "未找到有效文档模板，请提供 template 绝对路径。");
+        var doc = Required<IModelDoc2>(App.NewDocument(template, 0, 0, 0), "新建文档");
+        ownedDocuments.Add(Ref(doc)); return DocInfo(doc);
+    }
+
+    public object OpenDocument(string path, bool readOnly)
+    {
+        path = Absolute(path); Need(File.Exists(path), "文件不存在。");
+        var old = App.GetOpenDocumentByName(path) as IModelDoc2;
+        if (old != null) return new { reused = true, document = DocInfo(old) };
+
+        int currentPid = Volatile.Read(ref connectedProcessId);
+        var winMap = InspectSwProcesses(currentPid);
+        var instances = DiscoverRotInstances(winMap, null);
+        foreach (var inst in instances.Where(i => i.Sw != null && i.ProcessId != currentPid))
+        {
+            IModelDoc2? otherDoc = null;
+            try { otherDoc = inst.Sw!.GetOpenDocumentByName(path) as IModelDoc2; }
+            catch (System.Runtime.InteropServices.COMException) { }
+            if (otherDoc == null && inst.DocumentPaths.Any(p =>
+                {
+                    try { return !string.IsNullOrEmpty(p) && string.Equals(Path.GetFullPath(p), path, StringComparison.OrdinalIgnoreCase); }
+                    catch { return false; }
+                }))
+            {
+                try
+                {
+                    otherDoc = Items(inst.Sw!.GetDocuments()).OfType<IModelDoc2>().FirstOrDefault(doc =>
+                    {
+                        var dp = doc.GetPathName();
+                        return !string.IsNullOrEmpty(dp) && string.Equals(Path.GetFullPath(dp), path, StringComparison.OrdinalIgnoreCase);
+                    });
+                }
+                catch (System.Runtime.InteropServices.COMException) { }
+            }
+            if (otherDoc != null)
+            {
+                bool canAutoSwitch = Items(App.GetDocuments()).Length == 0 && ownedDocuments.Count == 0 && sessionOpenedDocuments.Count == 0;
+                if (canAutoSwitch)
+                {
+                    ResetSessionState();
+                    app = inst.Sw;
+                    launchedBySession = false;
+                    Volatile.Write(ref connectedProcessId, inst.ProcessId);
+                    return new { reused = true, switchedInstance = true, processId = inst.ProcessId, document = DocInfo(otherDoc) };
+                }
+                throw new InvalidOperationException($"文件已在另一个 SOLIDWORKS 实例（PID={inst.ProcessId}）中打开；直接重开会导致只读锁定。请调用 sw_connect(processId={inst.ProcessId}) 切换到该实例协同操作。");
+            }
+        }
+
+        int kind = Path.GetExtension(path).ToLowerInvariant() switch { ".sldprt" => 1, ".sldasm" => 2, ".slddrw" => 3, _ => throw new ArgumentException("直接打开支持 SLDPRT/SLDASM/SLDDRW；中性格式请检索 LoadFile4 导入 API。") };
+        int errors = 0, warnings = 0;
+        var doc = Required<IModelDoc2>(App.OpenDoc6(path, kind, 1 | (readOnly ? 2 : 0), "", ref errors, ref warnings), "打开文档");
+        sessionOpenedDocuments.Add(Ref(doc));
+        return new { document = DocInfo(doc), errors, warnings };
+    }
+
+    public object Activate(string document)
+    {
+        var d = Document(document, false); int err = 0;
+        App.ActivateDoc3(d.GetTitle(), false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref err);
+        Document(document); return new { document = DocInfo(d), error = err,
+            needsRebuild = err == (int)swActivateDocError_e.swDocNeedsRebuildWarning,
+            rebuildPolicy = "deferred_to_validation" };
+    }
+
+    public object Close(string document, bool discardChanges, bool releaseProcess = false)
+    {
+        var d = Document(document, false);
+        Need(discardChanges || !d.GetSaveFlag(), "文档有未保存更改。先保存；若确实要丢弃，请显式指定 discardChanges=true。");
+        string title = d.GetTitle(); App.CloseDoc(title);
+        Need(!Items(App.GetDocuments()).Any(o => Same(o, d)), "SOLIDWORKS 未关闭目标文档。");
+        var stale = owners.Where(p => p.Value == document).Select(p => p.Key).ToHashSet(); stale.Add(document);
+        var comRefs = new List<object>();
+        foreach (var id in stale)
+        {
+            if (objects.TryGetValue(id, out var obj) && Marshal.IsComObject(obj)) comRefs.Add(obj);
+            objects.Remove(id);
+            owners.Remove(id);
+        }
+        foreach (var key in identities.Where(x => stale.Contains(x.Value)).Select(x => x.Key).ToArray()) identities.Remove(key);
+        ownedDocuments.Remove(document);
+        sessionOpenedDocuments.Remove(document);
+        foreach (var comObj in comRefs.Distinct(ReferenceEqualityComparer.Instance))
+        {
+            try { Marshal.FinalReleaseComObject(comObj); } catch { }
+        }
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        int remainingDocuments = Items(App.GetDocuments()).Length;
+        bool processReleased = false;
+        int releasedPid = 0;
+        if (releaseProcess && remainingDocuments == 0 && app != null)
+        {
+            var swApp = app;
+            if (Interlocked.CompareExchange(ref eventSoundsSuppressed, 0, 1) == 1)
+            {
+                try { swApp.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swEnableSoundsForSolidWorksEvents, true); }
+                catch { }
+            }
+            releasedPid = Volatile.Read(ref connectedProcessId);
+            try { swApp.ExitApp(); } catch { }
+            app = null;
+            launchedBySession = false;
+            Volatile.Write(ref connectedProcessId, 0);
+            ResetSessionState();
+            try { Marshal.FinalReleaseComObject(swApp); } catch { }
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            if (releasedPid > 0)
+            {
+                try
+                {
+                    using var proc = System.Diagnostics.Process.GetProcessById(releasedPid);
+                    if (!proc.WaitForExit(3000)) { proc.Kill(); proc.WaitForExit(2000); }
+                }
+                catch { }
+            }
+            processReleased = true;
+        }
+        return new { closed = true, title, remainingDocuments, processReleased, releasedProcessId = processReleased ? releasedPid : (int?)null };
+    }
+
+    public object Save(string document, string path, bool overwrite, bool precise = true)
+    {
+        var d = Document(document);
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            var currentPath = d.GetPathName();
+            Need(!string.IsNullOrWhiteSpace(currentPath), "新建文档尚未保存过，必须提供保存绝对路径 path。");
+            path = Absolute(currentPath);
+        }
+        else
+        {
+            path = Absolute(path);
+        }
+        if(TwistText(d).Length>0)
+        {d.ForceRebuild3(false);var checks=CheckTwistContracts(d);Need(checks.All(x=>x.Valid),"扭转输入失效，拒绝保存："+string.Join("；",checks.Where(x=>!x.Valid).Select(x=>x.Error)));}
+        if (GContractText(d).Length > 0)
+        {
+            d.ForceRebuild3(false);
+            var contracts = CheckAnalyticContracts(d);
+            Need(contracts.All(c => c.Valid), "解析导引输入/依赖失效，拒绝保存：" + string.Join("；", contracts.Where(c => !c.Valid).Select(c => c.Error)));
+        }
+        Need(overwrite || !File.Exists(path), "目标文件已存在；覆盖必须指定 overwrite=true。");
+        Need(Directory.Exists(Path.GetDirectoryName(path)), "目标目录不存在，请先创建。");
+        var extension = Path.GetExtension(path).ToLowerInvariant();
+        var supported = new[] { ".sldprt", ".sldasm", ".slddrw", ".step", ".stp", ".iges", ".igs", ".x_t", ".x_b", ".stl", ".pdf", ".dxf", ".dwg" };
+        Need(supported.Contains(extension), "未支持的输出格式。");
+        if (extension.StartsWith(".sld")) Need(extension == new[] { "", ".sldprt", ".sldasm", ".slddrw" }[d.GetType()], "原生文件扩展名与文档类型不一致。");
+        if (precise && (extension is ".step" or ".stp") && d is IPartDoc part)
+        {
+            var allBodies = Items(part.GetBodies2(-1, false)).Cast<IBody2>().ToArray();
+            if (allBodies.Length > 0 && allBodies.All(b => b.GetType() == 0) && allBodies.Any(NeedsRefinement)
+                && !allBodies.All(b => PolynomialBoundaryVolume(b) != null))
+                return SaveRefinedStep(d, allBodies, path);
+        }
+        var docPath = d.GetPathName();
+        bool isInPlaceNative = extension.StartsWith(".sld")
+            && !string.IsNullOrWhiteSpace(docPath)
+            && string.Equals(Absolute(docPath), path, StringComparison.OrdinalIgnoreCase);
+        if (!isInPlaceNative) d.ClearSelection2(true);
+        int e = 0, w = 0;
+        bool ok = isInPlaceNative
+            ? d.Save3((int)swSaveAsOptions_e.swSaveAsOptions_Silent, ref e, ref w)
+            : d.Extension.SaveAs(path, 0, 1, null, ref e, ref w);
+        Need(ok && e == 0 && File.Exists(path) && new FileInfo(path).Length > 0, $"保存失败：ok={ok}, errors={e}, warnings={w}。");
+        return new { path, bytes = new FileInfo(path).Length, errors = e, warnings = w, inPlace = isInPlaceNative,
+            precision = new { applied = false, method = isInPlaceNative ? "in_place_save3" : "native_export", requested = precise }, document = DocInfo(d) };
+    }
+
+    IEnumerable<IFeature> Features(IModelDoc2 d)
+    {
+        var seen = new HashSet<string>();
+        IEnumerable<IFeature> Walk(IFeature? f, bool sub)
+        {
+            for (; f != null; f = (sub ? f.GetNextSubFeature() : f.GetNextFeature()) as IFeature)
+            {
+                if (!seen.Add(Ref(f, Ref(d)))) continue;
+                if (seen.Count > 10000) throw new InvalidOperationException("特征树超过 10000 个节点，请使用底层 API 分段读取。");
+                yield return f;
+                foreach (var child in Walk(f.GetFirstSubFeature() as IFeature, true)) yield return child;
+            }
+        }
+        return Walk(d.FirstFeature() as IFeature, false);
+    }
+
+    public object FeatureTree(string document)
+    {
+        var d = Document(document, false);
+        return Features(d).Select(f =>
+        {
+            bool warning; var error = f.GetErrorCode2(out warning);
+            var dims = new List<object>();
+            for (var display = f.GetFirstDisplayDimension() as IDisplayDimension; display != null; display = f.GetNextDisplayDimension(display) as IDisplayDimension)
+            {
+                var dim = display.GetDimension2(0) as IDimension;
+                if (dim != null) dims.Add(new { handle = Ref(dim, document), name = dim.FullName, localName = LocalDimensionName(dim), systemValue = dim.SystemValue, type = dim.GetType(), unit = "SI: m/rad" });
+            }
+            var sketch = f.GetSpecificFeature2() as ISketch;
+            return new { handle = Ref(f, document), name = f.Name, type = f.GetTypeName2(), error, warning, sketchStatus = sketch?.GetConstrainedStatus(), dimensions = dims };
+        }).ToArray();
+    }
+
+    static object DescribeDisplayDimension(IDisplayDimension dd)
+    {
+        var dim = dd.GetDimension2(0) as IDimension;
+        return new
+        {
+            kind = "displayDimension",
+            displayType = dd.Type2,
+            name = dim?.FullName,
+            localName = dim != null ? LocalDimensionName(dim) : null,
+            systemValue = dim?.SystemValue
+        };
+    }
+
+    public object Select(string document, string[]? references, int mark, bool append, bool readOnly = false)
+    {
+        if (readOnly)
+        {
+            var dRead = Document(document, false);
+            var selMgr = (ISelectionMgr)dRead.SelectionManager;
+            int queryMark = mark == 0 ? -1 : mark;
+            int count = selMgr.GetSelectedObjectCount2(queryMark);
+            var items = new List<object>(count);
+            for (int i = 1; i <= count; i++)
+            {
+                int typeCode = selMgr.GetSelectedObjectType3(i, queryMark);
+                string? typeName = Enum.GetName(typeof(swSelectType_e), typeCode);
+                int itemMark = selMgr.GetSelectedObjectMark(i);
+                var pt = selMgr.GetSelectionPoint2(i, queryMark) as double[];
+                double[]? clickPointMm = pt is { Length: >= 3 } ? [pt[0] * 1000, pt[1] * 1000, pt[2] * 1000] : null;
+                var obj = selMgr.GetSelectedObject6(i, queryMark);
+                var comp = selMgr.GetSelectedObjectsComponent3(i, queryMark) as IComponent2;
+                object? summary = obj switch
+                {
+                    IFace2 f => (object?)new { kind = "face", areaMm2 = f.GetArea() * 1e6, normal = Pack(f.Normal), approximateBoxMm = (f.GetBox() as double[])?.Select(v => v * 1000).ToArray() },
+                    IEdge edge => (object?)new { kind = "edge", startMm = Point(edge.GetStartVertex()), endMm = Point(edge.GetEndVertex()) },
+                    IVertex v => (object?)new { kind = "vertex", pointMm = Point(v) },
+                    IFeature feat => (object?)new { kind = "feature", name = feat.Name, featureType = feat.GetTypeName2() },
+                    ISketchSegment seg => (object?)new { kind = "sketchSegment", segmentType = seg.GetType(), construction = seg.ConstructionGeometry, lengthMm = seg.GetLength() * 1000 },
+                    ISketchPoint sp => (object?)new { kind = "sketchPoint", pointMm = new[] { sp.X * 1000, sp.Y * 1000, sp.Z * 1000 } },
+                    IDisplayDimension dd => (object?)DescribeDisplayDimension(dd),
+                    IDimension dim => (object?)new { kind = "dimension", name = dim.FullName, localName = LocalDimensionName(dim), systemValue = dim.SystemValue },
+                    IComponent2 c => (object?)new { kind = "component", name = c.Name2, path = c.GetPathName() },
+                    IBody2 b => (object?)new { kind = "body", name = b.Name, solid = b.GetType() == 0 },
+                    _ => null
+                };
+                items.Add(new
+                {
+                    index = i,
+                    selectType = typeCode,
+                    selectTypeName = typeName,
+                    mark = itemMark,
+                    clickPointMm,
+                    entity = Pack(obj, document),
+                    component = comp != null ? new { handle = Ref(comp, document), name = comp.Name2, path = comp.GetPathName() } : null,
+                    summary
+                });
+            }
+            return new { readOnly = true, count, mark = queryMark, items };
+        }
+
+        references ??= [];
+        var d = Document(document); if (!append) d.ClearSelection2(true);
+        var selection = (ISelectionMgr)d.SelectionManager;
+        var data = selection.CreateSelectData(); data.Mark = mark;
+        foreach (var id in references)
+        {
+            if (owners[id] != null && owners[id] != document) throw new ArgumentException("选择对象属于其他文档；装配实体请先转换为装配上下文。");
+            var obj = Resolve(id);
+            bool ok = obj switch
+            {
+                ISketchSegment s => s.Select4(true, data), ISketchPoint p => p.Select4(true, data),
+                IEntity e => e.Select4(true, data), IComponent2 c => c.Select4(true, data, false),
+                IFeature f => f.Select2(true, mark), _ => throw new ArgumentException($"对象 {id} 不可通过该工具选择。")
+            };
+            Need(ok, $"选择 {id} 失败。");
+        }
+        return new { count = selection.GetSelectedObjectCount2(-1), mark };
+    }
+
+    public object Persistent(string document, string handle)
+    {
+        var d = Document(document, false); var obj = Resolve(handle);
+        Need(owners[handle] is null || owners[handle] == document, "对象属于其他文档。");
+        var bytes = d.Extension.GetPersistReference3(obj) as byte[];
+        Need(bytes is { Length: > 0 }, "此对象不支持持久引用。");
+        return new { base64 = Convert.ToBase64String(bytes!), documentPath = d.GetPathName(), handle };
+    }
+
+    public object ResolvePersistent(string document, string base64)
+    {
+        var d = Document(document, false); int error;
+        var obj = d.Extension.GetObjectByPersistReference3(Convert.FromBase64String(base64), out error);
+        Need(error == 0 && obj != null, $"持久引用无法解析，error={error}；拓扑可能已变化，请重新查询。");
+        return new { entity = Pack(obj, document), error };
+    }
+
+    public object SketchBegin(string document, string? support, int planeIndex)
+    {
+        var d = Document(document); Need(d.SketchManager.ActiveSketch == null, "已有草图处于编辑状态。");
+        if (support == null)
+        {
+            Need(planeIndex is >= 0 and <= 2, "planeIndex=0/1/2，对应默认前三个基准面；请用特征树核实。");
+            var planes = Features(d).Where(f => f.GetTypeName2() == "RefPlane").Take(3).ToArray();
+            Need(planes.Length > planeIndex, "未找到目标基准面。"); support = Ref(planes[planeIndex], document);
+        }
+        Select(document, [support], 0, false);
+        d.SketchManager.InsertSketch(true);
+        var s = Required<ISketch>(d.SketchManager.ActiveSketch, "进入草图");
+        return new { sketch = Pack(s, document), feature = Pack(Required<IFeature>(s, "草图特征"), document), coordinates = "草图局部坐标，输入单位 mm；非默认平面需查询 ModelToSketchTransform。" };
+    }
+
+    public object SketchEntities(string document, JsonElement entities)
+    {
+        var d = Document(document); var sm = d.SketchManager;
+        Need(sm.ActiveSketch != null, "请先进入草图。");
+        Need(entities.ValueKind == JsonValueKind.Array && entities.GetArrayLength() is > 0 and <= 1000, "entities 必须是 1..1000 个对象的数组。");
+        // 在创建任何几何之前完成输入验证，避免语法错误造成半个草图。
+        var parsed = entities.EnumerateArray().Select(e =>
+        {
+            var kind = e.GetProperty("kind").GetString()!;
+            double[] Point(string name)
+            {
+                var a = e.GetProperty(name).EnumerateArray().Select(v => Mm(v.GetDouble())).ToArray();
+                Need(a.Length is 2 or 3, "点必须为 [x,y] 或 [x,y,z]。"); return a.Length == 2 ? [a[0], a[1], 0] : a;
+            }
+            return kind switch
+            {
+                "line" or "rectangle" or "centerline" => (kind, a: Point("start"), b: Point("end"), c: Array.Empty<double>(), r: 0d),
+                "circle" => (kind, a: Point("center"), b: Array.Empty<double>(), c: Array.Empty<double>(), r: Positive(e.GetProperty("radiusMm").GetDouble())),
+                "arc" => (kind, a: Point("center"), b: Point("start"), c: Point("end"), r: e.TryGetProperty("clockwise", out var cw) && cw.GetBoolean() ? -1d : 1d),
+                _ => throw new ArgumentException("kind 支持 line/centerline/rectangle/circle/arc；样条等通过 API 调用。")
+            };
+        }).ToArray();
+        var result = new List<object>(); bool old = sm.AddToDB; sm.AddToDB = false;
+        try
+        {
+            foreach (var (kind, a, b, c, r) in parsed)
+            {
+                object? value = kind switch
+                {
+                    "line" => sm.CreateLine(a[0], a[1], a[2], b[0], b[1], b[2]),
+                    "centerline" => sm.CreateCenterLine(a[0], a[1], a[2], b[0], b[1], b[2]),
+                    "rectangle" => sm.CreateCornerRectangle(a[0], a[1], a[2], b[0], b[1], b[2]),
+                    "circle" => sm.CreateCircleByRadius(a[0], a[1], a[2], r),
+                    "arc" => sm.CreateArc(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], (short)r),
+                    _ => null
+                };
+                Need(value != null, $"{kind} 创建失败。之前成功的元素仍保留，请读取草图后处理。");
+                result.Add(new { kind, objects = Pack(value, document) });
+            }
+        }
+        finally { sm.AddToDB = old; }
+        return new { entities = result, constrainedStatus = sm.ActiveSketch!.GetConstrainedStatus() };
+    }
+
+    public object SketchEnd(string document)
+    {
+        var d = Document(document); var s = Required<ISketch>(d.SketchManager.ActiveSketch, "当前草图");
+        var f = Required<IFeature>(s, "草图特征"); int status = s.GetConstrainedStatus(); d.SketchManager.InsertSketch(true);
+        return new { feature = Pack(f, document), constrainedStatus = status };
+    }
+
+    public object Relation(string document, string[] entities, string relation)
+    {
+        var d = Document(document); Need(d.SketchManager.ActiveSketch != null, "需要编辑中的草图。");
+        if (relation == "sgVERTPOINTS2D") relation = "sgVERTICALPOINTS2D"; // 兼容旧工具拼写；SW 不识别旧字符串且会静默忽略。
+        var allowed = new[] { "sgCOINCIDENT", "sgATPIERCE", "sgHORIZONTAL2D", "sgVERTICAL2D", "sgHORIZONTALPOINTS2D", "sgVERTICALPOINTS2D", "sgPARALLEL", "sgPERPENDICULAR", "sgTANGENT", "sgCONCENTRIC", "sgSAMELENGTH", "sgSYMMETRIC", "sgFIXED" };
+        Need(allowed.Contains(relation), "不支持的关系标识；通过 API 获取 RelationManager 可扩展其他关系。");
+        Select(document, entities, 0, false); d.SketchAddConstraints(relation); d.ClearSelection2(true);
+        return new { relation, constrainedStatus = d.SketchManager.ActiveSketch!.GetConstrainedStatus(), note = "请检查约束状态和几何；返回状态不单独证明关系创建成功。" };
+    }
+
+    public object DimensionAdd(string document, string[] entities, int dimensionType, double[] positionMm, double value, string unit)
+    {
+        var d = Document(document); Need(positionMm.Length == 3, "positionMm 需要三个坐标。");
+        double si = Unit(value, unit); Select(document, entities, 0, false);
+        bool old = App.GetUserPreferenceToggle((int)swUserPreferenceToggle_e.swInputDimValOnCreate);
+        try
+        {
+            App.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swInputDimValOnCreate, false);
+            int error = 0;
+            var display = Required<IDisplayDimension>(dimensionType < 0 ? d.AddDimension2(Mm(positionMm[0]), Mm(positionMm[1]), Mm(positionMm[2]))
+                : d.Extension.AddSpecificDimension(Mm(positionMm[0]), Mm(positionMm[1]), Mm(positionMm[2]), dimensionType, ref error), "创建尺寸");
+            Need(error == 0, $"创建尺寸错误码 {error}。");
+            var dim = Required<IDimension>(display.GetDimension2(0), "获取尺寸");
+            CheckDimensionUnit(dim, unit);
+            int result = dim.SetSystemValue3(si, (int)swSetValueInConfiguration_e.swSetValue_InThisConfiguration, null);
+            Need(result == 0 && Math.Abs(dim.SystemValue - si) <= 1e-9, $"尺寸写入/读回不一致，status={result}。");
+            return new { dimension = Pack(dim, document), name = dim.FullName, localName = LocalDimensionName(dim), systemValue = dim.SystemValue, unit, requested = value, displayType = display.Type2 };
+        }
+        finally { App.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swInputDimValOnCreate, old); d.ClearSelection2(true); }
+    }
+
+    static double Unit(double value, string unit) => unit switch { "mm" => Mm(value), "m" or "rad" when double.IsFinite(value) => value, "deg" when double.IsFinite(value) => value * Math.PI / 180, _ => throw new ArgumentException("unit=mm/m/rad/deg，值必须有限。") };
+    static void CheckDimensionUnit(IDimension dim, string unit)
+    {
+        int type = dim.GetType();
+        Need((type == 0 && unit is "mm" or "m") || (type == 1 && unit is "deg" or "rad"), "单位与尺寸类型不匹配。线性尺寸用 mm/m，角度尺寸用 deg/rad。");
+    }
+
+    static string LocalDimensionName(IDimension dimension)
+    {
+        string full = dimension.FullName;
+        int separator = full.LastIndexOf('@');
+        return separator > full.IndexOf('@') ? full[..separator] : full;
+    }
+
+    public object DimensionSet(string document, string name, double value, string unit)
+    {
+        var d = Document(document); var dim = Required<IDimension>(d.Parameter(name), "查找尺寸");
+        CheckDimensionUnit(dim, unit);
+        double si = Unit(value, unit); int result = dim.SetSystemValue3(si, 1, null); d.EditRebuild3();
+        Need(result == 0 && Math.Abs(dim.SystemValue - si) <= 1e-9, $"尺寸修改失败或被方程覆盖，status={result}。");
+        return new { name, systemValue = dim.SystemValue, validation = Validate(document) };
+    }
+
+    public object FullyDefine(string document, string? datum = null, int relationMask = 0)
+    {
+        var d = Document(document); var sm = d.SketchManager; Need(sm.ActiveSketch != null, "需要编辑中的草图。");
+        Need(relationMask is >= 0 and <= 1023, "relationMask 必须是 swSketchFullyDefineRelationType_e 的位掩码。");
+        object? origin = datum == null ? null : Resolve(datum);
+        if (origin == null)
+        {
+            var originSketch = Features(d).FirstOrDefault(f => f.GetTypeName2() == "OriginProfileFeature")?.GetSpecificFeature2() as ISketch;
+            origin = Items(originSketch?.GetSketchPoints2()).FirstOrDefault();
+        }
+        Need(origin != null, "未找到原点，请通过 datum 指定尺寸基准实体句柄。");
+        d.ClearSelection2(true);
+        int result = sm.FullyDefineSketch(true, relationMask != 0, relationMask, true, 1, origin, 1, origin, 0, 0);
+        return new { apiStatus = result, constrainedStatus = sm.ActiveSketch!.GetConstrainedStatus(), note = "以明确基准补齐尺寸；API 返回码未定义，以实际约束状态为准。设计意图需核对尺寸、关系及读回。" };
+    }
+
+    public object Extrude(string document, string sketch, double depthMm, bool cut, string endCondition, bool reverse, string? name)
+    {
+        var d = Document(document); Need(d.SketchManager.ActiveSketch == null, "先结束草图再拉伸。");
+        double depth = Positive(depthMm); int end = endCondition switch { "blind" => 0, "through_all" when cut => 1, "mid_plane" => 6, _ => throw new ArgumentException("endCondition=blind/mid_plane；切除另支持 through_all。") };
+        Select(document, [sketch], 0, false);
+        IFeature f = Required<IFeature>(cut
+            ? d.FeatureManager.FeatureCut4(true, false, reverse, end, 0, depth, 0, false, false, false, false, 0, 0, false, false, false, false, false, true, true, false, false, false, 0, 0, false, false)
+            : d.FeatureManager.FeatureExtrusion3(true, false, reverse, end, 0, depth, 0, false, false, false, false, 0, 0, false, false, false, false, true, true, true, 0, 0, false), "拉伸");
+        if (!string.IsNullOrWhiteSpace(name)) f.Name = name;
+        d.ClearSelection2(true); return new { feature = Pack(f, document), name = f.Name, validation = Validate(document) };
+    }
+
+    public object Geometry(string document, string kind, int offset, int limit)
+    {
+        var d = Document(document, false); Need(d is IPartDoc, "sw_geometry 用于零件；装配零件通过 component/model 及对应实体 API 查询。");
+        Need(offset >= 0 && limit is > 0 and <= 200, "offset >= 0，limit 1..200。");
+        var bodies = Items(((IPartDoc)d).GetBodies2(-1, false)).Cast<IBody2>().ToArray();
+        var rows = new List<object>();
+        foreach (var body in bodies)
+        {
+            if (kind == "bodies") rows.Add(new { handle = Ref(body, document), name = body.Name, solid = body.GetType() == 0, exactBoxMm = ExactBox(body), faces = Items(body.GetFaces()).Length, edges = Items(body.GetEdges()).Length });
+            else if (kind == "faces") foreach (IFace2 f in Items(body.GetFaces())) rows.Add(new { handle = Ref(f, document), areaMm2 = f.GetArea() * 1e6, normal = Pack(f.Normal), approximateBoxMm = (f.GetBox() as double[])?.Select(v => v * 1000), surface = Pack(f.GetSurface(), document) });
+            else if (kind == "edges") foreach (IEdge e in Items(body.GetEdges())) rows.Add(new { handle = Ref(e, document), startMm = Point(e.GetStartVertex()), endMm = Point(e.GetEndVertex()), curve = Pack(e.GetCurve(), document) });
+            else throw new ArgumentException("kind=bodies/faces/edges。");
+        }
+        return new { total = rows.Count, offset, items = rows.Skip(offset).Take(limit), lengthUnit = "mm" };
+    }
+    static double[]? Point(object? vertex) => (vertex as IVertex)?.GetPoint() is double[] a ? a.Select(v => v * 1000).ToArray() : null;
+    static double[] ExactBox(IBody2 b)
+    {
+        var r = new double[6];
+        for (int i = 0; i < 6; i++)
+        {
+            var a = new double[3]; a[i % 3] = i < 3 ? -1 : 1;
+            Need(b.GetExtremePoint(a[0], a[1], a[2], out double x, out double y, out double z), "极值包围盒查询失败。");
+            r[i] = new[] { x, y, z }[i % 3] * 1000;
+        }
+        return r;
+    }
+
+    public object Validate(string document, bool precise = true)
+    {
+        var d = Document(document); bool rebuild = d.ForceRebuild3(false);
+        var features = Features(d).ToArray();
+        var analyticGuided = CheckAnalyticContracts(d);
+        var polynomialTwist = CheckTwistContracts(d);
+        var problems = features.Select(f => { bool warning; int error = f.GetErrorCode2(out warning); return new { name = f.Name, type = f.GetTypeName2(), error, warning }; }).Where(x => x.error != 0)
+            .Concat(analyticGuided.Where(c => !c.Valid).Select(c => new { name = c.Name + ": " + c.Error, type = "AnalyticGuidedContract", error = -1, warning = false }))
+            .Concat(polynomialTwist.Where(c=>!c.Valid).Select(c=>new { name=c.Name+": "+c.Error,type="PolynomialTwistContract",error=-1,warning=false})).ToArray();
+        rebuild &= analyticGuided.All(c => c.Valid)&&polynomialTwist.All(c=>c.Valid);
+        var sketches = features.Where(f => f.GetTypeName2() is "ProfileFeature" or "3DProfileFeature")
+            .Select(f => (f, s: f.GetSpecificFeature2() as ISketch)).Where(x => x.s != null)
+            .Select(x => new { name = x.f.Name, status = x.s!.GetConstrainedStatus(), statusName = Enum.GetName(typeof(swConstrainedStatus_e), x.s.GetConstrainedStatus()) }).ToArray();
+        var bodies = d is IPartDoc part ? Items(part.GetBodies2(0, false)).Cast<IBody2>().ToArray() : [];
+        double? volume = d is IPartDoc ? 0 : null;
+        if (bodies.Length > 0)
+        {
+            var extension = d.Extension;
+            bool includeHidden = extension.IncludeMassPropertiesOfHiddenBodies;
+            try
+            {
+                extension.IncludeMassPropertiesOfHiddenBodies = true;
+                int massStatus;
+                var mass = extension.GetMassProperties2(2, out massStatus, false) as double[];
+                Need(massStatus == 0 && mass is { Length: >= 4 }, $"高精度体积计算失败，status={massStatus}。");
+                volume = mass![3] * 1e9;
+            }
+            finally { extension.IncludeMassPropertiesOfHiddenBodies = includeHidden; }
+        }
+        double? nativeVolume = volume; object? volumeRefinement = null, volumeIntegration = null;
+        var axial = precise ? bodies.Select(AxisymmetricVolume).ToArray() : [];
+        if (axial.Length > 0 && axial.All(x => x != null) && axial.Any(x => x!.HasCone))
+        {
+            volume = axial.Sum(x => x!.VolumeMm3);
+            volumeIntegration = new { method = "analytic_axisymmetric_boundary", bodies = axial,
+                note = "从完整同轴圆锥/圆柱面的真实圆边界作有向体积积分；不读取测试预期，不使用面积近似。局部开孔、非圆边、非同轴或斜端面不适用。" };
+        }
+        else if (precise && bodies.Any(NeedsRefinement))
+        {
+            var boundary=bodies.Select(PolynomialBoundaryVolume).ToArray();
+            if(boundary.All(x=>x!=null))
+            {
+                volume=boundary.Sum(x=>x!.VolumeMm3);
+                volumeIntegration=new { method="polynomial_brep_boundary",bodies=boundary,
+                    note="由实际平面裁剪边界和参数矩形多项式曲面进行有向积分；只适用于系数及完整裁剪边界通过检查的实体，不使用设计预期体积。" };
+            }
+            else { var refined = RefinedVolume(bodies); volume = refined.Volume; volumeRefinement = refined.Report; }
+        }
+        object? assembly = null;
+        if (d is IAssemblyDoc asm)
+        {
+            var rows = ComponentStates(asm, document);
+            var active = rows.Where(c => !c.Suppressed).ToArray();
+            assembly = new { components = rows, activeComponents = active.Length,
+                allActiveComponentsConstrained = active.All(c => c.FixedComponent || c.ConstrainedStatus == 3),
+                underConstrainedComponents = active.Where(c => !c.FixedComponent && c.ConstrainedStatus == 2).Select(c => c.Name).ToArray(),
+                unknownConstraintComponents = active.Where(c => !c.FixedComponent && c.ConstrainedStatus is null or 1 or 7).Select(c => c.Name).ToArray() };
+        }
+        return new { rebuild, featureIssues = problems, sketches, allSketchesFullyConstrained = sketches.All(s => s.status == 3), solidBodies = d is IPartDoc ? (int?)bodies.Length : null,
+            volumeMm3 = volume, nativeVolumeMm3 = nativeVolume, volumeRefinement, volumeIntegration, analyticGuided, polynomialTwist,
+            volumeAccuracyLevel = d is IPartDoc ? (int?)2 : null,
+            volumeIsNumericalEstimate = d is IPartDoc, exactBoxesMm = bodies.Select(ExactBox), assembly,
+            note = "几何和重建报告不等于制造合格；请另核对设计尺寸、完全约束、装配自由度及干涉。草图状态枚举用 sw_api_search 查询。" };
+    }
+
+    public object AddComponent(string document, string path, double[] translationMm, bool fixedComponent)
+    {
+        var d = Document(document); var asm = Required<IAssemblyDoc>(d, "装配文档"); path = Absolute(path);
+        Need(translationMm.Length == 3, "translationMm 需要三个值。");
+        if (App.GetOpenDocumentByName(path) == null) { OpenDocument(path, false); Activate(document); }
+        var c = Required<IComponent2>(asm.AddComponent5(path, 0, "", false, "", 0, 0, 0), "插入组件");
+        var id = Ref(c, document); Select(document, [id], 0, false); asm.UnfixComponent();
+        Transform(document, id, translationMm, null);
+        if (fixedComponent) { Select(document, [id], 0, false); asm.FixComponent(); }
+        d.ClearSelection2(true); return new { component = Pack(c, document), name = c.Name2, fixedComponent = c.IsFixed(), transform = Pack(c.Transform2.ArrayData) };
+    }
+
+    public object Transform(string document, string component, double[] translationMm, double[]? rotation)
+    {
+        var d = Document(document); var c = Required<IComponent2>(Resolve(component), "组件");
+        Need(owners[component] == document, "组件属于其他装配。"); Need(!c.IsFixed(), "组件已固定，请先通过装配 API 浮动组件。");
+        Need(translationMm.Length == 3, "translationMm 需要三个值。"); rotation ??= [1, 0, 0, 0, 1, 0, 0, 0, 1];
+        Need(rotation.Length == 9 && rotation.All(double.IsFinite), "rotation 必须为 9 个有限数。");
+        for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) Need(Math.Abs(Enumerable.Range(0, 3).Sum(k => rotation[i * 3 + k] * rotation[j * 3 + k]) - (i == j ? 1 : 0)) < 1e-8, "rotation 必须为正交矩阵。");
+        double det = rotation[0]*(rotation[4]*rotation[8]-rotation[5]*rotation[7])-rotation[1]*(rotation[3]*rotation[8]-rotation[5]*rotation[6])+rotation[2]*(rotation[3]*rotation[7]-rotation[4]*rotation[6]);
+        Need(Math.Abs(det-1) < 1e-8, "rotation 必须为右手旋转矩阵，行列式 +1。");
+        var values = new double[16]; Array.Copy(rotation, values, 9); for (int i = 0; i < 3; i++) values[i + 9] = Mm(translationMm[i]); values[12] = 1;
+        c.Transform2 = (MathTransform)((IMathUtility)App.GetMathUtility()).CreateTransform(values);
+        d.EditRebuild3(); var actual = (double[])c.Transform2.ArrayData;
+        Need(actual.Take(13).Zip(values.Take(13)).All(x => Math.Abs(x.First - x.Second) < 1e-9), "组件变换未保持，可能被配合约束覆盖。");
+        return new { component, transform = actual };
+    }
+
+    public object Components(string document)
+    {
+        var d = Document(document, false); var a = Required<IAssemblyDoc>(d, "装配文档");
+        return ComponentStates(a, document);
+    }
+
+    sealed record ComponentState(string Handle, string Name, string Path, bool FixedComponent, bool Suppressed,
+        int? ConstrainedStatus, string? ConstrainedStatusName, string? ConstraintQueryError, object? Transform, object? Model);
+
+    ComponentState[] ComponentStates(IAssemblyDoc a, string document) => Items(a.GetComponents(false)).Cast<IComponent2>().Select(c =>
+    {
+        bool suppressed = c.IsSuppressed(); int? status = null; string? error = null;
+        if (!suppressed)
+        {
+            try { status = c.GetConstrainedStatus(); }
+            catch (System.Runtime.InteropServices.COMException e) { error = $"0x{e.HResult:X8}"; }
+        }
+        return new ComponentState(Ref(c, document), c.Name2, c.GetPathName(), c.IsFixed(), suppressed, status,
+            status.HasValue ? Enum.GetName(typeof(swConstrainedStatus_e), status.Value) : null, error,
+            c.Transform2 == null ? null : Pack(c.Transform2.ArrayData), Pack(c.GetModelDoc2()));
+    }).ToArray();
+
+    public object Mate(string document, string[] entities, int mateType, int alignment, double distanceMm, double angleDeg, bool lockRotation, bool flip)
+    {
+        var d = Document(document); var a = Required<IAssemblyDoc>(d, "装配文档");
+        Need(entities.Length == 2, "基础配合需要两个装配上下文实体。");
+        Need(mateType is >= 0 and <= 6, "此工具提供基础配合；高级/机械配合请使用 CreateMate API。");
+        Need(!lockRotation || mateType == 1, "lockRotation 仅用于同心配合。");
+        Need(!flip || mateType == 5, "flip 仅用于距离配合。");
+        double distance = Mm(distanceMm), angle = Unit(angleDeg, "deg");
+        Select(document, entities, 1, false);
+        int error = 0; var mate = a.AddMate5(mateType, alignment, flip, distance, distance, distance, 1, 1, angle, angle, angle, false, lockRotation, 0, out error);
+        Need(mate != null && error == (int)swAddMateError_e.swAddMateError_NoError, $"配合失败，error={error}。"); d.ClearSelection2(true);
+        return new { mate = Pack(mate, document), error, validation = Validate(document) };
+    }
+
+    public object Interference(string document, bool coincidence)
+    {
+        var d = Document(document); var a = Required<IAssemblyDoc>(d, "装配文档"); d.ClearSelection2(true);
+        var manager = a.InterferenceDetectionManager;
+        var old = new[] { manager.TreatCoincidenceAsInterference, manager.TreatSubAssembliesAsComponents, manager.IncludeMultibodyPartInterferences, manager.IgnoreHiddenBodies, manager.MakeInterferingPartsTransparent, manager.ShowIgnoredInterferences, manager.UseTransform };
+        try
+        {
+            manager.TreatCoincidenceAsInterference = coincidence; manager.TreatSubAssembliesAsComponents = false; manager.IncludeMultibodyPartInterferences = true;
+            manager.IgnoreHiddenBodies = false; manager.MakeInterferingPartsTransparent = false; manager.ShowIgnoredInterferences = false; manager.UseTransform = false;
+            var rows = Items(manager.GetInterferences()).Cast<IInterference>().Select(i => new { volumeMm3 = i.Volume * 1e9, possible = i.IsPossibleInterference, components = Items(i.Components).Cast<IComponent2>().Select(c => c.Name2).ToArray() }).ToArray();
+            var components = Items(a.GetComponents(false)).Cast<IComponent2>().ToArray();
+            var suppressed = components.Where(c => c.IsSuppressed()).Select(c => c.Name2).ToArray();
+            var unresolved = components.Where(c => !c.IsSuppressed() && c.GetModelDoc2() == null).Select(c => c.Name2).ToArray();
+            return new { count = rows.Length, interferences = rows, totalVolumeMm3 = rows.Sum(x => x.volumeMm3),
+                complete = unresolved.Length == 0, suppressedComponents = suppressed, unresolvedComponents = unresolved };
+        }
+        finally
+        {
+            manager.Done(); manager.TreatCoincidenceAsInterference = old[0]; manager.TreatSubAssembliesAsComponents = old[1]; manager.IncludeMultibodyPartInterferences = old[2];
+            manager.IgnoreHiddenBodies = old[3]; manager.MakeInterferingPartsTransparent = old[4]; manager.ShowIgnoredInterferences = old[5]; manager.UseTransform = old[6];
+        }
+    }
+}

@@ -1,0 +1,46 @@
+[
+  {
+    "name": "slduiu.dll",
+    "original_sha256": "01db77c4e7e3c9ae3d97f45cb01ce285a5c44672b76e3e844ea2cceb0cc3b29c",
+    "patched_sha256": "922fbd3bb8be5c8e8c0a9052e2f2056b8dca0373c96718e6ddb0506e9c3f3891",
+    "changes": [
+      {
+        "offset": 4387221,
+        "before": "05000000",
+        "after": "80000000",
+        "description": "图标列表扩容步长 5→128"
+      },
+      {
+        "offset": 4387229,
+        "before": "64000000",
+        "after": "00100000",
+        "description": "图标列表初始容量 100→4096"
+      },
+      {
+        "offset": 392,
+        "before": "963a1602",
+        "after": "a6511602",
+        "description": "更新 PE CheckSum"
+      }
+    ]
+  },
+  {
+    "name": "sldappu.dll",
+    "original_sha256": "9e0b6131ac511b0761793209ba6873426b98863cb9e6f155bfa7c5579c45efa6",
+    "patched_sha256": "3cce2eea5424a94c3d46c05701914bb984650f61e27175016f6a4be2dcbaec4d",
+    "changes": [
+      {
+        "offset": 6712685,
+        "before": "4533c94533c0ba18040000488b4e40ff150e912c004032ed488bd885c00f84840000004863f8488b4e404c8d4c243848ffcfba170400004c8bc7ffcbff15e1902c00486344243c413bc6751d488b4e404c8bc0450fb7cfba04040000ff15c1902c0083f801400f94c585db75b9",
+        "after": "488b4e40ba040400004d63c6450fb7cfff150d912c0083f801400f94c533dbe94900000090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090",
+        "description": "每个工具栏直接按 command ID 设置隐藏状态，保留后置重绘"
+      },
+      {
+        "offset": 472,
+        "before": "e269de00",
+        "after": "f4b0dd00",
+        "description": "更新 PE CheckSum"
+      }
+    ]
+  }
+]

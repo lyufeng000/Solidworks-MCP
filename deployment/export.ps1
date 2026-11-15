@@ -1,0 +1,91 @@
+#requires -Version 7.0
+param(
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [ValidateSet('private-runtime','framework-dependent')][string]$Mode='private-runtime',
+    [string]$DotnetRoot
+)
+. (Join-Path $PSScriptRoot 'common.ps1')
+Assert-Platform
+$projectRoot=Split-Path -Parent $PSScriptRoot
+$output=[IO.Path]::GetFullPath($OutputDirectory)
+if (Test-Path -LiteralPath $output) { throw "输出目录必须不存在，拒绝覆盖：$output" }
+$baseline=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'stage1-manifest.json') -Raw | ConvertFrom-Json -AsHashtable
+foreach ($entry in $baseline.files.GetEnumerator()) {
+    $path=Join-Path $projectRoot $entry.Key
+    if (-not (Test-Path -LiteralPath $path) -or (Get-Sha256 $path) -ne $entry.Value) { throw "第一阶段基线已变化，停止分发：$($entry.Key)" }
+}
+if ($Mode -eq 'private-runtime') {
+    if (-not $DotnetRoot) { $DotnetRoot=Split-Path -Parent (Get-Command dotnet -ErrorAction Stop).Source }
+    $DotnetRoot=(Resolve-Path -LiteralPath $DotnetRoot).ProviderPath
+    Assert-X64Exe (Join-Path $DotnetRoot 'dotnet.exe')
+    $versions=@(Get-ChildItem -LiteralPath (Join-Path $DotnetRoot 'shared\Microsoft.WindowsDesktop.App') -Directory |
+        Where-Object { $_.Name -match '^10\.0\.\d+$' -and (Test-Path -LiteralPath (Join-Path $DotnetRoot "shared\Microsoft.NETCore.App\$($_.Name)")) -and (Test-Path -LiteralPath (Join-Path $DotnetRoot "host\fxr\$($_.Name)")) } |
+        Sort-Object { [version]$_.Name } -Descending)
+    if (-not $versions.Count) { throw '缺少版本一致的 .NET 10 x64 NETCore、WindowsDesktop 和 host/fxr。' }
+    $runtimeVersion=$versions[0].Name
+}
+$assets=Get-Content -LiteralPath (Join-Path $projectRoot 'src\SolidworksMcp\obj\project.assets.json') -Raw | ConvertFrom-Json -AsHashtable
+$cache=($assets.packageFolders.Keys | Select-Object -First 1)
+if (-not (Test-Path -LiteralPath $cache)) { throw '分发机缺少构建时的 NuGet 缓存，无法收集依赖来源与声明。' }
+[void][IO.Directory]::CreateDirectory($output)
+foreach ($name in @('server','deployment','docs','licenses','evidence')) { [void][IO.Directory]::CreateDirectory((Join-Path $output $name)) }
+Get-ChildItem -LiteralPath (Join-Path $projectRoot 'artifacts\server') -File |
+    Where-Object { $_.Extension -in '.dll','.json' -and $_.Name -notlike 'SolidWorks.Interop.*' } |
+    Copy-Item -Destination (Join-Path $output 'server')
+foreach ($name in @('common.ps1','configure.ps1','doctor.ps1','probe.ps1','stage1-manifest.json')) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $output 'deployment')
+}
+Copy-Item -LiteralPath (Join-Path $projectRoot 'AGENT_DEPLOYMENT.md') -Destination $output
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'BUNDLE-README.md') -Destination (Join-Path $output 'README.md')
+Get-ChildItem -LiteralPath (Join-Path $projectRoot 'docs') -File | Where-Object { $_.Extension -eq '.md' -or $_.Name -eq 'tool-schema.json' } | Copy-Item -Destination (Join-Path $output 'docs')
+Copy-Item -LiteralPath (Join-Path $projectRoot 'artifacts\validation\v1.0.0-r3\summary.json') -Destination (Join-Path $output 'evidence\stage1-summary.json')
+Copy-Item -LiteralPath (Join-Path $projectRoot 'artifacts\validation\v1.0.0-r3\release-audit.json') -Destination (Join-Path $output 'evidence\stage1-release-audit.json')
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'licenses\Apache-2.0.txt'),(Join-Path $PSScriptRoot 'licenses\Microsoft-MIT.txt'),(Join-Path $PSScriptRoot 'licenses\ModelContextProtocol-LICENSE.txt') -Destination (Join-Path $output 'licenses')
+$packages=[Collections.Generic.List[object]]::new()
+foreach ($entry in $assets.libraries.GetEnumerator()) {
+    if ($entry.Value.type -ne 'package') { continue }
+    $packageDir=Join-Path $cache $entry.Value.path
+    $nuspec=Get-ChildItem -LiteralPath $packageDir -Filter '*.nuspec' | Select-Object -First 1
+    [xml]$xml=Get-Content -LiteralPath $nuspec.FullName -Raw
+    $meta=$xml.package.metadata
+    $identity=$entry.Key.Replace('/','-')
+    $licenseDir=Join-Path $output "licenses\packages\$identity"
+    [void][IO.Directory]::CreateDirectory($licenseDir)
+    Copy-Item -LiteralPath $nuspec.FullName -Destination $licenseDir
+    Get-ChildItem -LiteralPath $packageDir -File | Where-Object { $_.Name -match '(?i)license|notice' } | Copy-Item -Destination $licenseDir
+    $packages.Add(@{name=[string]$meta.id;version=[string]$meta.version;license=[string]$meta.license.InnerText;copyright=[string]$meta.copyright;source=[string]$meta.repository.url;commit=[string]$meta.repository.commit})
+}
+if ($Mode -eq 'private-runtime') {
+    $runtimeDir=Join-Path $output 'runtime'
+    [void][IO.Directory]::CreateDirectory($runtimeDir)
+    foreach ($name in @('dotnet.exe','LICENSE.txt','ThirdPartyNotices.txt')) { Copy-Item -LiteralPath (Join-Path $DotnetRoot $name) -Destination $runtimeDir }
+    foreach ($name in @('host\fxr','shared\Microsoft.NETCore.App','shared\Microsoft.WindowsDesktop.App')) {
+        $target=Join-Path $runtimeDir $name
+        [void][IO.Directory]::CreateDirectory($target)
+        Copy-Item -LiteralPath (Join-Path $DotnetRoot "$name\$runtimeVersion") -Destination $target -Recurse
+    }
+}
+$packages.ToArray() | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $output 'licenses\dependencies.json') -Encoding utf8NoBOM
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'THIRD-PARTY.md') -Destination (Join-Path $output 'licenses\README.md')
+# 独立分发不携带数 GB 的历史模型/日志；不存在的源码证据链接转换成明确的来源说明。
+foreach ($file in Get-ChildItem -LiteralPath (Join-Path $output 'docs') -Filter '*.md') {
+    $base=$file.DirectoryName
+    $body=[IO.File]::ReadAllText($file.FullName)
+    $body=[regex]::Replace($body,'!?\[([^\]]*)\]\(([^)]+)\)',{
+        param($m)
+        $target=$m.Groups[2].Value
+        if ($target -match '^(https?:|#|mailto:)') { return $m.Value }
+        $target=$target.Trim('<','>').Split('#')[0]
+        if (Test-Path -LiteralPath (Join-Path $base $target)) { return $m.Value }
+        return "$($m.Groups[1].Value)（完整源码项目中的 ``$target``；本分发目录未附该原始文件）"
+    })
+    [IO.File]::WriteAllText($file.FullName,$body,[Text.UTF8Encoding]::new($false))
+}
+$files=[ordered]@{}
+foreach ($file in Get-ChildItem -LiteralPath $output -File -Recurse | Sort-Object FullName) {
+    $files[[IO.Path]::GetRelativePath($output,$file.FullName).Replace('\','/')]=Get-Sha256 $file.FullName
+}
+$manifest=[ordered]@{formatVersion=1;bundleVersion='1.0.0-deploy.1';serverVersion='1.0.0';mode=$Mode;platform='win-x64';binarySha256=$baseline.binarySha256;stage1SummarySha256=$baseline.summarySha256;runtimeVersion=$(if ($Mode -eq 'private-runtime') {$runtimeVersion} else {$null});builtAt=[DateTimeOffset]::Now.ToString('o');files=$files}
+$manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $output 'distribution-manifest.json') -Encoding utf8NoBOM
+$size=(Get-ChildItem -LiteralPath $output -File -Recurse | Measure-Object Length -Sum).Sum
+@{outputDirectory=$output;bundleVersion=$manifest.bundleVersion;mode=$Mode;files=$files.Count;bytes=$size;manifestSha256=(Get-Sha256 (Join-Path $output 'distribution-manifest.json'));binarySha256=$manifest.binarySha256} | ConvertTo-Json -Compress

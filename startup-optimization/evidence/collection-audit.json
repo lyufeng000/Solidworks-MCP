@@ -1,0 +1,13 @@
+{
+  "passed": true,
+  "documentationLinks": 52,
+  "stage1FilesUnchanged": 266,
+  "distributionDirectoriesUnchanged": {
+    "SolidworksMcp-1.0.0-deploy.1-framework-dependent": true,
+    "SolidworksMcp-1.0.0-deploy.1-win-x64": true
+  },
+  "files": 49,
+  "bytes": 1183508,
+  "evidenceSummaryPassed": true,
+  "scope": "文档链接、历史证据与原成果完整性检查；未执行 DLL 写入。"
+}

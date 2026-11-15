@@ -1,0 +1,236 @@
+{
+  "passed": true,
+  "generatedAt": "2026-11-15T05:27:17.117086+08:00",
+  "scope": "仅复算历史证据和可选只读文件哈希，不是新的启动计时或写盘测试。",
+  "twoSecondStartupAchieved": false,
+  "timingEndpoint": "进程创建至主窗口标题/句柄首次可见；不是全部功能就绪。",
+  "checks": {
+    "archivedFilesUnchanged": true,
+    "moduleListsEqual": true,
+    "moduleCount473": true,
+    "toolbarSnapshotsEqual": true,
+    "pixelRecordsEqual": true,
+    "pixelDrawFailuresZero": true,
+    "withdrawnNativeExperimentsDiffer": true,
+    "optionalInstalledFilesMatchKnownStates": true
+  },
+  "cleanTiming": {
+    "original": {
+      "samplesMs": [
+        4680.0,
+        4698.0
+      ],
+      "count": 2,
+      "medianMs": 4689.0,
+      "meanMs": 4689.0,
+      "minMs": 4680.0,
+      "maxMs": 4698.0
+    },
+    "optimized": {
+      "samplesMs": [
+        6302.0,
+        4317.0,
+        4219.0
+      ],
+      "count": 3,
+      "medianMs": 4317.0,
+      "meanMs": 4946.0,
+      "minMs": 4219.0,
+      "maxMs": 6302.0
+    }
+  },
+  "medianReductionPercent": 7.933461292386436,
+  "modules": {
+    "count": 473,
+    "namesSha256": "a9c4a1ee4a5380ffa2ebb93f321f9e72af5bded1c9a9b9b335deefadc94aee89"
+  },
+  "ui": {
+    "toolbars": 65,
+    "buttons": 785,
+    "icons": 5606
+  },
+  "rejectedExperiments": {
+    "installed-validation-evidence.json": {
+      "fieldDifferences": 217,
+      "allDifferencesAreRectangles": true,
+      "examples": [
+        {
+          "toolbar": 0,
+          "button": 29,
+          "field": "rect",
+          "before": [
+            1344,
+            0,
+            1383,
+            38
+          ],
+          "after": [
+            0,
+            38,
+            39,
+            76
+          ]
+        },
+        {
+          "toolbar": 1,
+          "button": 1,
+          "field": "rect",
+          "before": [
+            39,
+            0,
+            78,
+            38
+          ],
+          "after": [
+            0,
+            38,
+            39,
+            76
+          ]
+        }
+      ]
+    },
+    "installed-validation-late.json": {
+      "fieldDifferences": 217,
+      "allDifferencesAreRectangles": true,
+      "examples": [
+        {
+          "toolbar": 0,
+          "button": 29,
+          "field": "rect",
+          "before": [
+            1344,
+            0,
+            1383,
+            38
+          ],
+          "after": [
+            0,
+            38,
+            39,
+            76
+          ]
+        },
+        {
+          "toolbar": 1,
+          "button": 1,
+          "field": "rect",
+          "before": [
+            39,
+            0,
+            78,
+            38
+          ],
+          "after": [
+            0,
+            38,
+            39,
+            76
+          ]
+        }
+      ]
+    },
+    "installed-validation-v2.json": {
+      "fieldDifferences": 217,
+      "allDifferencesAreRectangles": true,
+      "examples": [
+        {
+          "toolbar": 0,
+          "button": 29,
+          "field": "rect",
+          "before": [
+            1344,
+            0,
+            1383,
+            38
+          ],
+          "after": [
+            0,
+            38,
+            39,
+            76
+          ]
+        },
+        {
+          "toolbar": 1,
+          "button": 1,
+          "field": "rect",
+          "before": [
+            39,
+            0,
+            78,
+            38
+          ],
+          "after": [
+            0,
+            38,
+            39,
+            76
+          ]
+        }
+      ]
+    }
+  },
+  "installedReadOnly": [
+    {
+      "file": "slduiu.dll",
+      "sha256": "922fbd3bb8be5c8e8c0a9052e2f2056b8dca0373c96718e6ddb0506e9c3f3891",
+      "state": "patched",
+      "inMemoryRoundTripPassed": true
+    },
+    {
+      "file": "sldappu.dll",
+      "sha256": "3cce2eea5424a94c3d46c05701914bb984650f61e27175016f6a4be2dcbaec4d",
+      "state": "patched",
+      "inMemoryRoundTripPassed": true
+    },
+    {
+      "file": "sldxtkitu.dll",
+      "sha256": "e004a0a3febd0593f456964b9d490e1eae4eb143dcd0ab039d3f1adbadd445f8",
+      "withdrawnPatchAbsent": true
+    }
+  ],
+  "archivedFileChecks": {
+    "evidence/final-ui-optimization-checkpoint.json": true,
+    "evidence/diagnostic-checkpoint.json": true,
+    "evidence/sample-summary.json": true,
+    "evidence/startup-frida-evidence.json": true,
+    "evidence/startup-sample-evidence.json": true,
+    "evidence/core-detail-evidence.json": true,
+    "evidence/init-detail-evidence.json": true,
+    "evidence/ui-api-profile-evidence.json": true,
+    "evidence/window-timing-evidence.json": true,
+    "evidence/imagelist-baseline-evidence.json": true,
+    "evidence/imagelist-optimized-evidence.json": true,
+    "evidence/verify-baseline-1.json": true,
+    "evidence/verify-combined-1.json": true,
+    "evidence/toolbar-baseline-1.json": true,
+    "evidence/toolbar-combined-1.json": true,
+    "evidence/installed-validation-evidence.json": true,
+    "evidence/installed-validation-late.json": true,
+    "evidence/installed-validation-v2.json": true,
+    "evidence/two-patches-validation.json": true,
+    "evidence/bench-original-1.json": true,
+    "evidence/bench-two-patches-1.json": true,
+    "evidence/bench-all-patches-1.json": true,
+    "evidence/clean-original-1.json": true,
+    "evidence/clean-original-2.json": true,
+    "evidence/clean-optimized-1.json": true,
+    "evidence/clean-optimized-2.json": true,
+    "evidence/clean-optimized-3.json": true,
+    "evidence/shortcut-evidence.json": true,
+    "evidence/hide-button-decompile.json": true,
+    "evidence/ui-investigation.json": true,
+    "tools/solidworks_ui_patch.json": true,
+    "tools/watch-clean-start.ps1": true,
+    "reference-scripts/startup-benchmark.js": true,
+    "reference-scripts/startup-timing.js": true,
+    "reference-scripts/startup-sample.js": true,
+    "reference-scripts/core-detail.js": true,
+    "reference-scripts/ui-api-profile.js": true,
+    "reference-scripts/verify-image-pixels.js": true,
+    "reference-scripts/installed-validation.js": true,
+    "reference-scripts/lean-ui-template.js": true,
+    "tools/solidworks_ui_patch.py": true
+  }
+}

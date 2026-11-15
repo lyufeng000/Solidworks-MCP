@@ -1,0 +1,669 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text.Json;
+using SolidWorks.Interop.sldworks;
+
+namespace SolidworksMcp;
+
+public sealed partial class SwWorker : IDisposable
+{
+    readonly BlockingCollection<Action> queue = new();
+    readonly Thread thread;
+    readonly ApiCatalog catalog;
+    readonly Dictionary<string, object> objects = new();
+    readonly Dictionary<string, string?> owners = new();
+    readonly Dictionary<nint, string> identities = new();
+    readonly HashSet<string> ownedDocuments = new();
+    readonly HashSet<string> sessionOpenedDocuments = new();
+    int sequence;
+    ISldWorks? app;
+    int connectedProcessId;
+    bool launchedBySession;
+    long operationStarted;
+
+    internal sealed record SwRotInstance(
+        int ProcessId,
+        ISldWorks? Sw,
+        bool InRot,
+        bool Visible,
+        int DocumentCount,
+        string? ActiveTitle,
+        string? ActivePath,
+        string[] DocumentTitles,
+        string[] DocumentPaths,
+        SwProcessWindowInfo? WindowInfo,
+        bool SkippedBecauseBlocked,
+        string? ProbeError);
+
+    public SwWorker(ApiCatalog catalog)
+    {
+        this.catalog = catalog;
+        thread = new Thread(Loop) { IsBackground = true, Name = "SOLIDWORKS COM STA" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+    }
+
+    void Loop()
+    {
+        var filter = new MessageFilter();
+        CoRegisterMessageFilter(filter, out var old);
+        try
+        {
+            while (!queue.IsCompleted)
+            {
+                if (queue.TryTake(out var action, 20)) action();
+                System.Windows.Forms.Application.DoEvents();
+            }
+        }
+        finally { objects.Clear(); identities.Clear(); app = null; CoRegisterMessageFilter(old, out _); }
+    }
+
+    public Task<T> Run<T>(Func<SwWorker, T> action, CancellationToken ct = default, bool quietEvents = false)
+    {
+        var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        queue.Add(() =>
+        {
+            if (ct.IsCancellationRequested) { result.TrySetCanceled(ct); return; }
+            // 同一台电脑上的多个本服务进程共享锁；锁覆盖完整操作，不能跨 STA 线程调用 COM。
+            using var mutex = new Mutex(false, @"Local\SolidworksMcp.ComOperation");
+            bool acquired = false;
+            try
+            {
+                try { acquired = mutex.WaitOne(TimeSpan.FromSeconds(30)); }
+                catch (AbandonedMutexException) { acquired = true; }
+                if (!acquired) throw new InvalidOperationException("另一 MCP 会话仍在操作 SOLIDWORKS，请稍后读取状态。");
+                if (ct.IsCancellationRequested) { result.TrySetCanceled(ct); return; }
+                Interlocked.Exchange(ref operationStarted, System.Environment.TickCount64);
+                result.TrySetResult(quietEvents ? WithoutEventSounds(() => action(this)) : action(this));
+            }
+            catch (TargetInvocationException e) { result.TrySetException(e.InnerException ?? e); }
+            catch (Exception e) { result.TrySetException(e); }
+            finally { Interlocked.Exchange(ref operationStarted, 0); if (acquired) mutex.ReleaseMutex(); }
+        }, ct);
+        return result.Task;
+    }
+
+    public void Dispose() { queue.CompleteAdding(); thread.Join(2000); }
+
+    void ResetSessionState()
+    {
+        objects.Clear();
+        owners.Clear();
+        identities.Clear();
+        ownedDocuments.Clear();
+        sessionOpenedDocuments.Clear();
+    }
+
+    internal List<SwRotInstance> DiscoverRotInstances(IReadOnlyDictionary<int, SwProcessWindowInfo> winMap, int? requestedPid)
+    {
+        var swByPid = new Dictionary<int, ISldWorks>();
+        var skippedBlocked = new HashSet<int>();
+        var clsidToken = Type.GetTypeFromProgID("SldWorks.Application")?.GUID.ToString("B");
+        var clsidMonikers = new List<IMoniker>();
+
+        IBindCtx? bindCtx = null;
+        IRunningObjectTable? rot = null;
+        IEnumMoniker? enumMoniker = null;
+        try
+        {
+            if (CreateBindCtx(0, out bindCtx) == 0 && GetRunningObjectTable(0, out rot) == 0 && bindCtx != null && rot != null)
+            {
+                rot.EnumRunning(out enumMoniker);
+                if (enumMoniker != null)
+                {
+                    enumMoniker.Reset();
+                    var fetched = new IMoniker[1];
+                    while (enumMoniker.Next(1, fetched, IntPtr.Zero) == 0)
+                    {
+                        var moniker = fetched[0];
+                        if (moniker == null) continue;
+                        bool keepForFallback = false;
+                        try
+                        {
+                            string? displayName = null;
+                            try { moniker.GetDisplayName(bindCtx, null, out displayName); }
+                            catch { continue; }
+                            if (string.IsNullOrEmpty(displayName)) continue;
+
+                            var trimmed = displayName.TrimStart('!');
+                            if (trimmed.StartsWith("SolidWorks_PID_", StringComparison.OrdinalIgnoreCase)
+                                && int.TryParse(trimmed["SolidWorks_PID_".Length..], out int pid))
+                            {
+                                if (winMap.TryGetValue(pid, out var wi) && wi.IsHung && requestedPid != pid)
+                                {
+                                    skippedBlocked.Add(pid);
+                                    continue;
+                                }
+                                try
+                                {
+                                    if (rot.GetObject(moniker, out var raw) == 0 && raw is ISldWorks sw)
+                                        swByPid[pid] = sw;
+                                }
+                                catch { }
+                            }
+                            else if (clsidToken != null && trimmed.Equals(clsidToken, StringComparison.OrdinalIgnoreCase))
+                            {
+                                clsidMonikers.Add(moniker);
+                                keepForFallback = true;
+                            }
+                        }
+                        finally
+                        {
+                            if (!keepForFallback) Marshal.ReleaseComObject(moniker);
+                        }
+                    }
+
+                    // 仅当 SolidWorks_PID_<pid> 未覆盖全部可见进程时，才尝试从 CLSID Moniker 兜底补全。
+                    if (swByPid.Count < winMap.Count && clsidMonikers.Count > 0 && winMap.Values.All(w => !w.IsHung || requestedPid == w.ProcessId))
+                    {
+                        foreach (var moniker in clsidMonikers)
+                        {
+                            try
+                            {
+                                if (rot.GetObject(moniker, out var raw) == 0 && raw is ISldWorks sw)
+                                {
+                                    int pid = sw.GetProcessID();
+                                    if (pid > 0 && !swByPid.ContainsKey(pid))
+                                        swByPid[pid] = sw;
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+            }
+        }
+        finally
+        {
+            foreach (var m in clsidMonikers) Marshal.ReleaseComObject(m);
+            if (enumMoniker != null) Marshal.ReleaseComObject(enumMoniker);
+            if (rot != null) Marshal.ReleaseComObject(rot);
+            if (bindCtx != null) Marshal.ReleaseComObject(bindCtx);
+        }
+
+        var allPids = new SortedSet<int>(swByPid.Keys);
+        foreach (var pid in skippedBlocked) allPids.Add(pid);
+        foreach (var pid in winMap.Keys) allPids.Add(pid);
+
+        var result = new List<SwRotInstance>(allPids.Count);
+        foreach (var pid in allPids)
+        {
+            winMap.TryGetValue(pid, out var wi);
+            if (swByPid.TryGetValue(pid, out var sw))
+            {
+                bool vis = false;
+                string? activeTitle = null;
+                string? activePath = null;
+                string[] docTitles = [];
+                string[] docPaths = [];
+                string? probeErr = null;
+                try
+                {
+                    vis = sw.Visible;
+                    var docs = Items(sw.GetDocuments()).OfType<IModelDoc2>().ToArray();
+                    docTitles = docs.Select(d => d.GetTitle() ?? "").ToArray();
+                    docPaths = docs.Select(d => d.GetPathName() ?? "").ToArray();
+                    if (sw.ActiveDoc is IModelDoc2 act)
+                    {
+                        activeTitle = act.GetTitle();
+                        activePath = act.GetPathName();
+                    }
+                }
+                catch (Exception ex) { probeErr = ex.Message; }
+
+                result.Add(new SwRotInstance(pid, sw, true, vis, docTitles.Length, activeTitle, activePath, docTitles, docPaths, wi, false, probeErr));
+            }
+            else
+            {
+                bool blocked = skippedBlocked.Contains(pid);
+                result.Add(new SwRotInstance(pid, null, false, (wi?.VisibleWindowCount ?? 0) > 0, 0, null, null, [], [], wi, blocked, null));
+            }
+        }
+        return result;
+    }
+
+    static int MatchDocumentScore(SwRotInstance inst, string query)
+    {
+        if (inst.Sw == null || inst.DocumentCount == 0) return 0;
+        string? fullQuery = null;
+        try { if (Path.IsPathFullyQualified(query)) fullQuery = Path.GetFullPath(query); }
+        catch { }
+
+        int best = 0;
+        for (int i = 0; i < inst.DocumentTitles.Length; i++)
+        {
+            var path = i < inst.DocumentPaths.Length ? inst.DocumentPaths[i] : "";
+            var title = inst.DocumentTitles[i] ?? "";
+            if (!string.IsNullOrEmpty(fullQuery) && !string.IsNullOrEmpty(path))
+            {
+                try
+                {
+                    if (string.Equals(Path.GetFullPath(path), fullQuery, StringComparison.OrdinalIgnoreCase))
+                        best = Math.Max(best, 4);
+                }
+                catch { }
+            }
+            if (!string.IsNullOrEmpty(path))
+            {
+                if (string.Equals(Path.GetFileName(path), query, StringComparison.OrdinalIgnoreCase))
+                    best = Math.Max(best, 3);
+                else if (path.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    best = Math.Max(best, 2);
+            }
+            if (string.Equals(title, query, StringComparison.OrdinalIgnoreCase))
+                best = Math.Max(best, 3);
+            else if (title.Contains(query, StringComparison.OrdinalIgnoreCase))
+                best = Math.Max(best, 1);
+        }
+        return best;
+    }
+
+    public ISldWorks App => app ?? throw new InvalidOperationException("尚未连接，请调用 sw_connect。");
+
+    public object Connect(bool launch = false, bool visible = true, int? processId = null, string? targetDocument = null, bool closeEmptyInstances = false)
+    {
+        int previousPid = Volatile.Read(ref connectedProcessId);
+        if (app != null)
+        {
+            try { previousPid = app.GetProcessID(); }
+            catch (COMException)
+            {
+                app = null;
+                previousPid = 0;
+                Volatile.Write(ref connectedProcessId, 0);
+                launchedBySession = false;
+                ResetSessionState();
+            }
+        }
+
+        var winMap = InspectSwProcesses(previousPid);
+        var instances = DiscoverRotInstances(winMap, processId);
+
+        ISldWorks? chosenSw = null;
+        int chosenPid = 0;
+        bool spawnedNew = false;
+
+        if (processId.HasValue)
+        {
+            var target = instances.FirstOrDefault(i => i.ProcessId == processId.Value);
+            if (target?.Sw != null)
+            {
+                chosenSw = target.Sw;
+                chosenPid = target.ProcessId;
+            }
+            else if (winMap.ContainsKey(processId.Value))
+            {
+                throw new InvalidOperationException($"存在 SOLIDWORKS 进程 PID={processId.Value}，但当前无法通过 COM 连接（可能存在模态弹窗阻塞、正在初始化或管理员权限不一致）。");
+            }
+            else
+            {
+                throw new ArgumentException($"未找到运行中的 SOLIDWORKS 进程 PID={processId.Value}。");
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(targetDocument))
+        {
+            var matched = instances
+                .Select(i => (Inst: i, Score: MatchDocumentScore(i, targetDocument!)))
+                .Where(x => x.Score > 0)
+                .OrderByDescending(x => x.Score)
+                .ThenBy(x => (x.Inst.WindowInfo?.IsHung ?? false) ? 1 : 0)
+                .ThenBy(x => (x.Inst.WindowInfo?.PotentiallyBlocked ?? false) ? 1 : 0)
+                .ThenBy(x => (x.Inst.WindowInfo?.IsForeground ?? false) ? 0 : 1)
+                .ThenBy(x => x.Inst.WindowInfo?.BestZOrder ?? int.MaxValue)
+                .FirstOrDefault();
+
+            if (matched.Inst?.Sw == null)
+            {
+                var summary = string.Join("；", instances.Where(i => i.InRot).Select(i =>
+                    $"PID={i.ProcessId}[{(i.DocumentCount == 0 ? "空" : string.Join(",", i.DocumentTitles))}]"));
+                throw new InvalidOperationException($"未在任何运行中的 SOLIDWORKS 实例中找到匹配 \"{targetDocument}\" 的打开文档。当前实例：{summary}");
+            }
+            chosenSw = matched.Inst.Sw;
+            chosenPid = matched.Inst.ProcessId;
+        }
+        else
+        {
+            var currentInst = previousPid != 0 ? instances.FirstOrDefault(i => i.ProcessId == previousPid && i.Sw != null) : null;
+            bool hasDocumentElsewhere = instances.Any(i => i.Sw != null && i.DocumentCount > 0);
+            if (app != null && currentInst != null && (currentInst.DocumentCount > 0 || !hasDocumentElsewhere))
+            {
+                chosenSw = app;
+                chosenPid = previousPid;
+            }
+            else
+            {
+                var best = instances
+                    .Where(i => i.Sw != null && i.ProbeError == null)
+                    .OrderBy(i => (i.WindowInfo?.IsHung ?? false) ? 1 : 0)
+                    .ThenByDescending(i => i.DocumentCount > 0 ? 1 : 0)
+                    .ThenBy(i => (i.WindowInfo?.PotentiallyBlocked ?? false) ? 1 : 0)
+                    .ThenByDescending(i => ((i.WindowInfo?.VisibleWindowCount ?? 0) > 0 || i.Visible) ? 1 : 0)
+                    .ThenBy(i => (i.WindowInfo?.IsForeground ?? false) ? 0 : 1)
+                    .ThenBy(i => i.WindowInfo?.BestZOrder ?? int.MaxValue)
+                    .ThenByDescending(i => i.DocumentCount)
+                    .ThenBy(i => i.ProcessId == previousPid ? 0 : 1)
+                    .ThenByDescending(i => i.ProcessId)
+                    .FirstOrDefault()
+                    ?? instances.FirstOrDefault(i => i.Sw != null);
+
+                if (best?.Sw != null)
+                {
+                    chosenSw = best.Sw;
+                    chosenPid = best.ProcessId;
+                }
+            }
+        }
+
+        if (chosenSw == null)
+        {
+            if (!launch)
+            {
+                if (winMap.Count > 0)
+                {
+                    var pidsText = string.Join(", ", winMap.Keys);
+                    throw new InvalidOperationException($"检测到正在运行的 SOLIDWORKS 进程（PID: {pidsText}），但无法从 COM ROT 连接（可能存在阻塞弹窗、仍在启动中，或以管理员身份运行导致权限隔离）；请检查弹窗或调用 sw_session_status 查看详情。");
+                }
+                throw new InvalidOperationException("SOLIDWORKS 未运行。使用 launch=true 启动。");
+            }
+            var type = Type.GetTypeFromProgID("SldWorks.Application") ?? throw new InvalidOperationException("未注册 SOLIDWORKS COM。");
+            chosenSw = (ISldWorks)(Activator.CreateInstance(type) ?? throw new InvalidOperationException("启动失败。"));
+            spawnedNew = true;
+        }
+
+        bool switchedInstance = app != null && !Same(app, chosenSw);
+        if (switchedInstance) ResetSessionState();
+        if (spawnedNew) launchedBySession = true;
+        else if (switchedInstance || app == null) launchedBySession = false;
+
+        app = chosenSw;
+        if (visible) app.Visible = true;
+        chosenPid = app.GetProcessID();
+        Volatile.Write(ref connectedProcessId, chosenPid);
+
+        var closedEmptyProcessIds = new List<int>();
+        if (closeEmptyInstances)
+        {
+            foreach (var inst in instances)
+            {
+                if (inst.Sw == null || inst.ProcessId == chosenPid || inst.DocumentCount > 0 || inst.SkippedBecauseBlocked || (inst.WindowInfo?.IsHung ?? false))
+                    continue;
+                try
+                {
+                    inst.Sw.ExitApp();
+                    closedEmptyProcessIds.Add(inst.ProcessId);
+                }
+                catch { }
+                finally
+                {
+                    try { Marshal.FinalReleaseComObject(inst.Sw); } catch { }
+                }
+            }
+        }
+
+        var docInfos = Documents();
+        bool hasUserOpenedDocs = Items(App.GetDocuments()).OfType<IModelDoc2>().Any(doc =>
+        {
+            var id = Ref(doc);
+            return !ownedDocuments.Contains(id) && !sessionOpenedDocuments.Contains(id);
+        });
+        string collaborationMode = (!launchedBySession && (hasUserOpenedDocs || !switchedInstance && Items(App.GetDocuments()).Length > 0 && ownedDocuments.Count == 0 && sessionOpenedDocuments.Count == 0))
+            ? "live_user_session"
+            : "standalone_session";
+
+        var instanceSummaries = instances
+            .Where(i => !closedEmptyProcessIds.Contains(i.ProcessId))
+            .Select(i => new
+            {
+                processId = i.ProcessId,
+                connected = i.ProcessId == chosenPid,
+                inRot = i.InRot,
+                visible = i.Visible,
+                documentCount = i.DocumentCount,
+                activeTitle = i.ActiveTitle,
+                mainWindowTitle = i.WindowInfo?.MainWindowTitle ?? "",
+                isForeground = i.WindowInfo?.IsForeground ?? false,
+                potentiallyBlocked = i.WindowInfo?.PotentiallyBlocked ?? false,
+                skippedBecauseBlocked = i.SkippedBecauseBlocked
+            })
+            .ToArray();
+
+        return new
+        {
+            application = Pack(app),
+            processId = chosenPid,
+            revision = app.RevisionNumber(),
+            documents = docInfos,
+            switchedInstance,
+            launchedBySession,
+            collaborationMode,
+            runningCommand = RunningCommandInfo(),
+            closedEmptyProcessIds,
+            instances = instanceSummaries
+        };
+    }
+
+    object? RunningCommandInfo()
+    {
+        if (app == null) return null;
+        try
+        {
+            app.GetRunningCommandInfo(out int commandId, out string pmTitle, out bool isUiActive);
+            if (isUiActive || !string.IsNullOrEmpty(pmTitle))
+                return new { commandId, title = pmTitle ?? "", uiActive = isUiActive };
+        }
+        catch { }
+        return null;
+    }
+
+    public object Documents() => Items(App.GetDocuments()).Cast<IModelDoc2>().Select(DocInfo).ToArray();
+
+    public object DocInfo(IModelDoc2 doc)
+    {
+        var docId = Ref(doc);
+        bool readOnly = false;
+        try { readOnly = doc.IsOpenedReadOnly(); } catch { }
+        int selectionCount = 0;
+        try { if (doc.SelectionManager is ISelectionMgr selMgr) selectionCount = selMgr.GetSelectedObjectCount2(-1); } catch { }
+        object? activeSketch = null;
+        try
+        {
+            if (doc.SketchManager?.ActiveSketch is ISketch sk)
+            {
+                var skFeat = sk as IFeature;
+                activeSketch = new
+                {
+                    sketch = Ref(sk, docId),
+                    feature = skFeat != null ? Ref(skFeat, docId) : null,
+                    name = skFeat?.Name,
+                    segmentCount = Items(sk.GetSketchSegments()).Length,
+                    constrainedStatus = sk.GetConstrainedStatus()
+                };
+            }
+        }
+        catch { }
+
+        return new
+        {
+            document = docId,
+            title = doc.GetTitle(),
+            path = doc.GetPathName(),
+            type = doc.GetType(),
+            dirty = doc.GetSaveFlag(),
+            active = Same(doc, App.ActiveDoc),
+            createdBySession = ownedDocuments.Contains(docId),
+            openedBySession = sessionOpenedDocuments.Contains(docId),
+            readOnly,
+            selectionCount,
+            activeSketch
+        };
+    }
+
+    public IModelDoc2 Document(string id, bool active = true)
+    {
+        var doc = Resolve(id) as IModelDoc2 ?? throw new ArgumentException("document 必须是 IModelDoc2 句柄。");
+        if (!Items(App.GetDocuments()).Any(o => Same(o, doc))) throw new InvalidOperationException("文档已关闭，句柄失效。");
+        if (active && !Same(doc, App.ActiveDoc)) throw new InvalidOperationException("目标文档当前未激活；先调用 sw_document_activate，防止修改错误文档。");
+        return doc;
+    }
+
+    public string Ref(object obj, string? owner = null)
+    {
+        if (Marshal.IsComObject(obj))
+        {
+            var ptr = Marshal.GetIUnknownForObject(obj);
+            try
+            {
+                if (identities.TryGetValue(ptr, out var previous)) return previous;
+                var id = "sw:" + (++sequence);
+                identities[ptr] = id; objects[id] = obj; owners[id] = owner;
+                if (obj is IModelDoc2) owners[id] = id;
+                return id;
+            }
+            finally { Marshal.Release(ptr); }
+        }
+        var aid = "array:" + (++sequence); objects[aid] = obj; owners[aid] = owner; return aid;
+    }
+
+    public object Resolve(string id) => objects.TryGetValue(id, out var value) ? value
+        : throw new ArgumentException($"句柄 {id} 不存在或已失效；请重新读取对象。");
+
+    public object? Pack(object? value, string? owner = null)
+    {
+        if (value == null) return null;
+        if (value is string || value is bool || value.GetType().IsPrimitive || value is decimal) return value;
+        if (value is byte[] bytes) return new { encoding = "base64", value = Convert.ToBase64String(bytes) };
+        if (value is Array array)
+        {
+            if (array.Length <= 200) return array.Cast<object?>().Select(v => Pack(v, owner)).ToArray();
+            return new { array = Ref(array, owner), count = array.Length, items = array.Cast<object?>().Take(200).Select(v => Pack(v, owner)), truncated = true };
+        }
+        if (Marshal.IsComObject(value))
+        {
+            var supported = new List<string>();
+            foreach (var name in new[] { "IModelDoc2", "IPartDoc", "IAssemblyDoc", "IDrawingDoc", "IFeature", "ISketch", "ISketchSegment", "ISketchPoint", "IBody2", "IFace2", "IEdge", "IVertex", "IEntity", "IComponent2", "IDimension", "IDisplayDimension", "ISldWorks" })
+                if (catalog.Interfaces.TryGetValue(name, out var t) && t.IsInstanceOfType(value)) supported.Add(name);
+            return new { @ref = Ref(value, owner), interfaces = supported };
+        }
+        return Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    public object ArrayPage(string handle, int offset, int limit)
+    {
+        if (offset < 0 || limit is < 1 or > 500) throw new ArgumentException("offset >= 0，limit 1..500。");
+        var a = Resolve(handle) as Array ?? throw new ArgumentException("不是数组句柄。");
+        return new { count = a.Length, offset, items = a.Cast<object?>().Skip(offset).Take(limit).Select(x => Pack(x, owners[handle])).ToArray() };
+    }
+
+    public static bool Same(object? a, object? b)
+    {
+        if (a == null || b == null) return a == b;
+        if (!Marshal.IsComObject(a) || !Marshal.IsComObject(b)) return ReferenceEquals(a, b);
+        var x = Marshal.GetIUnknownForObject(a); var y = Marshal.GetIUnknownForObject(b);
+        try { return x == y; } finally { Marshal.Release(x); Marshal.Release(y); }
+    }
+    public static object[] Items(object? value) => value is Array a ? a.Cast<object>().ToArray() : [];
+
+    public object Invoke(string handle, string interfaceName, string member, string operation, JsonElement arguments, string? expectedDocument)
+    {
+        var obj = Resolve(handle);
+        if (owners[handle] is { } documentOwner) Document(documentOwner, false);
+        var t = catalog.Interface(interfaceName);
+        if (!t.IsInstanceOfType(obj)) throw new ArgumentException($"对象不支持 {interfaceName}。");
+        if (operation is not ("call" or "get" or "set")) throw new ArgumentException("operation 必须为 call/get/set。");
+        if (operation != "get")
+        {
+            if (expectedDocument == null) throw new ArgumentException("call/set 必须提供 expectedDocument；无文档的应用级调用使用 session。");
+            if (expectedDocument != "session") Document(expectedDocument);
+            else if (owners[handle] != null) throw new ArgumentException("文档对象必须提供实际 expectedDocument，不能使用 session。");
+            if (owners[handle] is { } owner && expectedDocument != owner) throw new ArgumentException("对象属于其他文档。");
+        }
+        if (member.StartsWith("Save", StringComparison.Ordinal) || member is "CloseDoc" or "QuitDoc" or "CloseAllDocuments" or "ExitApp" or "RunMacro" or "RunMacro2" or "RunCommand")
+            throw new ArgumentException("文件保存、关闭和退出请使用专用工具；本服务不执行任意宏或 UI 命令。");
+        var method = operation == "call" ? t.GetMethods().SingleOrDefault(m => m.Name == member && !m.IsSpecialName)
+            : operation == "get" ? t.GetProperty(member)?.GetMethod : t.GetProperty(member)?.SetMethod;
+        if (method == null) throw new ArgumentException("成员不存在或不可读写，请先 sw_api_describe。");
+        if (ApiCatalog.NativeOnly(method)) throw new ArgumentException("该成员使用原生 I 接口/指针；请选择对应 Automation/SAFEARRAY 版本。");
+        if (arguments.ValueKind is not (JsonValueKind.Object or JsonValueKind.Undefined)) throw new ArgumentException("arguments 必须是参数名到值的对象。");
+        var pars = method.GetParameters();
+        var valid = pars.Select(p => p.Name!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (operation == "set") valid.Add("value");
+        if (arguments.ValueKind == JsonValueKind.Object)
+            foreach (var p in arguments.EnumerateObject()) if (!valid.Contains(p.Name)) throw new ArgumentException($"未知参数 {p.Name}。");
+        var values = new object?[pars.Length];
+        for (int i = 0; i < pars.Length; i++)
+        {
+            var p = pars[i]; var pt = p.ParameterType.IsByRef ? p.ParameterType.GetElementType()! : p.ParameterType;
+            var matches = arguments.ValueKind == JsonValueKind.Object ? arguments.EnumerateObject().Where(x =>
+                string.Equals(x.Name, p.Name, StringComparison.OrdinalIgnoreCase) || (operation == "set" && i == pars.Length - 1 && x.Name.Equals("value", StringComparison.OrdinalIgnoreCase))).ToArray() : [];
+            if (matches.Length > 1) throw new ArgumentException($"参数 {p.Name} 重复；属性赋值统一使用 value。");
+            var found = matches.FirstOrDefault();
+            if (found.Value.ValueKind != JsonValueKind.Undefined) values[i] = Decode(found.Value, pt);
+            else if (p.IsOut) values[i] = pt.IsValueType ? Activator.CreateInstance(pt) : null;
+            else if (p.IsOptional) values[i] = Type.Missing;
+            else throw new ArgumentException($"缺少参数 {p.Name} ({ApiCatalog.TypeName(pt)})。");
+        }
+        var result = method.Invoke(obj, values);
+        var ownerId = expectedDocument is null or "session" ? owners[handle] : expectedDocument;
+        var outputs = pars.Select((p, i) => (p, i)).Where(x => x.p.ParameterType.IsByRef)
+            .ToDictionary(x => x.p.Name!, x => Pack(values[x.i], ownerId));
+        return new { value = Pack(result, ownerId), outParameters = outputs, note = "返回值仅表示 API 调用结果；建模完成后必须 sw_validate。" };
+    }
+
+    object? Decode(JsonElement e, Type type)
+    {
+        if (e.ValueKind == JsonValueKind.Null)
+        {
+            if (type.IsValueType) throw new ArgumentException($"{type.Name} 不接受 null。");
+            return null;
+        }
+        if (e.ValueKind == JsonValueKind.Object)
+        {
+            if (e.TryGetProperty("$ref", out var reference)) return Resolve(reference.GetString()!);
+            if (e.TryGetProperty("$enum", out var en))
+            {
+                var full = en.GetString()!; int dot = full.LastIndexOf('.');
+                if (dot < 1 || !catalog.Enums.TryGetValue(full[..dot], out var enumType)) throw new ArgumentException("枚举格式为 swXXX_e.member。");
+                return Convert.ChangeType(Enum.Parse(enumType, full[(dot + 1)..]), type == typeof(object) ? typeof(int) : type);
+            }
+            if (e.TryGetProperty("$bytes", out var bs)) return Convert.FromBase64String(bs.GetString()!);
+            if (e.TryGetProperty("$array", out var at))
+            {
+                var element = at.GetString() switch { "Double" => typeof(double), "Int32" => typeof(int), "String" => typeof(string), "Object" => typeof(object), "Dispatch" => typeof(DispatchWrapper), "Byte" => typeof(byte), _ => throw new ArgumentException("$array 支持 Double/Int32/String/Object/Dispatch/Byte。") };
+                var items = e.GetProperty("items").EnumerateArray().ToArray();
+                var a = Array.CreateInstance(element, items.Length);
+                for (int i = 0; i < items.Length; i++) a.SetValue(element == typeof(DispatchWrapper) ? new DispatchWrapper(Decode(items[i], typeof(object))) : Decode(items[i], element), i);
+                return a;
+            }
+            throw new ArgumentException("COM 对象请使用 {$ref:句柄}，数组使用 {$array:类型,items:[]}。");
+        }
+        if (e.ValueKind == JsonValueKind.Array)
+        {
+            var element = type.IsArray ? type.GetElementType()! : typeof(object);
+            var items = e.EnumerateArray().ToArray(); var array = Array.CreateInstance(element, items.Length);
+            for (int i = 0; i < items.Length; i++) array.SetValue(Decode(items[i], element), i);
+            return array;
+        }
+        if (type == typeof(object)) return e.ValueKind switch { JsonValueKind.String => e.GetString(), JsonValueKind.True => true, JsonValueKind.False => false, JsonValueKind.Number => e.TryGetInt32(out var n) ? (object)n : e.GetDouble(), _ => throw new ArgumentException("不支持的 JSON 值。") };
+        return JsonSerializer.Deserialize(e.GetRawText(), type);
+    }
+
+    [DllImport("ole32.dll")] static extern int GetRunningObjectTable(int reserved, out IRunningObjectTable prot);
+    [DllImport("ole32.dll")] static extern int CreateBindCtx(int reserved, out IBindCtx ppbc);
+    [DllImport("ole32.dll")] static extern int CoRegisterMessageFilter(IOleMessageFilter? filter, out IOleMessageFilter? previous);
+    [ComImport, Guid("00000016-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IOleMessageFilter
+    {
+        [PreserveSig] int HandleInComingCall(int type, nint task, int tick, nint info);
+        [PreserveSig] int RetryRejectedCall(nint task, int tick, int reject);
+        [PreserveSig] int MessagePending(nint task, int tick, int pending);
+    }
+    sealed class MessageFilter : IOleMessageFilter
+    {
+        public int HandleInComingCall(int type, nint task, int tick, nint info) => 0;
+        public int RetryRejectedCall(nint task, int tick, int reject) => reject == 2 && tick < 10000 ? 100 : -1;
+        public int MessagePending(nint task, int tick, int pending) => 2;
+    }
+}

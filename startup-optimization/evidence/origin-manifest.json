@@ -1,0 +1,253 @@
+{
+  "purpose": "整理历史启动优化证据，不代表本轮重新运行启动实验",
+  "files": [
+    {
+      "file": "evidence/final-ui-optimization-checkpoint.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\final-ui-optimization-checkpoint.json",
+      "sha256": "e7b35e8cf5d43417490864077a7e69a8fe2ce183aaa1d2c0642c5ecf5b50b4ba",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/diagnostic-checkpoint.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\diagnostic-checkpoint.json",
+      "sha256": "703f06b8ec349ce11a3e982f33785d48aa5563cc89ea489730760b689b30073c",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/sample-summary.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\sample-summary.json",
+      "sha256": "f5d19faa141cc29a7502319b5ea18798556f99665fcfbc0e4f7c744876450bdd",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/startup-frida-evidence.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\startup-frida-evidence.json",
+      "sha256": "2fec6b1d31a7296630768f093bd4ecee3d8da44b1eeb9808995a2afc0dbfd644",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/startup-sample-evidence.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\startup-sample-evidence.json",
+      "sha256": "b483b1d724bde7aba94a67c02712707e6ce25d61b39626a93e094dc9fc72d8a6",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/core-detail-evidence.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\core-detail-evidence.json",
+      "sha256": "9e18b7fcaa3174669c2410a084792bd4024e433ce8b42204a41f230d58a65510",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/init-detail-evidence.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\init-detail-evidence.json",
+      "sha256": "f74b0dc65243ca0ceb9e8e9916f44ca88bfde2e239153dac6a6a7e516d1c2ccd",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/ui-api-profile-evidence.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\ui-api-profile-evidence.json",
+      "sha256": "6866e3d1f6cb185791d2f60379e5fb80c4e72d8113f45a714d65aa3ea9e463c9",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/window-timing-evidence.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\window-timing-evidence.json",
+      "sha256": "55be3ed1666b7d69033a6a0d842fb7b0852abbe0239c2cba72f1d5663d6cd2e2",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/imagelist-baseline-evidence.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\imagelist-baseline-evidence.json",
+      "sha256": "c09f608310c9683cb3ba19d624825c81d23678054f73f2ef516a7b864078b937",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/imagelist-optimized-evidence.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\imagelist-optimized-evidence.json",
+      "sha256": "e33f0b1ae4ed86ea6337663fbd5dc21c76dba95065df17eaf7160b1e35763302",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/verify-baseline-1.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\verify-baseline-1.json",
+      "sha256": "78aa9dc3f000a430db4e3db7c94f8bd2623e17cc74b05088e813d21f5243e1f5",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/verify-combined-1.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\verify-combined-1.json",
+      "sha256": "b7d50110e5a0650964663f76d9a52d99a89579cb45bb55f2325ed5460341aaf1",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/toolbar-baseline-1.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\toolbar-baseline-1.json",
+      "sha256": "4e360e892cfabe8515318373143b1d17465837d49684b90f9a08a425ba6045ef",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/toolbar-combined-1.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\toolbar-combined-1.json",
+      "sha256": "7a8fef4f1d4f2cf613d8592548f30c53e6b78a8983ddcf0f6bf68474634098e5",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/installed-validation-evidence.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\installed-validation-evidence.json",
+      "sha256": "ddbbf13ff3ce591ac047d2b392542de5833f93a01057bfe933f3a1d9388e99c3",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/installed-validation-late.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\installed-validation-late.json",
+      "sha256": "937e67c85fd9011a21cccf54f32cb89d44062efa480d0435520ad6808e0fb46e",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/installed-validation-v2.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\installed-validation-v2.json",
+      "sha256": "341bf9847458b4fa877a9ceb805620d22ba5961bd8ab000fd4d032fabb77b715",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/two-patches-validation.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\two-patches-validation.json",
+      "sha256": "d81dc95c2813d2b0f263d33998441d32f6a3f8244855ca84ccd2e5edaab6b26f",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/bench-original-1.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\bench-original-1.json",
+      "sha256": "a83cff65f611f534d165af5c8ef0527df64e37bed53cc5d25956ce0eb122054a",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/bench-two-patches-1.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\bench-two-patches-1.json",
+      "sha256": "cbc77cbe34b860a27a90450c375eb6dc8bbcee02a5dc2d03a132e07e3dcd57d4",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/bench-all-patches-1.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\bench-all-patches-1.json",
+      "sha256": "5373ee3cf6c2802a77e76f4e8df6c20aa557ad01ac7c45d3014e5bd9c33e346f",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/clean-original-1.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\clean-original-1.json",
+      "sha256": "77432f7da4e24d40a9d0e4f239715c586735b7aed9b83cccf23d0908624501e0",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/clean-original-2.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\clean-original-2.json",
+      "sha256": "4726f234b76b7ac3f713bf1f2bc618356708b55258bb4a187781037e644d9013",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/clean-optimized-1.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\clean-optimized-1.json",
+      "sha256": "724d367117a71325b0e1bb4bad81883e70ea22d46e1ce6ac94819a53146ad30c",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/clean-optimized-2.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\clean-optimized-2.json",
+      "sha256": "455ead20d2b0949134e750e04d87c859723c63737b7ae445713c5d20f1b18c52",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/clean-optimized-3.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\clean-optimized-3.json",
+      "sha256": "9387979259e1b39aa5eb2e082cd12a423d74079d75e609683d9c7711e096ce09",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/shortcut-evidence.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\shortcut-evidence.json",
+      "sha256": "6516b6e0f1fc2358ca6cca1ad16c22d5ac2fc0ea5c2c2b775a493007da6a62e3",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/hide-button-decompile.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\hide-button-decompile.json",
+      "sha256": "3d09fb19e09aedb07cbd6430da37109cc064a34a9b7767f7b4ef324ec90b348f",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "evidence/ui-investigation.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\ui-investigation.json",
+      "sha256": "bf5c328a918cc633cf1aee6443114ac4b88417a7b87030ff4dcc0517c96dff8c",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "tools/solidworks_ui_patch.json",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\outputs\\solidworks_ui_patch.json",
+      "sha256": "e2d97fe87fc6133086c5a7867c94f6dd420a456624abc498dce36441351093b6",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "tools/watch-clean-start.ps1",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\watch-clean-start.ps1",
+      "sha256": "3447ecd7a3016a899b40a0e5951880b7150100e51ddf950d75881de59d517fbe",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "reference-scripts/startup-benchmark.js",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\startup-benchmark.js",
+      "sha256": "8b0033d4cbfcbfeecb25d78de8a0db40192ebd70030f7a8cd50e2db8290b3589",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "reference-scripts/startup-timing.js",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\startup-timing.js",
+      "sha256": "7e2ad782c0a3729547142cb3928c8b904dcab7b42437bbd1aa8cb70aba397004",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "reference-scripts/startup-sample.js",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\startup-sample.js",
+      "sha256": "d37ce647ede90f8b91f190e087da09143f654c68514199a67d898c63f0a02ead",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "reference-scripts/core-detail.js",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\core-detail.js",
+      "sha256": "5fd43ee27326e1b75622870c770af991c1940c247f1513b4790125d6fe5665b8",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "reference-scripts/ui-api-profile.js",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\ui-api-profile.js",
+      "sha256": "cb887bc9abfef0b30fb9700fa183867f2c1b8860d22cd749f8480605a453203b",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "reference-scripts/verify-image-pixels.js",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\verify-image-pixels.js",
+      "sha256": "bb954abaa9694319cb5c85562359a4593ef14c7124ddcab77f582c211064e647",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "reference-scripts/installed-validation.js",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\installed-validation.js",
+      "sha256": "99064f225dd6a3185630186052f4456acb948c7385d19fbdedcbff6a0da070af",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "reference-scripts/lean-ui-template.js",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\work\\lean-ui-template.js",
+      "sha256": "9e5a71e227a66ae61af459039536df13f1803e056e16337d871123f23a4ec720",
+      "byteIdenticalToSource": true
+    },
+    {
+      "file": "tools/solidworks_ui_patch.py",
+      "source": "C:\\Users\\lyufeng\\Documents\\Codex\\2026-11-13\\ni\\outputs\\solidworks_ui_patch.py",
+      "sourceSha256": "fdfd66247078149dc5ee554f18cc93b71d244575b25709a34cd276c7a21b2f71",
+      "sha256": "b7cf57eed81abb34c9c6b2bbff0527adcb89e3d05e0b11827e8ae146fbac6c05",
+      "byteIdenticalToSource": false,
+      "change": "仅将固定本机 ROOT 改为必填 --sw-install-dir；保留原补丁应用/撤销算法。"
+    }
+  ]
+}

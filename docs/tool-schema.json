@@ -1,0 +1,1347 @@
+{
+  "tools": [
+    {
+      "name": "sw_capabilities",
+      "description": "读取本机接口库覆盖统计和单位约定；接口覆盖数不等于实测数。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_api_search",
+      "description": "检索已安装版本的全部主 API 接口、方法、属性和枚举。query 支持空格分隔的多个英文关键词；返回分页结果。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "default": 25
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_api_describe",
+      "description": "读取接口/枚举的真实签名，含参数名、类型、out/ref、可读写性和官方帮助链接。调用底层 API 前必须读取。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "member": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_api_invoke",
+      "description": "高级扩展入口：调用已检索的 COM 方法或读写属性。operation=call/get/set；arguments 是签名中的参数名到值的对象，out 参数可省略；COM 对象用 {$ref:'sw:1'}，枚举用 {$enum:'swEndConditions_e.swEndCondBlind'}，SAFEARRAY 用 {$array:'Double',items:[...]}。原生单位 m/rad。call/set 必须提供 expectedDocument；无文档应用对象用 session。失败不自动回滚，必须检查状态。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "handle": {
+            "type": "string"
+          },
+          "interfaceName": {
+            "type": "string"
+          },
+          "member": {
+            "type": "string"
+          },
+          "arguments": true,
+          "operation": {
+            "type": "string",
+            "default": "call"
+          },
+          "expectedDocument": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "handle",
+          "interfaceName",
+          "member",
+          "arguments"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": true
+      }
+    },
+    {
+      "name": "sw_array_read",
+      "description": "分页读取超过 200 项的 API 返回数组，避免大量几何对象截断。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "handle": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "default": 100
+          }
+        },
+        "required": [
+          "handle"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_connect",
+      "description": "连接本机 SOLIDWORKS（支持多实例精确寻址）。默认自动识别 COM ROT 与前台 Z-order，跳过空白实例直连用户正在编辑的非空实例。可用 processId 绑定指定进程、用 targetDocument（路径/文件名/标题子串）定位含目标文档的实例，或设 closeEmptyInstances=true 顺带退出其余无文档空实例。launch=true 仅在无可用实例时允许启动新进程；返回 instances 列表及 collaborationMode。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "launch": {
+            "type": "boolean",
+            "default": false
+          },
+          "visible": {
+            "type": "boolean",
+            "default": true
+          },
+          "processId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "default": null
+          },
+          "targetDocument": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "closeEmptyInstances": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_documents",
+      "description": "列出打开文档、活动状态、修改状态、只读状态、当前选中实体数量 selectionCount、正在编辑的活动草图 activeSketch 和会话句柄。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_session_status",
+      "description": "独立于 COM 队列读取已连接 SW 进程、本机所有运行中 SW 实例列表 allProcesses（含主窗口标题、前台标记及 Z-order）和可见对话框；COM 等待时仍可查询。只读，不点击、不关闭、不自动重试建模。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_document_new",
+      "description": "使用本机模板创建 part/assembly/drawing 文档。template 可为明确的模板绝对路径。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "template": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      }
+    },
+    {
+      "name": "sw_document_open",
+      "description": "打开原生零件、装配、工程图，默认只读；如当前实例已打开则返回现有文档；若另一 SW 实例已打开该文件且当前为空实例则自动切换过去复用，否则提示切换避免只读冲突。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "readOnly": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "sw_document_activate",
+      "description": "显式激活文档，避免重建询问弹窗；返回 needsRebuild，实际重建由后续 sw_validate 执行。建模工具拒绝修改未激活文档。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "document"
+        ]
+      }
+    },
+    {
+      "name": "sw_document_close",
+      "description": "关闭指定文档并释放其文件锁。默认拒绝丢失未保存更改；明确丢弃才传 discardChanges=true。离线修改文件向用户交付前，必须传 releaseProcess=true（若无其他打开文档则同步退出空闲 SW 进程）；若正与用户实时协同同一打开窗口，则应保留用户的文档和窗口打开。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "discardChanges": {
+            "type": "boolean",
+            "default": false
+          },
+          "releaseProcess": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": true
+      }
+    },
+    {
+      "name": "sw_document_save",
+      "description": "保存原生文件或导出 STEP/IGES/Parasolid/STL/PDF/DXF/DWG。原生文件传 path=\"\"（且已保存过）配合 overwrite=true 可通过 Save3 原地保存；导出格式必须传绝对 path。precise=true 默认对含复杂曲线边界的实体零件 STEP 使用临时副本细分，提高曲线拟合精度，保留源模型；仅承诺实体几何。precise=false 使用 SW 原始导出。离线改完文件向用户交付前，保存及截图后须调用 sw_document_close(releaseProcess=true) 释放进程与文件锁；人机实时协同模式则保持窗口打开。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "default": ""
+          },
+          "overwrite": {
+            "type": "boolean",
+            "default": false
+          },
+          "precise": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": true
+      }
+    },
+    {
+      "name": "sw_features",
+      "description": "读取包含子特征的特征树、错误码、草图约束状态、尺寸名称和原生 SI 数值。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_select",
+      "description": "读取或设置模型选择集。readOnly=true 时只读获取用户当前在 SW 界面中鼠标选中的实体（面/边/特征/草图段/尺寸等），返回可直接用于后续建模工具的 entity 句柄、点击坐标 clickPointMm 与几何摘要（不要求先清空或重选）；readOnly=false 时使用 entities 精确设置或清空选择，支持 mark 与 append。装配面/边必须使用装配上下文对象。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "entities": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "default": null
+          },
+          "mark": {
+            "type": "integer",
+            "default": 0
+          },
+          "append": {
+            "type": "boolean",
+            "default": false
+          },
+          "readOnly": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "document"
+        ]
+      }
+    },
+    {
+      "name": "sw_reference_create",
+      "description": "创建面、边等对象的持久引用，供模型保存后跨会话恢复；拓扑变化可能令其失效。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "handle": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "document",
+          "handle"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_reference_resolve",
+      "description": "在明确的目标文档中恢复 base64 持久引用；检查错误码，不猜测替代实体。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "base64": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "document",
+          "base64"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_sketch_begin",
+      "description": "在基准面或平面面句柄 support 上新建草图；未指定 support 时使用前三个基准面之一 planeIndex=0/1/2。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "support": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "planeIndex": {
+            "type": "integer",
+            "default": 0
+          }
+        },
+        "required": [
+          "document"
+        ]
+      }
+    },
+    {
+      "name": "sw_sketch_entities",
+      "description": "按草图局部坐标创建几何，单位 mm。entities: [{kind:'rectangle'|'line'|'centerline',start:[x,y],end:[x,y]},{kind:'circle',center:[x,y],radiusMm:5},{kind:'arc',center:[x,y],start:[x,y],end:[x,y],clockwise:false}]。返回每个实体句柄；错误可能留下已创建元素。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "entities": true
+        },
+        "required": [
+          "document",
+          "entities"
+        ]
+      }
+    },
+    {
+      "name": "sw_sketch_spline",
+      "description": "在活动二维草图创建三次非有理 B-spline；controlPointsMm 是局部 [x,y] 控制点，knots 可省略以生成夹持均匀节点。逐点读回核对形状。fixedShape 默认 false；true 显式固定控制多边形定义的曲线，其他几何仍需设计约束。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "controlPointsMm": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          "knots": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number"
+            },
+            "default": null
+          },
+          "fixedShape": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "document",
+          "controlPointsMm"
+        ]
+      }
+    },
+    {
+      "name": "sw_sketch_relation",
+      "description": "对实体添加明确几何关系。线使用 sgHORIZONTAL2D/sgVERTICAL2D；两点使用 sgHORIZONTALPOINTS2D/sgVERTICALPOINTS2D（旧名 sgVERTPOINTS2D 自动兼容）。另支持 sgCOINCIDENT/sgPARALLEL/sgPERPENDICULAR/sgTANGENT/sgCONCENTRIC/sgSAMELENGTH。需核对关系对象和求解结果，不用全部固定代替设计约束。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "relation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "document",
+          "entities",
+          "relation"
+        ]
+      }
+    },
+    {
+      "name": "sw_dimension_add",
+      "description": "为选择实体添加驱动尺寸并读回。dimensionType=-1 自动，11 水平，12 垂直，5 半径，6 直径。positionMm=[x,y,z]；value 配合 unit=mm/m/deg/rad。返回 name 全名及 localName 文档内名称；后者可在文件保存改名后用于 sw_dimension_set。实际类型以 displayType 为准。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "positionMm": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "value": {
+            "type": "number"
+          },
+          "unit": {
+            "type": "string",
+            "default": "mm"
+          },
+          "dimensionType": {
+            "type": "integer",
+            "default": -1
+          }
+        },
+        "required": [
+          "document",
+          "entities",
+          "positionMm",
+          "value"
+        ]
+      }
+    },
+    {
+      "name": "sw_dimension_set",
+      "description": "按 sw_features 返回的尺寸全名修改驱动值，并重建和验证。方程驱动/参考尺寸可能拒绝写入。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "number"
+          },
+          "unit": {
+            "type": "string",
+            "default": "mm"
+          }
+        },
+        "required": [
+          "document",
+          "name",
+          "value"
+        ]
+      }
+    },
+    {
+      "name": "sw_sketch_fully_define",
+      "description": "以 datum 实体或模型原点为基准，给草图补齐尺寸。默认保留关系；relationMask 可显式指定 swSketchFullyDefineRelationType_e 位掩码，不使用固定约束。必须以返回的 constrainedStatus=3 确认完全定义。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "datum": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "relationMask": {
+            "type": "integer",
+            "default": 0
+          }
+        },
+        "required": [
+          "document"
+        ]
+      }
+    },
+    {
+      "name": "sw_sketch_end",
+      "description": "结束草图，返回用于后续拉伸的特征句柄及约束状态。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "document"
+        ]
+      }
+    },
+    {
+      "name": "sw_extrude",
+      "description": "对已结束草图拉伸凸台或切除，depthMm 为 mm；endCondition=blind/mid_plane，切除还支持 through_all。返回特征及重建/几何报告。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "sketch": {
+            "type": "string"
+          },
+          "depthMm": {
+            "type": "number"
+          },
+          "cut": {
+            "type": "boolean",
+            "default": false
+          },
+          "endCondition": {
+            "type": "string",
+            "default": "blind"
+          },
+          "reverse": {
+            "type": "boolean",
+            "default": false
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document",
+          "sketch",
+          "depthMm"
+        ]
+      }
+    },
+    {
+      "name": "sw_geometry",
+      "description": "分页查询零件 bodies/faces/edges。实体包围盒通过极值点精算，面包围盒为近似；边含顶点位置、面含面积法向量，单位 mm/mm²。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "default": "bodies"
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "default": 100
+          }
+        },
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_validate",
+      "description": "强制重建，报告特征/草图错误、实体数、体积 mm³、极值包围盒 mm；检查解析导引和受控扭转的持久输入一致性。precise=true 对完整同轴圆锥/圆柱，或裁剪边界可核实的非有理多项式曲面使用实际边界积分，返回 volumeIntegration；其他复杂边界尝试周期面细分并返回 volumeRefinement。nativeVolumeMm3 始终保留原始读数；precise=false 只读原始估计。装配报告有效组件及约束状态。数值收敛不是任意形状误差保证，交付需独立 STEP 和边界验算。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "precise": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [
+          "document"
+        ]
+      }
+    },
+    {
+      "name": "sw_component_add",
+      "description": "在装配中插入本地零件/子装配，以真实变换矩阵设置位置，translationMm=[x,y,z]。必要时加载源文档并保持打开；fixedComponent 控制固定。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "translationMm": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "fixedComponent": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "document",
+          "path",
+          "translationMm"
+        ]
+      }
+    },
+    {
+      "name": "sw_components",
+      "description": "读取装配组件句柄、路径、固定/抑制状态、实际约束状态及查询错误、变换矩阵和零件文档句柄。constrainedStatus=3 才是完全约束；固定组件单独判定。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_component_transform",
+      "description": "设置浮动组件精确位置并重建读回；translationMm 为 mm，rotation 为 SW 格式的 3×3 右手正交矩阵，默认单位阵。配合覆盖或固定组件会返回错误。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "component": {
+            "type": "string"
+          },
+          "translationMm": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "rotation": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number"
+            },
+            "default": null
+          }
+        },
+        "required": [
+          "document",
+          "component",
+          "translationMm"
+        ]
+      }
+    },
+    {
+      "name": "sw_mate_add",
+      "description": "两个装配上下文实体添加基础配合。mateType/alignment 用 swMateType_e/swMateAlign_e 查询；距离 mm，角度 deg。同心配合可 lockRotation=true；距离配合可 flip=true 切换另一解。返回错误码及实际约束报告，必须核对最终变换方向。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mateType": {
+            "type": "integer"
+          },
+          "alignment": {
+            "type": "integer",
+            "default": 0
+          },
+          "distanceMm": {
+            "type": "number",
+            "default": 0
+          },
+          "angleDeg": {
+            "type": "number",
+            "default": 0
+          },
+          "lockRotation": {
+            "type": "boolean",
+            "default": false
+          },
+          "flip": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "document",
+          "entities",
+          "mateType"
+        ]
+      }
+    },
+    {
+      "name": "sw_interference",
+      "description": "检查整个装配干涉，自动清空选择避免漏检，返回组件对及体积 mm³。coincidence 控制接触；complete=false 表示有未解析组件，不能宣称整装配无干涉。抑制组件单独列出。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "coincidence": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "document"
+        ]
+      }
+    },
+    {
+      "name": "sw_fillet",
+      "description": "为明确边句柄创建统一半径圆角，radiusMm 单位 mm；切线传播开启。返回重建和几何验证。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "radiusMm": {
+            "type": "number"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document",
+          "edges",
+          "radiusMm"
+        ]
+      }
+    },
+    {
+      "name": "sw_chamfer",
+      "description": "为明确边句柄创建距离-角度倒角，widthMm 为 mm，angleDeg 为度。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "widthMm": {
+            "type": "number"
+          },
+          "angleDeg": {
+            "type": "number",
+            "default": 45
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document",
+          "edges",
+          "widthMm"
+        ]
+      }
+    },
+    {
+      "name": "sw_revolve",
+      "description": "按草图特征和轴实体句柄创建实体旋转/旋转切除，axis 通常是草图中心线，angleDeg 范围 (0,360]。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "sketch": {
+            "type": "string"
+          },
+          "axis": {
+            "type": "string"
+          },
+          "angleDeg": {
+            "type": "number",
+            "default": 360
+          },
+          "cut": {
+            "type": "boolean",
+            "default": false
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document",
+          "sketch",
+          "axis"
+        ]
+      }
+    },
+    {
+      "name": "sw_reference_plane",
+      "description": "在零件中相对平面面/基准面创建偏置基准面，offsetMm>0，reverse 翻转偏置方向。返回可用于 sw_sketch_begin.support 的 feature。需要以草图坐标变换或面位置验证实际方向。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "offsetMm": {
+            "type": "number"
+          },
+          "reverse": {
+            "type": "boolean",
+            "default": false
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document",
+          "reference",
+          "offsetMm"
+        ]
+      }
+    },
+    {
+      "name": "sw_linear_pattern",
+      "description": "零件特征线性阵列；features 为种子特征句柄，direction 为直边/草图线/轴句柄。count 包含种子，spacingMm 为相邻间距。可指定 direction2、count2、spacing2Mm 创建完整二维阵列。geometryPattern 默认 false。返回重建、约束与体积报告；必须核对实际实例位置。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "direction": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "spacingMm": {
+            "type": "number"
+          },
+          "reverse": {
+            "type": "boolean",
+            "default": false
+          },
+          "direction2": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "count2": {
+            "type": "integer",
+            "default": 1
+          },
+          "spacing2Mm": {
+            "type": "number",
+            "default": 0
+          },
+          "reverse2": {
+            "type": "boolean",
+            "default": false
+          },
+          "geometryPattern": {
+            "type": "boolean",
+            "default": false
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document",
+          "features",
+          "direction",
+          "count",
+          "spacingMm"
+        ]
+      }
+    },
+    {
+      "name": "sw_circular_pattern",
+      "description": "零件特征圆周阵列；axis 为圆柱面/基准轴/直线轴实体句柄，count 包含种子。equalSpacing=true 时 angleDeg 为分布总角度，360 为完整均布圈；false 时为相邻项角度且不得重叠一圈。必须核对实际孔位及数量。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "axis": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "angleDeg": {
+            "type": "number",
+            "default": 360
+          },
+          "equalSpacing": {
+            "type": "boolean",
+            "default": true
+          },
+          "reverse": {
+            "type": "boolean",
+            "default": false
+          },
+          "geometryPattern": {
+            "type": "boolean",
+            "default": false
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document",
+          "features",
+          "axis",
+          "count"
+        ]
+      }
+    },
+    {
+      "name": "sw_sweep",
+      "description": "实体扫描。mode=native 默认原生 Sweep，profile 与 diameterMm 二选一；支持 cut/merge/guides，变截面用 Pierce 驱动。twistAngleDeg 在 [-360,360]，非零原生恒定扭转须显式截面且无 guides；原生转角精度需要独立检查。mode=analytic：首实体、完全定义圆截面+直线路径+单条内侧圆弧，按关联母线旋转。mode=polynomial：首实体、完全定义矩形+从中心出发的垂直直线路径、非零扭转角；按固定误差预算生成多项式 BaseBody，源输入变化后须在新零件重新生成，校验及保存会检查持久输入一致性。两种替代模式均要求 cut=false/merge=true，返回 nativeInterpolation=false；polynomial 不接受 guides。必须检查体积、边界和独立 STEP。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "diameterMm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "cut": {
+            "type": "boolean",
+            "default": false
+          },
+          "merge": {
+            "type": "boolean",
+            "default": true
+          },
+          "guides": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "default": null
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "mode": {
+            "type": "string",
+            "default": "native"
+          },
+          "twistAngleDeg": {
+            "type": "number",
+            "default": 0
+          }
+        },
+        "required": [
+          "document",
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "sw_loft",
+      "description": "实体放样。mode=smooth 默认原生 Blend；sectionwise 对相邻截面逐段放样，要求 merge=true、closed=false、无 guides。smooth 的 guideInfluence=0下一导引/1下一尖角/2下一边/3全局。mode=analytic 显式解析至面拉伸：仅支持首实体、全部输入完全定义、cut=false/merge=true/guideInfluence=0；开口为两个矩形+四条成对平移圆弧；closed=true 为至少三个径向矩形+上下内外四整圆。全部输入必须几何一致，否则拒绝；保留关联草图和持久输入检查，不冒充原生 Blend。返回实际 algorithm/nativeInterpolation。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "guides": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "default": null
+          },
+          "cut": {
+            "type": "boolean",
+            "default": false
+          },
+          "merge": {
+            "type": "boolean",
+            "default": true
+          },
+          "closed": {
+            "type": "boolean",
+            "default": false
+          },
+          "mode": {
+            "type": "string",
+            "default": "smooth"
+          },
+          "guideInfluence": {
+            "type": "integer",
+            "default": 0
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document",
+          "profiles"
+        ]
+      }
+    },
+    {
+      "name": "sw_curve_check",
+      "description": "检查草图直线/圆/圆弧/样条到零件实体边界的采样偏差。sketches 为已结束草图特征，忽略构造线；target=edges 检查实体边，faces 检查裁剪面。默认每段 33 点、toleranceMm=1e-6；返回最大偏差、最差点、最近边界点和 sampledDeviationWithinTolerance。不适用于内部中心路径。使用真实裁剪参数范围，采样通过不是全区间误差证明。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "sketches": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "toleranceMm": {
+            "type": "number",
+            "default": 1e-06
+          },
+          "samplesPerSegment": {
+            "type": "integer",
+            "default": 33
+          },
+          "target": {
+            "type": "string",
+            "default": "edges"
+          }
+        },
+        "required": [
+          "document",
+          "sketches"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_component_entity",
+      "description": "将零件中的面/边转换为指定组件的装配上下文实体；用于精确配合，避免坐标或同名实体歧义。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "component": {
+            "type": "string"
+          },
+          "sourceEntity": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "document",
+          "component",
+          "sourceEntity"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_view_capture",
+      "description": "通过 SW API 输出模型标准视图并返回 MCP PNG 图像，供 Agent 视觉核验。path 为不存在的 .bmp 绝对路径；view=1前/2后/3左/4右/5上/6下/7等轴测。会改变当前视图。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "view": {
+            "type": "integer",
+            "default": 7
+          },
+          "width": {
+            "type": "integer",
+            "default": 1280
+          },
+          "height": {
+            "type": "integer",
+            "default": 960
+          }
+        },
+        "required": [
+          "document",
+          "path"
+        ]
+      }
+    }
+  ]
+}
