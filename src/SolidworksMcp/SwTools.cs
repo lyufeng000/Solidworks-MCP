@@ -163,4 +163,19 @@ public sealed class SwTools(SwWorker worker, ApiCatalog catalog)
         if (bytes != null) result.Content = [..result.Content, ImageContentBlock.FromBytes(bytes, "image/png")];
         return result;
     }
+
+    [McpServerTool(Name = "sw_simulation", ReadOnly = true), Description("读取 SOLIDWORKS Simulation 算例、网格、材料、约束、载荷与结果云图状态，并返回可传入 sw_api_invoke 的 ICosmosWorks/ICWStudy 句柄。")]
+    public Task<CallToolResult> Simulation(string document, string? studyName = null, CancellationToken ct = default) => Do(w => w.SimulationStatus(document, studyName), ct);
+
+    [McpServerTool(Name = "sw_simulation_setup"), Description("创建、配置、激活或删除 SOLIDWORKS Simulation 算例并设置材料（库材料或各向同性自定义）、约束（fixed/immovable/symmetric/roller/hinge/reference）及载荷（force/torque/pressure/gravity/temperature/convection）。action=create/configure/activate/delete/delete_load_or_restraint。")]
+    public Task<CallToolResult> SimulationSetup(string document, string studyName, string action = "create", string analysisType = "static", string meshType = "solid", JsonElement? material = null, JsonElement? restraints = null, JsonElement? loads = null, string? itemName = null, int? modeCount = null, bool steadyState = true, CancellationToken ct = default) =>
+        Do(w => w.SimulationSetup(document, studyName, action, analysisType, meshType, material ?? default, restraints ?? default, loads ?? default, itemName, modeCount, steadyState), ct);
+
+    [McpServerTool(Name = "sw_simulation_run"), Description("生成 Simulation 网格并运行算例求解（static/frequency/buckling/thermal 等），返回单元/节点数、最差雅可比比率、求解耗时与可用结果云图名称。")]
+    public Task<CallToolResult> SimulationRun(string document, string? studyName = null, double? elementSizeMm = null, double? toleranceMm = null, string quality = "high", bool remesh = false, bool solve = true, CancellationToken ct = default) =>
+        Do(w => w.SimulationRun(document, studyName, elementSizeMm, toleranceMm, quality, remesh, solve), ct, quietEvents: true);
+
+    [McpServerTool(Name = "sw_simulation_results", ReadOnly = true), Description("读取 Simulation 算例结果：结构应力/位移/应变/安全系数/指定实体支反力、模态频率与质量参与率、屈曲载荷因子及热稳态温度与热通量；可选 activatePlot 激活云图供 sw_view_capture 截图。")]
+    public Task<CallToolResult> SimulationResults(string document, string? studyName = null, int step = 1, string stressComponent = "von_mises", string displacementComponent = "ures", string fosCriterion = "von_mises", string[]? reactionEntities = null, string? activatePlot = null, CancellationToken ct = default) =>
+        Do(w => w.SimulationResults(document, studyName, step, stressComponent, displacementComponent, fosCriterion, reactionEntities, activatePlot), ct);
 }

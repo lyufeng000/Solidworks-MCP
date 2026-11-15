@@ -54,6 +54,10 @@
 | `sw_mate_add` | document, entities[2], mateType, alignment, distanceMm, angleDeg, lockRotation=false, flip=false | 基础配合；同心锁转、距离反向 |
 | `sw_interference` | document, coincidence=false | 全装配干涉 |
 | `sw_view_capture` | document, path, view=7, width=1280, height=960 | BMP 文件与 MCP PNG 图像 |
+| `sw_simulation` | document, studyName? | 读取 Simulation 算例、网格、材料、载荷/约束、云图及句柄 |
+| `sw_simulation_setup` | document, studyName, action=create, analysisType=static, meshType=solid, material?, restraints?, loads?, itemName?, modeCount?, steadyState=true | 创建/配置/激活/删除算例并设置材料、约束与载荷 |
+| `sw_simulation_run` | document, studyName?, elementSizeMm?, toleranceMm?, quality=high, remesh=false, solve=true | 生成网格并求解算例，返回网格质量与云图列表 |
+| `sw_simulation_results` | document, studyName?, step=1, stressComponent=von_mises, displacementComponent=ures, fosCriterion=von_mises, reactionEntities?, activatePlot? | 读取应力/位移/应变/安全系数/支反力/模态/屈曲/热结果与激活云图 |
 
 带 `?` 的参数可省略。文件路径必须绝对。输出目录须已存在。STEP AP 版本、STL 精度等沿用 SW 设置；如需指定，先检索对应首选项 API 并在操作后恢复设置。`precise=true` 对含复杂曲线边界的纯实体零件 STEP 额外应用临时副本细分，详见下文。
 
@@ -174,3 +178,19 @@
 `sw_sweep.twistAngleDeg` 为带符号角度。`mode=polynomial` 用于首个矩形截面、垂直直线路径的受控扭转，实际类型为 BaseBody，源输入变化后必须重新生成；`mode=native` 仍返回原生 Sweep，严格转角精度有失败对照。`sw_validate.volumeIntegration.method=polynomial_brep_boundary` 表示从实际边界积分。
 
 通用 API 的 `$array:"Dispatch"` 显式传递 COM Dispatch 数组，适用于要求此类型的 Modeler 曲面缝合接口；不能用普通 Object 数组的调用成功状态代替业务返回值检查。完整语义见 [样条及扭转](freeform-modeling.md)。
+
+## Simulation 工具参数与 COM 规则
+
+- **专用工具单位约定**：长度/网格尺寸/位移用 `mm`，应力/模量/压强用 `MPa`，力用 `N`，扭矩用 `N·m`，密度用 `kg/m³`，温度用 `°C`，热通量用 `W/m²`，对流换热系数用 `W/(m²·K)`，频率用 `Hz`。底层 `cosworks` 原始 COM 接口按 API 签名声明的单位传入（多数为 SI）。
+- **算例与网格参数**：`sw_simulation_setup.analysisType` 支持 `static`、`frequency`、`buckling`、`thermal`、`nonlinear`、`droptest`、`fatigue`、`dynamic`、`pressure_vessel`、`optimization`、`topology`；`meshType` 支持 `solid`、`shell_mid`、`shell_surface`、`mixed`、`beam`。
+- **材料定义（`material`）**：
+  - 库材料：`{"name": "AISI 304", "library": "可选 .sldmat 绝对路径", "body": "可选实体/组件筛选"}`。未传 `library` 时自动按当前 SW 语言目录优先搜索 `solidworks materials.sldmat`。
+  - 自定义各向同性材料：`{"custom": true, "name": "...", "youngsModulusMpa": 200000, "poissonsRatio": 0.3, "densityKgM3": 7850}`，可选 `yieldStrengthMpa`、`tensileStrengthMpa`、`thermalConductivityWMK`、`specificHeatJGK`、`thermalExpansionPerK`。
+- **约束定义（`restraints` 数组）**：每项含 `kind`（`fixed`、`immovable`、`symmetric`、`roller`、`hinge`、`reference`）与 `entities`（面/边/顶点句柄数组）。`kind="reference"` 另须传 `reference` 句柄及可选 `constrainTranslations`、`translationsMm`、`constrainRotations`、`rotationsRad`。
+- **载荷定义（`loads` 数组）**：
+  - `force`：法向模式传 `valueN` 与可选 `reverse=false`（`reverse=true` 为沿外法线拉伸）；定向模式传 `direction`（参考基准面/平面/边句柄）与 `componentsN[3]`。
+  - `torque`：传 `entities`、`axis`（基准轴/圆柱面/直边句柄）、`valueNm`、可选 `reverse=false`。
+  - `pressure`：传 `entities`、`valueMpa`（>0）、可选 `reverse=false`。
+  - `gravity`：传 `reference`、`accelerationMS2[3]`（默认 `[0, 0, 9.81]`）、可选 `reverse=false`。
+  - `temperature`：传 `entities`、`celsius`；`convection`：传 `entities`、`coefficientWM2K`、`ambientTemperatureCelsius`。
+- **运行前提与原始 `cosworks` 调用规范**：Simulation 插件只绑定当前可见的活动零件或装配体文档（不支持工程图）；如当前窗口不可见，工具会自动设为可见并激活目标文档。若通过 `sw_api_invoke` 直接调用 `ICosmosWorks` / `ICW*` 原生接口，实体集合 `DispArray` 参数须传 `{"$array": "Dispatch", "items": [...]}`，而标量参考几何 `RefGeom` / `RefEntity` 须传原生 COM 对象句柄 `{"$ref": "sw:..."}`（如平面、边或基准面特征 `IFeature`，切勿对基准面传入 `GetSpecificFeature2()` 返回的 `IRefPlane`）。

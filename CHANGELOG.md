@@ -1,5 +1,11 @@
 # 变更记录
 
+## Unreleased
+
+- 新增 4 个 Simulation 有限元分析工具（工具总数增至 48）：`sw_simulation`、`sw_simulation_setup`、`sw_simulation_run`、`sw_simulation_results`，覆盖静应力、模态频率、屈曲、稳态/瞬态热算例建立、库/自定义材料、多类约束与载荷、网格求解及结果读回。
+- 将 `SolidWorks.Interop.cosworks.dll` 纳入 `ApiCatalog` 与 `SwWorker.Pack` 元数据及句柄编组范围，支持 `sw_api_search`、`sw_api_describe` 与 `sw_api_invoke` 直接扩展调用 `ICosmosWorks` / `ICW*` 接口。
+- 新增 `tests/simulation.py` 端到端实机回归（对比悬臂梁轴向拉伸、横向弯曲、自由振动一阶模态与一维稳态导热解析解），并同步更新 `scripts/verify.ps1`、`scripts/collect-verification.py` 与 `scripts/audit-release.py`。
+
 ## 1.0.0-deploy.1（部署层）
 
 - 保留 1.0.0 服务 DLL、原源码、原脚本和验收产物，通过 266 文件哈希清单核对。

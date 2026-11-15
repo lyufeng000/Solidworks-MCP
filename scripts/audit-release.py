@@ -12,7 +12,7 @@ def main():
         if not passed:raise AssertionError(name)
     try:
         check('全部准入条件满足',s['fullAcceptancePassed'])
-        check('44 个工具及十一套完整回归',s['directSuccessfulToolCount']==s['discoveredToolCount']==44 and len(s['suites'])==11)
+        check('48 个工具及十二套完整回归',s['directSuccessfulToolCount']==s['discoveredToolCount']==48 and len(s['suites'])==12)
         check('发布二进制匹配',sha(root/'artifacts/server/SolidworksMcp.dll')==s['binarySha256'])
         for name,digest in s['sourceSha256'].items():check('源码 '+name,sha(root/name)==digest)
         for name,digest in s['artifactSha256'].items():check('实测产物 '+name,sha(results/name)==digest)

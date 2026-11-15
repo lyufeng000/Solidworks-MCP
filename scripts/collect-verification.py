@@ -16,7 +16,7 @@ def main():
     schema=json.loads((args.results/'tool-schema.json').read_text(encoding='utf-8'))
     discovered={t['name'] for t in schema['tools']}
     summaries=[];used=set();hashes=set();observations=[];geometry_observations=[]
-    for name in ['protocol','smoke','features','remaining','mechanical','precision','advanced','guided','analytic','freeform','quiet-events']:
+    for name in ['protocol','smoke','features','remaining','mechanical','precision','advanced','guided','analytic','freeform','quiet-events','simulation']:
         path=args.results/name/'result.json'
         result=json.loads(path.read_text(encoding='utf-8'))
         calls=result['calls'];used.update(c['tool'] for c in calls if not c['isError'])

@@ -543,7 +543,7 @@ public sealed partial class SwWorker : IDisposable
         if (Marshal.IsComObject(value))
         {
             var supported = new List<string>();
-            foreach (var name in new[] { "IModelDoc2", "IPartDoc", "IAssemblyDoc", "IDrawingDoc", "IFeature", "ISketch", "ISketchSegment", "ISketchPoint", "IBody2", "IFace2", "IEdge", "IVertex", "IEntity", "IComponent2", "IDimension", "IDisplayDimension", "ISldWorks" })
+            foreach (var name in new[] { "IModelDoc2", "IPartDoc", "IAssemblyDoc", "IDrawingDoc", "IFeature", "ISketch", "ISketchSegment", "ISketchPoint", "IBody2", "IFace2", "IEdge", "IVertex", "IEntity", "IComponent2", "IDimension", "IDisplayDimension", "ISldWorks", "ICwAddincallback", "ICosmosWorks", "ICWModelDoc", "ICWStudyManager", "ICWStudy", "ICWSolidManager", "ICWSolidComponent", "ICWSolidBody", "ICWMaterial", "ICWLoadsAndRestraintsManager", "ICWLoadsAndRestraints", "ICWRestraint", "ICWForce", "ICWPressure", "ICWGravity", "ICWTemperature", "ICWConvection", "ICWMesh", "ICWMeshControl", "ICWResults", "ICWPlot", "ICWContactManager", "ICWFrequencyStudyOptions", "ICWBucklingStudyOptions", "ICWThermalStudyOptions", "ICWTopologyStudyManager" })
                 if (catalog.Interfaces.TryGetValue(name, out var t) && t.IsInstanceOfType(value)) supported.Add(name);
             return new { @ref = Ref(value, owner), interfaces = supported };
         }

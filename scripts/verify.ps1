@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
     [string]$PrecisionPython
 )
@@ -33,6 +33,8 @@ python (Join-Path $projectRoot 'tests\freeform.py') --dll $server --output (Join
 if ($LASTEXITCODE -ne 0) { throw '样条、扭转及机械装配实测失败；查看 freeform\result.json。' }
 python (Join-Path $projectRoot 'tests\quiet_events.py') --dll $server --output (Join-Path $OutputDirectory 'quiet-events')
 if ($LASTEXITCODE -ne 0) { throw '事件音效作用域及原偏好恢复失败；查看 quiet-events\result.json。' }
+python (Join-Path $projectRoot 'tests\simulation.py') --dll $server --output (Join-Path $OutputDirectory 'simulation')
+if ($LASTEXITCODE -ne 0) { throw 'Simulation 力学与热学实测失败；查看 simulation\result.json。' }
 if ($PrecisionPython) {
     & $PrecisionPython (Join-Path $projectRoot 'tests\occt_precision.py') --mechanical (Join-Path $OutputDirectory 'mechanical') --precision (Join-Path $OutputDirectory 'precision') --advanced (Join-Path $OutputDirectory 'advanced') --guided (Join-Path $OutputDirectory 'guided') --analytic (Join-Path $OutputDirectory 'analytic') --output (Join-Path $OutputDirectory 'occt-precision.json')
     $precisionExit = $LASTEXITCODE

@@ -21,5 +21,9 @@
       <HintPath>$(SwInstallDir)\api\redist\SolidWorks.Interop.swconst.dll</HintPath>
       <EmbedInteropTypes>false</EmbedInteropTypes><Private>false</Private>
     </Reference>
+    <Reference Include="SolidWorks.Interop.cosworks">
+      <HintPath>$(SwInstallDir)\api\redist\SolidWorks.Interop.cosworks.dll</HintPath>
+      <EmbedInteropTypes>false</EmbedInteropTypes><Private>false</Private>
+    </Reference>
   </ItemGroup>
 </Project>

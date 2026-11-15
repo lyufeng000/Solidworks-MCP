@@ -7,15 +7,34 @@ namespace SolidworksMcp;
 
 public sealed class ApiCatalog
 {
-    public readonly Dictionary<string, Type> Interfaces = typeof(ISldWorks).Assembly.GetTypes()
-        .Where(t => t.IsInterface && t.Name.StartsWith('I') && t.IsImport)
-        .ToDictionary(t => t.Name, StringComparer.Ordinal);
-    public readonly Dictionary<string, Type> Enums = typeof(swDocumentTypes_e).Assembly.GetTypes()
-        .Where(t => t.IsEnum).ToDictionary(t => t.Name, StringComparer.Ordinal);
+    readonly Assembly? cosworks = TryLoadCosworks();
+    public readonly Dictionary<string, Type> Interfaces;
+    public readonly Dictionary<string, Type> Enums;
+
+    public ApiCatalog()
+    {
+        var ifaceTypes = typeof(ISldWorks).Assembly.GetTypes()
+            .Concat(cosworks?.GetTypes() ?? [])
+            .Where(t => t.IsInterface && t.Name.StartsWith('I') && t.IsImport);
+        Interfaces = ifaceTypes.ToDictionary(t => t.Name, StringComparer.Ordinal);
+
+        var enumTypes = typeof(swDocumentTypes_e).Assembly.GetTypes()
+            .Concat(cosworks?.GetTypes() ?? [])
+            .Where(t => t.IsEnum);
+        Enums = enumTypes.ToDictionary(t => t.Name, StringComparer.Ordinal);
+    }
+
+    static Assembly? TryLoadCosworks()
+    {
+        try { return Assembly.Load("SolidWorks.Interop.cosworks"); }
+        catch { return null; }
+    }
 
     public object Statistics() => new
     {
         assemblyVersion = typeof(ISldWorks).Assembly.GetName().Version?.ToString(),
+        simulationInteropLoaded = cosworks != null,
+        simulationAssemblyVersion = cosworks?.GetName().Version?.ToString(),
         interfaces = Interfaces.Count,
         methods = Interfaces.Values.Sum(t => t.GetMethods().Count(m => !m.IsSpecialName)),
         properties = Interfaces.Values.Sum(t => t.GetProperties().Length),
@@ -44,7 +63,7 @@ public sealed class ApiCatalog
             {
                 name = m.Name, returns = TypeName(m.ReturnType), nativeOnly = NativeOnly(m),
                 parameters = m.GetParameters().Select(p => new { name = p.Name, type = TypeName(p.ParameterType), isOut = p.IsOut, isByRef = p.ParameterType.IsByRef, optional = p.IsOptional }),
-                help = Help(name, m.Name)
+                help = Help(t, m.Name)
             }),
             properties = t.GetProperties().Where(p => string.IsNullOrEmpty(member) || p.Name == member).Select(p => new
             {
@@ -52,12 +71,18 @@ public sealed class ApiCatalog
                 index = p.GetIndexParameters().Select(i => new { name = i.Name, type = TypeName(i.ParameterType) }),
                 getParameters = p.GetMethod?.GetParameters().Select(i => new { name = i.Name, type = TypeName(i.ParameterType) }),
                 setParameters = p.SetMethod?.GetParameters().Select(i => new { name = i.Position == p.SetMethod.GetParameters().Length - 1 ? "value" : i.Name, comName = i.Name, type = TypeName(i.ParameterType) }),
-                help = Help(name, p.Name)
+                help = Help(t, p.Name)
             })
         };
     }
 
-    static string Help(string type, string member) => $"https://help.solidworks.com/{typeof(ISldWorks).Assembly.GetName().Version!.Major + 1992}/English/api/sldworksapi/SolidWorks.Interop.sldworks~SolidWorks.Interop.sldworks.{type}~{member}.html";
+    static string Help(Type type, string member)
+    {
+        var year = typeof(ISldWorks).Assembly.GetName().Version!.Major + 1992;
+        if (type.Namespace == "SolidWorks.Interop.cosworks")
+            return $"https://help.solidworks.com/{year}/English/api/swsimulationapi/SolidWorks.Interop.cosworks~SolidWorks.Interop.cosworks.{type.Name}~{member}.html";
+        return $"https://help.solidworks.com/{year}/English/api/sldworksapi/SolidWorks.Interop.sldworks~SolidWorks.Interop.sldworks.{type.Name}~{member}.html";
+    }
 
     public object Search(string query, int offset, int limit)
     {
