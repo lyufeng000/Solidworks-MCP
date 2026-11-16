@@ -75,8 +75,11 @@ public sealed partial class SwWorker
 
         if (!string.IsNullOrWhiteSpace(studyName))
         {
-            var (idx, study) = FindStudy(sm, studyName);
-            studies.Add(DescribeStudy(doc, document, sm, idx, study));
+            if (!TryFindStudy(sm, studyName, out int idx, out var study) && optimizationRecords.TryGetValue((document, studyName), out var optRec))
+                (idx, study) = FindStudy(sm, optRec.BaseStudyName);
+            else if (study == null)
+                (idx, study) = FindStudy(sm, studyName);
+            studies.Add(DescribeStudy(doc, document, sm, idx, study!));
         }
         else
         {
@@ -232,6 +235,15 @@ public sealed partial class SwWorker
     {
         var doc = Document(document, active: true);
         var (_, _, sm) = EnsureCosmosWorks(doc, document);
+        if (!string.IsNullOrWhiteSpace(studyName)
+            && !TryFindStudy(sm, studyName, out _, out _)
+            && optimizationRecords.TryGetValue((document, studyName), out var standaloneOpt))
+        {
+            return solve
+                ? ExecuteOptimizationIterations(doc, document, sm, standaloneOpt, elementSizeMm, toleranceMm, quality)
+                : new { studyName, mode = "optimization", solved = false };
+        }
+
         var (idx, study) = ResolveTargetStudy(sm, studyName);
         sm.ActiveStudy = idx;
 
@@ -242,36 +254,38 @@ public sealed partial class SwWorker
             _ => throw new ArgumentException("quality 必须为 high 或 draft。")
         };
 
+        bool requiresOwnMesh = study.AnalysisType is not ((int)swsAnalysisStudyType_e.swsAnalysisStudyTypeFatigue
+            or (int)swsAnalysisStudyType_e.swsAnalysisStudyTypePressureVessel);
+
         var mesh = study.Mesh;
-        mesh.Quality = qualityCode;
-
         bool meshed = false;
-        double usedSizeMm = MeshLengthToMm(mesh, mesh.ElementSize);
-        double usedTolMm = MeshLengthToMm(mesh, mesh.Tolerance);
-        if (remesh || mesh.ElementCount == 0 || elementSizeMm.HasValue || toleranceMm.HasValue)
-        {
-            mesh.GetDefaultElementSizeAndTolerance((int)swsLinearUnit_e.swsLinearUnitMillimeters, out double defSize, out double defTol);
-            usedSizeMm = elementSizeMm ?? defSize;
-            usedTolMm = toleranceMm ?? (elementSizeMm.HasValue ? usedSizeMm * 0.05 : defTol);
-            Need(double.IsFinite(usedSizeMm) && usedSizeMm > 0, "elementSizeMm 必须大于 0。");
-            Need(double.IsFinite(usedTolMm) && usedTolMm > 0, "toleranceMm 必须大于 0。");
+        double usedSizeMm = mesh != null ? MeshLengthToMm(mesh, mesh.ElementSize) : 0;
+        double usedTolMm = mesh != null ? MeshLengthToMm(mesh, mesh.Tolerance) : 0;
 
-            int meshErr = study.CreateMesh((int)swsLinearUnit_e.swsLinearUnitMillimeters, usedSizeMm, usedTolMm);
-            if (meshErr != 0 || mesh.IsMeshFailed2 || mesh.ElementCount <= 0)
+        if (requiresOwnMesh && mesh != null)
+        {
+            mesh.Quality = qualityCode;
+            if (remesh || mesh.ElementCount == 0 || elementSizeMm.HasValue || toleranceMm.HasValue)
             {
-                var failedComps = SafeStringArray(() => mesh.GetFailedComponents(out _));
-                throw new InvalidOperationException($"网格划分失败：{EnumLabel<swsStudyMeshError_e>(meshErr)}（nodes={mesh.NodeCount}, elements={mesh.ElementCount}, failedComponents=[{string.Join(", ", failedComps)}]）。");
+                mesh.GetDefaultElementSizeAndTolerance((int)swsLinearUnit_e.swsLinearUnitMillimeters, out double defSize, out double defTol);
+                usedSizeMm = elementSizeMm ?? defSize;
+                usedTolMm = toleranceMm ?? (elementSizeMm.HasValue ? usedSizeMm * 0.05 : defTol);
+                Need(double.IsFinite(usedSizeMm) && usedSizeMm > 0, "elementSizeMm 必须大于 0。");
+                Need(double.IsFinite(usedTolMm) && usedTolMm > 0, "toleranceMm 必须大于 0。");
+
+                int meshErr = study.CreateMesh((int)swsLinearUnit_e.swsLinearUnitMillimeters, usedSizeMm, usedTolMm);
+                if (meshErr != 0 || mesh.IsMeshFailed2 || mesh.ElementCount <= 0)
+                {
+                    var failedComps = SafeStringArray(() => mesh.GetFailedComponents(out _));
+                    throw new InvalidOperationException($"网格划分失败：{EnumLabel<swsStudyMeshError_e>(meshErr)}（nodes={mesh.NodeCount}, elements={mesh.ElementCount}, failedComponents=[{string.Join(", ", failedComps)}]）。");
+                }
+                meshed = true;
             }
-            meshed = true;
         }
 
         int runErr = 0;
         if (solve)
-        {
-            runErr = study.RunAnalysis();
-            if (runErr != 0)
-                throw new InvalidOperationException($"算例 \"{study.Name}\" 求解失败：{DescribeRunError(runErr)}。");
-        }
+            runErr = RunStudyWithSmartFallbacks(document, sm, idx, study);
 
         var plots = SafePlotNames(study.Results);
         return new
@@ -283,7 +297,7 @@ public sealed partial class SwWorker
             solved = solve,
             runErrorCode = runErr,
             solutionTimeSec = solve ? (int?)study.GetTotalSolutionTime() : null,
-            mesh = new
+            mesh = mesh == null ? null : new
             {
                 handle = Pack(mesh, document),
                 meshState = mesh.MeshState,
@@ -312,7 +326,18 @@ public sealed partial class SwWorker
     {
         var doc = Document(document, active: true);
         var (_, _, sm) = EnsureCosmosWorks(doc, document);
-        var (idx, study) = ResolveTargetStudy(sm, studyName);
+        int idx;
+        ICWStudy study;
+        if (!string.IsNullOrWhiteSpace(studyName)
+            && !TryFindStudy(sm, studyName, out _, out _)
+            && optimizationRecords.TryGetValue((document, studyName), out var standaloneOpt))
+        {
+            (idx, study) = FindStudy(sm, standaloneOpt.BaseStudyName);
+        }
+        else
+        {
+            (idx, study) = ResolveTargetStudy(sm, studyName);
+        }
         sm.ActiveStudy = idx;
 
         var res = study.Results as ICWResults
@@ -343,21 +368,48 @@ public sealed partial class SwWorker
         if (atype is (int)swsAnalysisStudyType_e.swsAnalysisStudyTypeStatic
             or (int)swsAnalysisStudyType_e.swsAnalysisStudyTypeNonlinear
             or (int)swsAnalysisStudyType_e.swsAnalysisStudyTypeDropTest
-            or (int)swsAnalysisStudyType_e.swsAnalysisStudyTypeDynamic)
+            or (int)swsAnalysisStudyType_e.swsAnalysisStudyTypeDynamic
+            or (int)swsAnalysisStudyType_e.swsAnalysisStudyTypePressureVessel
+            or (int)swsAnalysisStudyType_e.swsAnalysisStudyTypeTopology_Static)
         {
             int stressCode = ParseStressComponent(stressComponent);
-            var stressRaw = res.GetMinMaxStress(stressCode, 0, step, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int sErr);
-            stress = ParseNodeMinMax(mesh, stressRaw, sErr, stressComponent, "MPa");
-
             int dispCode = ParseDisplacementComponent(displacementComponent);
-            var dispRaw = res.GetMinMaxDisplacement(dispCode, step, null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out int dErr);
-            displacement = ParseNodeMinMax(mesh, dispRaw, dErr, displacementComponent, "mm");
+
+            if (atype == (int)swsAnalysisStudyType_e.swsAnalysisStudyTypeDynamic
+                && study.DynamicAnalysisSubType == (int)swsDynamicAnalysisSubType_e.swsDynamicAnalysisSubTypeRandom)
+            {
+                var stressRms = res.GetMinMaxStressRMS(stressCode, 0, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int rsErr);
+                stress = ParseNodeMinMax(mesh, stressRms, rsErr, stressComponent, "MPa");
+                var dispRms = res.GetMinMaxDisplacementRMS(dispCode, null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out int rdErr);
+                displacement = ParseNodeMinMax(mesh, dispRms, rdErr, displacementComponent, "mm");
+            }
+            else if (atype == (int)swsAnalysisStudyType_e.swsAnalysisStudyTypeDynamic
+                && study.DynamicAnalysisSubType == (int)swsDynamicAnalysisSubType_e.swsDynamicAnalysisSubTypeHarmonic)
+            {
+                var hsRaw = res.GetMinMaxStressForHarmonic2(stressCode, false, true, step, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int hsErr);
+                if (hsErr != 0) hsRaw = res.GetMinMaxStress(stressCode, 0, step, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out hsErr);
+                stress = ParseNodeMinMax(mesh, hsRaw, hsErr, stressComponent, "MPa");
+
+                var hdRaw = res.GetMinMaxDisplacementForHarmonic(dispCode, step, null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out int hdErr);
+                if (hdErr != 0) hdRaw = res.GetMinMaxDisplacement(dispCode, step, null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out hdErr);
+                displacement = ParseNodeMinMax(mesh, hdRaw, hdErr, displacementComponent, "mm");
+            }
+            else
+            {
+                var stressRaw = res.GetMinMaxStress(stressCode, 0, step, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int sErr);
+                stress = ParseNodeMinMax(mesh, stressRaw, sErr, stressComponent, "MPa");
+
+                var dispRaw = res.GetMinMaxDisplacement(dispCode, step, null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out int dErr);
+                displacement = ParseNodeMinMax(mesh, dispRaw, dErr, displacementComponent, "mm");
+            }
 
             var strainRaw = res.GetMinMaxStrain((int)swsStrainComponent_e.swsStrainComponentESTRN, 0, step, null, out int eErr);
             strain = ParseElementMinMax(mesh, strainRaw, eErr, "ESTRN", "dimensionless");
 
             int fosCode = ParseFosCriterion(fosCriterion);
             var fosRaw = res.GetMinMaxFactorOfSafety(true, null, fosCode, 0, out int fosErr);
+            if (fosErr != 0 && atype != (int)swsAnalysisStudyType_e.swsAnalysisStudyTypeStatic)
+                fosRaw = res.GetMinMaxFactorOfSafety2(true, null, fosCode, 0, step, out fosErr);
             factorOfSafety = ParseFos(fosRaw, fosErr, fosCriterion);
 
             if (reactionEntities is { Length: > 0 })
@@ -397,6 +449,10 @@ public sealed partial class SwWorker
             };
         }
 
+        object? advanced = ExtractAdvancedResultsForStudy(doc, document, sm, study, res, step, stressComponent, displacementComponent, fosCriterion);
+        if (advanced == null && !string.IsNullOrWhiteSpace(studyName) && optimizationRecords.TryGetValue((document, studyName!), out var optResRec) && optResRec.Executed)
+            advanced = BuildOptimizationResultsObject(optResRec);
+
         return new
         {
             studyName = study.Name,
@@ -414,7 +470,8 @@ public sealed partial class SwWorker
             reactionForces,
             resonantFrequencies,
             bucklingLoadFactors,
-            thermal
+            thermal,
+            advanced
         };
     }
 
@@ -598,9 +655,10 @@ public sealed partial class SwWorker
             bodies,
             loadsAndRestraints = items,
             mesh = meshSummary,
-            hasResults = results != null && steps > 0,
+            hasResults = HasAdvancedStudyResults(study, results, steps),
             availableSteps = steps,
-            plots
+            plots,
+            advancedOptions = DescribeAdvancedStudyOptions(doc, documentId, study)
         };
     }
 
@@ -610,19 +668,22 @@ public sealed partial class SwWorker
         bool custom = material.TryGetProperty("custom", out var cProp) && cProp.ValueKind == JsonValueKind.True;
         string? bodyFilter = material.TryGetProperty("body", out var bProp) && bProp.ValueKind == JsonValueKind.String ? bProp.GetString() : null;
 
-        var targets = CollectTargetBodies(study, bodyFilter);
-        Need(targets.Count > 0, string.IsNullOrWhiteSpace(bodyFilter)
-            ? "算例中未找到可赋材料的实体。"
-            : $"算例中未找到名称匹配 \"{bodyFilter}\" 的实体。");
-
         if (custom)
         {
+            var targets = CollectTargetBodies(study, bodyFilter);
+            Need(targets.Count > 0, string.IsNullOrWhiteSpace(bodyFilter)
+                ? "算例中未找到可赋材料的实体。"
+                : $"算例中未找到名称匹配 \"{bodyFilter}\" 的实体。");
+
             string customName = material.TryGetProperty("name", out var nProp) && nProp.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(nProp.GetString())
                 ? nProp.GetString()!
                 : "CustomMaterial";
-            double exMpa = RequiredDouble(material, "youngsModulusMpa");
+            double exMpa = OptionalDouble(material, "youngsModulusMpa")
+                ?? (OptionalDouble(material, "elasticModulusGpa") is double egpa ? egpa * 1000.0 : RequiredDouble(material, "youngsModulusMpa"));
             double nu = RequiredDouble(material, "poissonsRatio");
-            double dens = RequiredDouble(material, "densityKgM3");
+            double dens = OptionalDouble(material, "densityKgM3")
+                ?? OptionalDouble(material, "massDensityKgM3")
+                ?? RequiredDouble(material, "densityKgM3");
             Need(exMpa > 0, "youngsModulusMpa 必须大于 0。");
             Need(nu > -1.0 && nu < 0.5, "poissonsRatio 必须在 (-1, 0.5) 之间。");
             Need(dens > 0, "densityKgM3 必须大于 0。");
@@ -665,20 +726,90 @@ public sealed partial class SwWorker
             string? libArg = material.TryGetProperty("library", out var lProp) && lProp.ValueKind == JsonValueKind.String ? lProp.GetString() : null;
             var (dbPath, resolvedName) = ResolveMaterialDatabase(libArg, matName);
 
+            bool isNonlinear = study.AnalysisType == (int)swsAnalysisStudyType_e.swsAnalysisStudyTypeNonlinear;
             if (doc is IPartDoc partDoc && string.IsNullOrWhiteSpace(bodyFilter))
+            {
                 partDoc.SetMaterialPropertyName2("", dbPath, resolvedName);
+                try { study.UpdateAllComponents(); } catch { }
+            }
+
+            var targets = CollectTargetBodies(study, bodyFilter);
+            Need(targets.Count > 0, string.IsNullOrWhiteSpace(bodyFilter)
+                ? "算例中未找到可赋材料的实体。"
+                : $"算例中未找到名称匹配 \"{bodyFilter}\" 的实体。");
 
             var applied = new List<object>();
             foreach (var (compName, cwBody) in targets)
             {
-                int ret = cwBody.SetLibraryMaterial(dbPath, resolvedName);
+                // Nonlinear 算例中 CWSolidBody.SetLibraryMaterial 在 cosworks.dll 存在空指针故障 (0x80010105)，直接走官方推荐的 GetDefaultMaterial + SetSolidBodyMaterial
+                if (isNonlinear)
+                {
+                    string matLabel = ApplySldmatMaterialViaSolidBody(cwBody, dbPath, resolvedName);
+                    applied.Add(new { component = compName, body = cwBody.SolidBodyName, material = matLabel });
+                    continue;
+                }
+
+                int ret = 0;
+                try
+                {
+                    ret = cwBody.SetLibraryMaterial(dbPath, resolvedName);
+                }
+                catch (COMException)
+                {
+                    ret = 0;
+                }
+
                 var readback = cwBody.GetSolidBodyMaterial();
-                Need(ret != 0 && !string.IsNullOrWhiteSpace(readback?.MaterialName),
-                    $"为实体 \"{cwBody.SolidBodyName}\" 设置库材料 \"{resolvedName}\" 失败（库：{dbPath}，返回码 {ret}）。");
-                applied.Add(new { component = compName, body = cwBody.SolidBodyName, material = readback!.MaterialName });
+                if (ret == 0 || string.IsNullOrWhiteSpace(readback?.MaterialName))
+                {
+                    string matLabel = ApplySldmatMaterialViaSolidBody(cwBody, dbPath, resolvedName);
+                    applied.Add(new { component = compName, body = cwBody.SolidBodyName, material = matLabel });
+                }
+                else
+                {
+                    applied.Add(new { component = compName, body = cwBody.SolidBodyName, material = readback!.MaterialName });
+                }
             }
             return new { custom = false, name = resolvedName, library = dbPath, bodies = applied };
         }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static string ApplySldmatMaterialViaSolidBody(ICWSolidBody cwBody, string dbPath, string materialName)
+    {
+        var xdoc = XDocument.Load(dbPath);
+        var matElem = xdoc.Descendants("material")
+            .FirstOrDefault(e => string.Equals(e.Attribute("name")?.Value, materialName, StringComparison.Ordinal))
+            ?? xdoc.Descendants("material")
+                .FirstOrDefault(e => string.Equals(e.Attribute("name")?.Value, materialName, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidOperationException($"在材料库 \"{dbPath}\" 中未找到材料节点 \"{materialName}\"。");
+
+        var phys = matElem.Element("physicalproperties")
+            ?? throw new InvalidOperationException($"材料 \"{materialName}\" 缺少 physicalproperties 力学属性定义。");
+
+        var cwMat = cwBody.GetDefaultMaterial()
+            ?? throw new InvalidOperationException($"无法从实体 \"{cwBody.SolidBodyName}\" 获取默认 ICWMaterial 模板。");
+        cwMat.ModelType = 0; // swsMaterialModelTypeLinearElasticIsotropic
+        cwMat.MaterialUnits = (int)swsUnit_e.swsUnitSI;
+        cwMat.MaterialName = materialName;
+
+        // .sldmat XML 中物理属性统一采用 SI 单位（Pa、kg/m^3、1/K、W/(m·K)、J/(kg·K)）
+        string[] isotropicProps = ["EX", "NUXY", "DENS", "SIGYLD", "SIGXT", "ALPX", "KX", "C"];
+        foreach (var propName in isotropicProps)
+        {
+            string? rawVal = phys.Element(propName)?.Attribute("value")?.Value;
+            if (!string.IsNullOrWhiteSpace(rawVal)
+                && double.TryParse(rawVal, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double val)
+                && double.IsFinite(val))
+            {
+                cwMat.SetPropertyByName(propName, val, 0);
+            }
+        }
+
+        int mErr = cwBody.SetSolidBodyMaterial(cwMat);
+        Need(mErr == 0, $"为实体 \"{cwBody.SolidBodyName}\" 写入库材料 \"{materialName}\" 力学参数失败：{EnumLabel<swsMaterialErrorWarning_e>(mErr)}。");
+        var readback = cwBody.GetSolidBodyMaterial();
+        return !string.IsNullOrWhiteSpace(readback?.MaterialName) ? readback!.MaterialName : materialName;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -816,6 +947,9 @@ public sealed partial class SwWorker
             ? kProp.GetString()!.Trim().ToLowerInvariant()
             : throw new ArgumentException("载荷项必须指定 kind（force/torque/pressure/gravity/temperature/convection）。");
         var lrm = study.LoadsAndRestraintsManager;
+        TryReadCurveData(item, out double[]? explicitCurve);
+        double[]? effectiveCurve = explicitCurve ?? BuildDefaultDynamicLoadCurveIfNeeded(study);
+        double? phaseDeg = OptionalDouble(item, "phaseAngleDeg");
 
         switch (kind)
         {
@@ -835,6 +969,13 @@ public sealed partial class SwWorker
                     force.ForceBeginEdit();
                     force.Unit = (int)swsForceUnit_e.swsForceUnitNOrNm;
                     force.SetForceComponentValues2(Math.Abs(comps[0]) > 0, Math.Abs(comps[1]) > 0, Math.Abs(comps[2]) > 0, comps[0], comps[1], comps[2]);
+                    if (phaseDeg.HasValue)
+                    {
+                        force.PhaseAngleUnit = (int)swsPhaseAngleUnit_e.swsPhaseAngleUnit_Deg;
+                        force.PhaseAngle = phaseDeg.Value;
+                    }
+                    if (effectiveCurve != null)
+                        force.SetTimeCurve2(effectiveCurve, out _);
                     int endErr = force.ForceEndEdit();
                     if (endErr != 0)
                     {
@@ -857,6 +998,13 @@ public sealed partial class SwWorker
                     force.ForceBeginEdit();
                     force.Unit = (int)swsForceUnit_e.swsForceUnitNOrNm;
                     force.NormalForceOrTorqueValue = signedVal;
+                    if (phaseDeg.HasValue)
+                    {
+                        force.PhaseAngleUnit = (int)swsPhaseAngleUnit_e.swsPhaseAngleUnit_Deg;
+                        force.PhaseAngle = phaseDeg.Value;
+                    }
+                    if (effectiveCurve != null)
+                        force.SetTimeCurve2(effectiveCurve, out _);
                     int endErr = force.ForceEndEdit();
                     if (endErr != 0)
                     {
@@ -885,6 +1033,8 @@ public sealed partial class SwWorker
                 force.ForceBeginEdit();
                 force.Unit = (int)swsForceUnit_e.swsForceUnitNOrNm;
                 force.NormalForceOrTorqueValue = signedVal;
+                if (effectiveCurve != null)
+                    force.SetTimeCurve2(effectiveCurve, out _);
                 int endErr = force.ForceEndEdit();
                 if (endErr != 0)
                 {
@@ -908,6 +1058,13 @@ public sealed partial class SwWorker
                 pres.Unit = (int)swsPressureUnit_e.swsPressureUnit_NewtonsPerMillimeterSquared;
                 pres.Value = valMpa;
                 pres.ReverseDirection2 = reverse;
+                if (phaseDeg.HasValue)
+                {
+                    pres.PhaseAngleUnit = (int)swsPhaseAngleUnit_e.swsPhaseAngleUnit_Deg;
+                    pres.PhaseAngle = phaseDeg.Value;
+                }
+                if (effectiveCurve != null)
+                    pres.SetTimeCurve2(effectiveCurve, out _);
                 int endErr = pres.PressureEndEdit();
                 if (endErr != 0)
                 {
@@ -933,6 +1090,8 @@ public sealed partial class SwWorker
                 grav.Unit = (int)swsUnit_e.swsUnitSI;
                 grav.SetGravitationalAcclerationValues(accel[0], accel[1], accel[2]);
                 grav.ReverseDirectionNormalToPlane2 = reverse;
+                if (effectiveCurve != null)
+                    grav.SetTimeCurve2(effectiveCurve, out _);
                 int endErr = grav.GravityEndEdit();
                 if (endErr != 0)
                 {
@@ -953,6 +1112,11 @@ public sealed partial class SwWorker
                 temp.TemperatureBeginEdit();
                 temp.Unit = (int)swsTemperatureUnit_e.swsTemperatureUnitCelsius;
                 temp.TemperatureValue = celsius;
+                if (explicitCurve != null)
+                {
+                    temp.UseTimeCurve2 = true;
+                    temp.SetTimeCurve2(explicitCurve, out _);
+                }
                 int endErr = temp.TemperatureEndEdit();
                 if (endErr != 0)
                 {
@@ -976,6 +1140,11 @@ public sealed partial class SwWorker
                 conv.Unit = (int)swsUnit_e.swsUnitSI;
                 conv.ConvectionCoefficient = coeff;
                 conv.BulkAmbientTemperature = ambientC + 273.15;
+                if (explicitCurve != null)
+                {
+                    conv.UseTimeCurve2 = true;
+                    conv.SetTimeCurve2(explicitCurve, out _);
+                }
                 int endErr = conv.ConvectionEndEdit();
                 if (endErr != 0)
                 {
@@ -1262,6 +1431,7 @@ public sealed partial class SwWorker
         "p3" => (int)swsStressComponent_e.swsStressComponentP3,
         "intensity" or "int" => (int)swsStressComponent_e.swsStressComponentINT,
         "triaxial" or "tri" => (int)swsStressComponent_e.swsStressComponentTRI,
+        "contact_pressure" or "cp" => (int)swsStressComponent_e.swsStressComponentCP,
         _ => throw new ArgumentException($"不支持的 stressComponent \"{value}\"。")
     };
 
@@ -1308,6 +1478,12 @@ public sealed partial class SwWorker
         string label = EnumLabel<swsRunAnalysisError_e>(code);
         string hint = code switch
         {
+            5 => "跌落测试算例尚未配置跌落高度/速度与目标平面，请通过 sw_simulation_advanced(mode=\"droptest\") 配置。",
+            6 => "压力容器算例至少需要组合两个已求解的静力算例。",
+            7 => "疲劳算例尚未添加疲劳事件。",
+            8 => "线性动力学算例中的载荷或基础激励缺少时间/频率/PSD 曲线。",
+            9 => "疲劳算例材料缺少 S-N 曲线定义。",
+            11 => "组合算例所引用的静力算例网格不一致，需使用相同网格。",
             19 or 20 or 18 => "存在未定义材料的实体或壳体，请通过 sw_simulation_setup.material 指定材料。",
             22 => "Simulation 许可验证失败。",
             23 => "算例尚未生成有效网格。",

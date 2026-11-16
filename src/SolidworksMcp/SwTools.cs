@@ -7,7 +7,7 @@ using ModelContextProtocol.Server;
 namespace SolidworksMcp;
 
 [McpServerToolType]
-public sealed class SwTools(SwWorker worker, ApiCatalog catalog)
+public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
 {
     static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     async Task<CallToolResult> Do(Func<SwWorker, object?> action, CancellationToken ct, bool outsideComQueue = false, bool quietEvents = false)

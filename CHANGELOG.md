@@ -2,9 +2,19 @@
 
 ## Unreleased
 
-- 新增 4 个 Simulation 有限元分析工具（工具总数增至 48）：`sw_simulation`、`sw_simulation_setup`、`sw_simulation_run`、`sw_simulation_results`，覆盖静应力、模态频率、屈曲、稳态/瞬态热算例建立、库/自定义材料、多类约束与载荷、网格求解及结果读回。
-- 将 `SolidWorks.Interop.cosworks.dll` 纳入 `ApiCatalog` 与 `SwWorker.Pack` 元数据及句柄编组范围，支持 `sw_api_search`、`sw_api_describe` 与 `sw_api_invoke` 直接扩展调用 `ICosmosWorks` / `ICW*` 接口。
-- 新增 `tests/simulation.py` 端到端实机回归（对比悬臂梁轴向拉伸、横向弯曲、自由振动一阶模态与一维稳态导热解析解），并同步更新 `scripts/verify.ps1`、`scripts/collect-verification.py` 与 `scripts/audit-release.py`。
+- 工具规模由 44 个扩展至 **70 个**：
+  - Simulation 有限元（4 -> 5）：在 `sw_simulation`、`sw_simulation_setup`、`sw_simulation_run`、`sw_simulation_results` 基础上新增 `sw_simulation_advanced`，支持跌落测试（`droptest`）、非线性（`nonlinear`）、线性动力学（`dynamic`）、疲劳（`fatigue`）、压力容器组合（`pressure_vessel`）、拓扑优化（`topology`）与设计参数优化（`optimization`）共 11 类算例。
+  - Motion 机构与多体动力学（3）：新增 `sw_motion`、`sw_motion_setup`、`sw_motion_run`，接入 `SolidWorks.Interop.swmotionstudy` 与 `cmotionsw.dll`。
+  - Utilities 与内置工艺几何检查（6）：新增 `sw_geometry_analysis`、`sw_thickness_analysis`、`sw_compare_documents`（接入 `SolidWorks.Interop.gtswutilities` 与 `brep_native` 回退）、`sw_draft_analysis`、`sw_hole_alignment`、`sw_curvature_check`。
+  - DFM、脱模倒扣与对称性检查（3）：新增纯原生 B-rep + 双向 `RayIntersections` 工具 `sw_dfm_check`、`sw_undercut_check` 与 `sw_symmetry_check`（临时 `IBody2` 在 `finally` 释放且零污染）。
+  - DimXpert 与 TolAnalyst 公差链（2）：新增 `sw_dimxpert` 与 `sw_tolanalyst`（接入 `SolidWorks.Interop.swdimxpert` 及 `tolanalyst_addin` / `tolerance_chain_native` 回退）。
+  - Flow Simulation 流体传热 CFD（3）：新增 `sw_flow`、`sw_flow_setup`、`sw_flow_run`（晚绑定 COM `FloWorks`/`EFDApi` 隔离于 `[MethodImpl(MethodImplOptions.NoInlining)]` 及 `hydraulic_thermal_native` 回退，全 SI 输出）。
+  - SOLIDWORKS Plastics 注塑仿真（1）：新增 `sw_plastics`，解析 `File.MAL` 聚合物库（精确 CGS→SI 换算），接入 `SimpoePlastics`/`SimpoeWrapper` 与 `cross_wlf_heleshaw_native` 回退。
+  - Costing、Sustainability 与 Design Checker 双模升级（3）：`sw_costing`、`sw_sustainability`、`sw_design_checker` 新增末尾可选参数 `bool requireAddIn = false`，在原生插件/许可缺失时自动启用内置 `brep_costing`、`lca_native` 与 `native_standards` 计算引擎；传 `requireAddIn=true` 时仍严格报错拦截。
+- 将 `cosworks`、`swmotionstudy`、`gtswutilities`、`sldcostingapi`、`sustainability`、`dsgnchk`、`swdimxpert` 七大官方分析插件纳入 `ApiCatalog` 与 `sw_api_search`/`sw_api_describe`/`sw_api_invoke`，SW 2025 SP5 下共覆盖 **694 接口 / 10,835 方法 / 4,481 属性 / 1,409 枚举**；所有可选 Interop 与晚绑定调用均通过 `NoInlining` 隔离验证。
+- 新增 `tests/simulation.py`、`tests/analysis_plugins.py`、`tests/phase2_plugins.py` 实机测试套件（与 `tests/protocol.py` 在 SW 2025 SP5 上串行通过 154/154 检查），同步更新 `scripts/verify.ps1`、`scripts/collect-verification.py`、`docs/tools.md`、`docs/tool-schema.json` 与 `README.md`。
+- 升级部署套件至 **`1.0.0-deploy.2`**：`deployment/export.ps1` 默认按当前 `artifacts/server/SolidworksMcp.dll` 哈希与 `expectedToolCount=70` 生成分发清单，保留 `-VerifyStage1Baseline` 用于第一阶段 266 文件基线复核；`deployment/probe.ps1` 动态读取清单 `expectedToolCount`。
+- 新增根目录 MIT `LICENSE`。
 
 ## 1.0.0-deploy.1（部署层）
 

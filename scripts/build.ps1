@@ -5,7 +5,18 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $projectFile = Join-Path $projectRoot 'src\SolidworksMcp\SolidworksMcp.csproj'
 $serverDir = Join-Path $projectRoot 'artifacts\server'
-foreach ($name in @('SolidWorks.Interop.sldworks.dll', 'SolidWorks.Interop.swconst.dll', 'SolidWorks.Interop.cosworks.dll')) {
+$interops = @(
+    'SolidWorks.Interop.sldworks.dll',
+    'SolidWorks.Interop.swconst.dll',
+    'SolidWorks.Interop.cosworks.dll',
+    'SolidWorks.Interop.swmotionstudy.dll',
+    'SolidWorks.Interop.gtswutilities.dll',
+    'SolidWorks.Interop.sldcostingapi.dll',
+    'SolidWorks.Interop.sustainability.dll',
+    'SolidWorks.Interop.dsgnchk.dll',
+    'SolidWorks.Interop.swdimxpert.dll'
+)
+foreach ($name in $interops) {
     if (-not (Test-Path -LiteralPath (Join-Path $SwInstallDir "api\redist\$name"))) {
         throw "未找到本机接口库：$name。请传入 -SwInstallDir。"
     }

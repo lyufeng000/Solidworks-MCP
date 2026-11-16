@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 param([string]$SwInstallDir,[string]$DotnetPath,[switch]$Connect,[string]$OutputPath)
 . (Join-Path $PSScriptRoot 'common.ps1')
 $process=$null; $failure=$null; $checks=[Collections.Generic.List[object]]::new()
@@ -37,12 +37,14 @@ try {
         if ($result['isError'] -or -not $body.ok) { throw ($body | ConvertTo-Json -Depth 10 -Compress) }
         return $body.data
     }
-    $initialized=Send-Rpc 'initialize' @{protocolVersion='2025-06-18';capabilities=@{};clientInfo=@{name='solidworks-portability-probe';version='1.0.0-deploy.1'}}
+    $bundleVer=if ($context.manifest.ContainsKey('bundleVersion') -and $context.manifest.bundleVersion) { [string]$context.manifest.bundleVersion } else { '1.0.0-deploy.2' }
+    $expectedTools=if ($context.manifest.ContainsKey('expectedToolCount') -and $context.manifest.expectedToolCount) { [int]$context.manifest.expectedToolCount } else { 70 }
+    $initialized=Send-Rpc 'initialize' @{protocolVersion='2025-06-18';capabilities=@{};clientInfo=@{name='solidworks-portability-probe';version=$bundleVer}}
     Send-Rpc 'notifications/initialized' @{} -Notification
     $checks.Add(@{name='MCP 初始化';passed=$true;protocolVersion=$initialized.protocolVersion})
     $list=Send-Rpc 'tools/list' @{}
-    if ($list.tools.Count -ne 44) { throw "工具数量与第一阶段不符：$($list.tools.Count)" }
-    $checks.Add(@{name='44 个工具发现';passed=$true;count=$list.tools.Count})
+    if ($list.tools.Count -ne $expectedTools) { throw "工具数量与分发清单不符：期望 $expectedTools，实际 $($list.tools.Count)" }
+    $checks.Add(@{name="$expectedTools 个工具发现";passed=$true;count=$list.tools.Count})
     $cap=Call-Tool 'sw_capabilities'
     $checks.Add(@{name='本机 API 元数据';passed=$true;details=$cap.api})
     if ($Connect) {

@@ -1,18 +1,34 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateSet('private-runtime','framework-dependent')][string]$Mode='private-runtime',
-    [string]$DotnetRoot
+    [string]$DotnetRoot,
+    [string]$BundleVersion='1.0.0-deploy.2',
+    [string]$ServerVersion='1.0.0',
+    [int]$ExpectedToolCount=70,
+    [switch]$VerifyStage1Baseline
 )
 . (Join-Path $PSScriptRoot 'common.ps1')
 Assert-Platform
 $projectRoot=Split-Path -Parent $PSScriptRoot
 $output=[IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $output) { throw "输出目录必须不存在，拒绝覆盖：$output" }
-$baseline=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'stage1-manifest.json') -Raw | ConvertFrom-Json -AsHashtable
-foreach ($entry in $baseline.files.GetEnumerator()) {
-    $path=Join-Path $projectRoot $entry.Key
-    if (-not (Test-Path -LiteralPath $path) -or (Get-Sha256 $path) -ne $entry.Value) { throw "第一阶段基线已变化，停止分发：$($entry.Key)" }
+$serverDllPath=Join-Path $projectRoot 'artifacts\server\SolidworksMcp.dll'
+if (-not (Test-Path -LiteralPath $serverDllPath -PathType Leaf)) { throw "缺少服务端产物，请先运行 scripts\build.ps1：$serverDllPath" }
+$serverDllSha256=Get-Sha256 $serverDllPath
+$stage1ManifestPath=Join-Path $PSScriptRoot 'stage1-manifest.json'
+$stage1SummarySha256=$null
+if (Test-Path -LiteralPath $stage1ManifestPath -PathType Leaf) {
+    $baseline=Get-Content -LiteralPath $stage1ManifestPath -Raw | ConvertFrom-Json -AsHashtable
+    $stage1SummarySha256=$baseline.summarySha256
+    if ($VerifyStage1Baseline) {
+        foreach ($entry in $baseline.files.GetEnumerator()) {
+            $path=Join-Path $projectRoot $entry.Key
+            if (-not (Test-Path -LiteralPath $path) -or (Get-Sha256 $path) -ne $entry.Value) { throw "第一阶段基线已变化，停止分发：$($entry.Key)" }
+        }
+    }
+} elseif ($VerifyStage1Baseline) {
+    throw "缺少第一阶段基线清单：$stage1ManifestPath"
 }
 if ($Mode -eq 'private-runtime') {
     if (-not $DotnetRoot) { $DotnetRoot=Split-Path -Parent (Get-Command dotnet -ErrorAction Stop).Source }
@@ -38,8 +54,10 @@ foreach ($name in @('common.ps1','configure.ps1','doctor.ps1','probe.ps1','stage
 Copy-Item -LiteralPath (Join-Path $projectRoot 'AGENT_DEPLOYMENT.md') -Destination $output
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'BUNDLE-README.md') -Destination (Join-Path $output 'README.md')
 Get-ChildItem -LiteralPath (Join-Path $projectRoot 'docs') -File | Where-Object { $_.Extension -eq '.md' -or $_.Name -eq 'tool-schema.json' } | Copy-Item -Destination (Join-Path $output 'docs')
-Copy-Item -LiteralPath (Join-Path $projectRoot 'artifacts\validation\v1.0.0-r3\summary.json') -Destination (Join-Path $output 'evidence\stage1-summary.json')
-Copy-Item -LiteralPath (Join-Path $projectRoot 'artifacts\validation\v1.0.0-r3\release-audit.json') -Destination (Join-Path $output 'evidence\stage1-release-audit.json')
+$stage1SummaryPath=Join-Path $projectRoot 'artifacts\validation\v1.0.0-r3\summary.json'
+if (Test-Path -LiteralPath $stage1SummaryPath -PathType Leaf) { Copy-Item -LiteralPath $stage1SummaryPath -Destination (Join-Path $output 'evidence\stage1-summary.json') }
+$stage1AuditPath=Join-Path $projectRoot 'artifacts\validation\v1.0.0-r3\release-audit.json'
+if (Test-Path -LiteralPath $stage1AuditPath -PathType Leaf) { Copy-Item -LiteralPath $stage1AuditPath -Destination (Join-Path $output 'evidence\stage1-release-audit.json') }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'licenses\Apache-2.0.txt'),(Join-Path $PSScriptRoot 'licenses\Microsoft-MIT.txt'),(Join-Path $PSScriptRoot 'licenses\ModelContextProtocol-LICENSE.txt') -Destination (Join-Path $output 'licenses')
 $packages=[Collections.Generic.List[object]]::new()
 foreach ($entry in $assets.libraries.GetEnumerator()) {
@@ -85,7 +103,7 @@ $files=[ordered]@{}
 foreach ($file in Get-ChildItem -LiteralPath $output -File -Recurse | Sort-Object FullName) {
     $files[[IO.Path]::GetRelativePath($output,$file.FullName).Replace('\','/')]=Get-Sha256 $file.FullName
 }
-$manifest=[ordered]@{formatVersion=1;bundleVersion='1.0.0-deploy.1';serverVersion='1.0.0';mode=$Mode;platform='win-x64';binarySha256=$baseline.binarySha256;stage1SummarySha256=$baseline.summarySha256;runtimeVersion=$(if ($Mode -eq 'private-runtime') {$runtimeVersion} else {$null});builtAt=[DateTimeOffset]::Now.ToString('o');files=$files}
+$manifest=[ordered]@{formatVersion=1;bundleVersion=$BundleVersion;serverVersion=$ServerVersion;expectedToolCount=$ExpectedToolCount;mode=$Mode;platform='win-x64';binarySha256=$serverDllSha256;stage1SummarySha256=$stage1SummarySha256;runtimeVersion=$(if ($Mode -eq 'private-runtime') {$runtimeVersion} else {$null});builtAt=[DateTimeOffset]::Now.ToString('o');files=$files}
 $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $output 'distribution-manifest.json') -Encoding utf8NoBOM
 $size=(Get-ChildItem -LiteralPath $output -File -Recurse | Measure-Object Length -Sum).Sum
 @{outputDirectory=$output;bundleVersion=$manifest.bundleVersion;mode=$Mode;files=$files.Count;bytes=$size;manifestSha256=(Get-Sha256 (Join-Path $output 'distribution-manifest.json'));binarySha256=$manifest.binarySha256} | ConvertTo-Json -Compress

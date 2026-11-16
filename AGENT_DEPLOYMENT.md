@@ -1,6 +1,6 @@
 # 给接收方 Agent 的部署说明
 
-本项目是 **Windows 本机 stdio MCP**，必须运行在安装了 SOLIDWORKS 的同一电脑、同一交互式 Windows 用户会话中。服务版本为 **1.0.0**，部署目录版本为 **1.0.0-deploy.1**；后者只补充部署能力，不改变第一阶段建模 DLL。
+本项目是 **Windows 本机 stdio MCP**，必须运行在安装了 SOLIDWORKS 的同一电脑、同一交互式 Windows 用户会话中。服务版本为 **1.0.0**（扩展至 **70 个 MCP 工具**），部署目录版本为 **1.0.0-deploy.2**。
 
 ## 先识别你收到的目录
 
@@ -30,9 +30,9 @@
    .\deployment\configure.ps1
    ```
 
-   必须成功发现 **44 个工具**。`configure.ps1` 只向 stdout 输出 JSON，不修改 Agent 的全局配置。可用 `-OutputPath` 写入一个尚不存在的文件。将生成的 `mcpServers.solidworks` 合并到客户端支持的 MCP 配置入口，保留其他服务；若客户端采用 TOML 或其他结构，逐项转写 `command`、`args`、`env`，不能把命令和参数拼成一个 Shell 字符串。
+   必须成功发现 **70 个工具**（或与清单 `expectedToolCount` 一致）。`configure.ps1` 只向 stdout 输出 JSON，不修改 Agent 的全局配置。可用 `-OutputPath` 写入一个尚不存在的文件。将生成的 `mcpServers.solidworks` 合并到客户端支持的 MCP 配置入口，保留其他服务；若客户端采用 TOML 或其他结构，逐项转写 `command`、`args`、`env`，不能把命令和参数拼成一个 Shell 字符串。
 
-4. 让客户端重新加载该 MCP 配置。在真实客户端中调用 `sw_capabilities`，核对 44 个工具和单位，再调用 `sw_connect`。只有用户已允许启动 SW 时才传 `launch=true`。若 SW 已手动启动，可先检查：
+4. 让客户端重新加载该 MCP 配置。在真实客户端中调用 `sw_capabilities`，核对 **70 个工具**和单位，再调用 `sw_connect`。只有用户已允许启动 SW 时才传 `launch=true`。若 SW 已手动启动，可先检查：
 
    ```powershell
    .\deployment\probe.ps1 -Connect
@@ -46,7 +46,7 @@
 
 源码项目另提供 `skills/solidworks-modeling/`，包含可独立复制的 `SKILL.md`、五份按需参考和宿主显示元数据。将整个文件夹放入接收方 Agent 的 Skill 搜索目录，确认已发现后用 `$solidworks-modeling` 或客户端支持的方式调用。Skill 依赖上述 MCP 已成功接入。
 
-已生成的 `1.0.0-deploy.1` 分发目录不包含 Skill，现有导出脚本也不会自动收集它；分发方需将完整 Skill 文件夹一并提供。详情见源码项目的 [Skill 使用说明](docs/modeling-skill.md)。
+已生成的 `1.0.0-deploy.2` 分发目录不包含 Skill，现有导出脚本也不会自动收集它；分发方需将完整 Skill 文件夹一并提供。详情见源码项目的 [Skill 使用说明](docs/modeling-skill.md)。
 
 ## 非默认安装位置与多个版本
 
@@ -81,4 +81,4 @@
 
 升级时把新目录放在独立路径，核对清单、运行 `doctor`/`probe` 后切换配置。不要覆盖仍在运行的服务 DLL。移除 MCP 配置并停止对应 MCP 客户端进程即可停止服务；MCP 退出不关闭 SW，不删除模型或修改安装注册。
 
-反馈时提供分发清单 SHA-256、`doctor`/`probe` 输出、实际 SW 版本和失败工具的结构化错误。用户模型路径和完整调用日志可能含业务信息，仅在需要时提供。成功部署的 Agent 应记录：运行目录、运行时模式、实际 SW 版本、44 工具发现、模板检查、建模冒烟及尚未验证范围。
+反馈时提供分发清单 SHA-256、`doctor`/`probe` 输出、实际 SW 版本和失败工具的结构化错误。用户模型路径和完整调用日志可能含业务信息，仅在需要时提供。成功部署的 Agent 应记录：运行目录、运行时模式、实际 SW 版本、70 工具发现、模板检查、建模冒烟及尚未验证范围。

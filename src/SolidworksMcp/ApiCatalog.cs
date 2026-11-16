@@ -7,27 +7,46 @@ namespace SolidworksMcp;
 
 public sealed class ApiCatalog
 {
-    readonly Assembly? cosworks = TryLoadCosworks();
+    readonly Assembly? cosworks = TryLoad("SolidWorks.Interop.cosworks");
+    readonly Assembly? swmotionstudy = TryLoad("SolidWorks.Interop.swmotionstudy");
+    readonly Assembly? gtswutilities = TryLoad("SolidWorks.Interop.gtswutilities");
+    readonly Assembly? sldcostingapi = TryLoad("SolidWorks.Interop.sldcostingapi");
+    readonly Assembly? sustainability = TryLoad("SolidWorks.Interop.sustainability");
+    readonly Assembly? dsgnchk = TryLoad("SolidWorks.Interop.dsgnchk");
+    readonly Assembly? swdimxpert = TryLoad("SolidWorks.Interop.swdimxpert");
     public readonly Dictionary<string, Type> Interfaces;
     public readonly Dictionary<string, Type> Enums;
 
     public ApiCatalog()
     {
-        var ifaceTypes = typeof(ISldWorks).Assembly.GetTypes()
-            .Concat(cosworks?.GetTypes() ?? [])
-            .Where(t => t.IsInterface && t.Name.StartsWith('I') && t.IsImport);
+        Assembly?[] extraAssemblies = [cosworks, swmotionstudy, gtswutilities, sldcostingapi, sustainability, dsgnchk, swdimxpert];
+        var extraTypes = extraAssemblies.SelectMany(SafeTypes).ToArray();
+
+        var ifaceTypes = SafeTypes(typeof(ISldWorks).Assembly)
+            .Concat(extraTypes)
+            .Where(t => t.IsInterface && t.Name.StartsWith('I') && t.IsImport)
+            .DistinctBy(t => t.Name, StringComparer.Ordinal);
         Interfaces = ifaceTypes.ToDictionary(t => t.Name, StringComparer.Ordinal);
 
-        var enumTypes = typeof(swDocumentTypes_e).Assembly.GetTypes()
-            .Concat(cosworks?.GetTypes() ?? [])
-            .Where(t => t.IsEnum);
+        var enumTypes = SafeTypes(typeof(swDocumentTypes_e).Assembly)
+            .Concat(extraTypes)
+            .Where(t => t.IsEnum)
+            .DistinctBy(t => t.Name, StringComparer.Ordinal);
         Enums = enumTypes.ToDictionary(t => t.Name, StringComparer.Ordinal);
     }
 
-    static Assembly? TryLoadCosworks()
+    static Assembly? TryLoad(string assemblyName)
     {
-        try { return Assembly.Load("SolidWorks.Interop.cosworks"); }
+        try { return Assembly.Load(assemblyName); }
         catch { return null; }
+    }
+
+    static IEnumerable<Type> SafeTypes(Assembly? assembly)
+    {
+        if (assembly == null) return [];
+        try { return assembly.GetTypes(); }
+        catch (ReflectionTypeLoadException ex) { return ex.Types.OfType<Type>(); }
+        catch { return []; }
     }
 
     public object Statistics() => new
@@ -35,6 +54,12 @@ public sealed class ApiCatalog
         assemblyVersion = typeof(ISldWorks).Assembly.GetName().Version?.ToString(),
         simulationInteropLoaded = cosworks != null,
         simulationAssemblyVersion = cosworks?.GetName().Version?.ToString(),
+        motionInteropLoaded = swmotionstudy != null,
+        utilitiesInteropLoaded = gtswutilities != null,
+        costingInteropLoaded = sldcostingapi != null,
+        sustainabilityInteropLoaded = sustainability != null,
+        designCheckerInteropLoaded = dsgnchk != null,
+        dimXpertInteropLoaded = swdimxpert != null,
         interfaces = Interfaces.Count,
         methods = Interfaces.Values.Sum(t => t.GetMethods().Count(m => !m.IsSpecialName)),
         properties = Interfaces.Values.Sum(t => t.GetProperties().Length),
@@ -79,9 +104,19 @@ public sealed class ApiCatalog
     static string Help(Type type, string member)
     {
         var year = typeof(ISldWorks).Assembly.GetName().Version!.Major + 1992;
-        if (type.Namespace == "SolidWorks.Interop.cosworks")
-            return $"https://help.solidworks.com/{year}/English/api/swsimulationapi/SolidWorks.Interop.cosworks~SolidWorks.Interop.cosworks.{type.Name}~{member}.html";
-        return $"https://help.solidworks.com/{year}/English/api/sldworksapi/SolidWorks.Interop.sldworks~SolidWorks.Interop.sldworks.{type.Name}~{member}.html";
+        var ns = type.Namespace ?? "SolidWorks.Interop.sldworks";
+        var docSet = ns switch
+        {
+            "SolidWorks.Interop.cosworks" => "swsimulationapi",
+            "SolidWorks.Interop.swmotionstudy" => "swmotionapi",
+            "SolidWorks.Interop.gtswutilities" => "swutilitiesapi",
+            "SolidWorks.Interop.sldcostingapi" => "swcostingapi",
+            "SolidWorks.Interop.sustainability" => "swsustainabilityapi",
+            "SolidWorks.Interop.dsgnchk" => "swdesigncheckerapi",
+            "SolidWorks.Interop.swdimxpert" => "swdimxpertapi",
+            _ => "sldworksapi"
+        };
+        return $"https://help.solidworks.com/{year}/English/api/{docSet}/{ns}~{ns}.{type.Name}~{member}.html";
     }
 
     public object Search(string query, int offset, int limit)

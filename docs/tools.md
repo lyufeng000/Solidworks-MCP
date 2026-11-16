@@ -54,10 +54,32 @@
 | `sw_mate_add` | document, entities[2], mateType, alignment, distanceMm, angleDeg, lockRotation=false, flip=false | 基础配合；同心锁转、距离反向 |
 | `sw_interference` | document, coincidence=false | 全装配干涉 |
 | `sw_view_capture` | document, path, view=7, width=1280, height=960 | BMP 文件与 MCP PNG 图像 |
-| `sw_simulation` | document, studyName? | 读取 Simulation 算例、网格、材料、载荷/约束、云图及句柄 |
+| `sw_simulation` | document, studyName? | 读取 Simulation 算例、网格、材料、载荷/约束、高级选项摘要、云图及句柄 |
 | `sw_simulation_setup` | document, studyName, action=create, analysisType=static, meshType=solid, material?, restraints?, loads?, itemName?, modeCount?, steadyState=true | 创建/配置/激活/删除算例并设置材料、约束与载荷 |
 | `sw_simulation_run` | document, studyName?, elementSizeMm?, toleranceMm?, quality=high, remesh=false, solve=true | 生成网格并求解算例，返回网格质量与云图列表 |
-| `sw_simulation_results` | document, studyName?, step=1, stressComponent=von_mises, displacementComponent=ures, fosCriterion=von_mises, reactionEntities?, activatePlot? | 读取应力/位移/应变/安全系数/支反力/模态/屈曲/热结果与激活云图 |
+| `sw_simulation_results` | document, studyName?, step=1, stressComponent=von_mises, displacementComponent=ures, fosCriterion=von_mises, reactionEntities?, activatePlot? | 读取应力/位移/应变/安全系数/支反力/模态/屈曲/热及高级算例结果与激活云图 |
+| `sw_simulation_advanced` | document, mode, studyName, action=setup, meshType=solid, material?, restraints?, loads?, options?, elementSizeMm?, step=1 | 专项配置、求解与提取跌落/非线性/动力学/疲劳/压力容器/拓扑优化/设计优化 7 类高级算例 |
+| `sw_motion` | document, studyName? | 列出装配体所有运动算例、类型、时长、帧率、运动特征与句柄 |
+| `sw_motion_setup` | document, studyName?, action=create, studyType?, durationSec?, fps?, options?, motors?, gravity?, springs?, dampers?, contacts?, forces? | 创建/配置运动算例及马达、引力、弹簧、阻尼器、3D 接触、外力/扭矩 |
+| `sw_motion_run` | document, studyName?, solve=true, sampleCount=21, startTimeSec?, endTimeSec?, components?, motors?, mates? | 求解运动算例并提取位移、质心、速度、加速度、转角、力矩、功率与配合支反力时间序列 |
+| `sw_geometry_analysis` | document, shortEdgeMm=0.5, smallFaceMm2=1.0, sliverFaceMm=0.5, knifeAngleDeg=5.0, reportPath?, requireAddIn=false | 检测零件短边、小面、狭长银面、刀刃边/尖角顶点与拓扑故障 |
+| `sw_thickness_analysis` | document, targetThicknessMm=2.0, mode=thin, thickLimitMm?, resolution=medium, bodyHandle?, reportPath?, requireAddIn=false | 零件薄壁/厚壁厚度分布与临界风险面分析 |
+| `sw_compare_documents` | document1, document2, reportDir?, toleranceMm3=1e-3, requireAddIn=false | 对比两个打开零件文档的特征差异与公共/新增/切除体积差异 |
+| `sw_draft_analysis` | document, directionEntity?, draftAngleDeg=1.0, flipDirection=false, pullDirection? | 按脱模方向分类正拔模、负拔模、需拔模竖直壁与正负跨立面（底切） |
+| `sw_hole_alignment` | document, maxDeviationMm=0.1, maxAngleDeg=0.5, searchRadiusMm?, maxAxialGapMm=100.0 | 装配体跨组件孔轴线同轴度与偏心偏差检查 |
+| `sw_curvature_check` | document, minAllowedRadiusMm=1.0, faceHandles?, samplesPerFace=32, concaveOnly=false | 曲面主曲率极值与最小加工圆角半径检查 |
+| `sw_costing` | document?, action=analyze, method=auto, templatePath?, materialClass?, materialName?, lotSize?, totalQuantity?, stockType?, ..., requireAddIn=false | 探测成本模板或核算机加工/钣金/注塑/铸造/3D打印/结构件单件总成本（支持原生与 `brep_costing` 双引擎） |
+| `sw_sustainability` | document=session, action=analyze, materialName?, materialClass?, ..., reportPath?, requireAddIn=false | 探测环境/读取状态或评估零件/装配体碳足迹、总能耗、酸化与富营养化（支持原生与 `lca_native` 双引擎） |
+| `sw_design_checker` | document=session, action=check, standardFile?, reportDir?, autoCorrect=false, reportFormat=xml, requireAddIn=false | 探测 `.swstd` / 内置标准并对活动文档执行合规检查（支持原生与 `native_standards` 双引擎） |
+| `sw_dimxpert` | document=active, action=inspect, configuration?, createSchema?, entities?, datumEntities?, partType?, toleranceType?, patternType?, gtolType?, toleranceMm?, datums?, ... | DimXpert 智能公差方案检视、`auto_scheme` 自动方案、基准/尺寸/形位公差插入、着色与导入导出 |
+| `sw_tolanalyst` | document=session, action=analyze, mode=1d, chain?, analysisDirection?, specMin?, specMax?, sigmaLevel=3.0, benderFactor=1.5, unit=mm, requireAddIn=false | 1D/3D 公差叠加分析（Worst-Case/RSS/MRSS/Cp/Cpk/DPMO）与模型 DimXpert/配合公差链提取 |
+| `sw_flow` | action=status, projectName?, analysisType=internal, fluid=Air, flowType=both, heatConduction=false, ..., referencePressurePa=101325, requireAddIn=false | Flow Simulation 流体/固体库查询与算例创建、物性/初始条件配置（支持原生与 `hydraulic_thermal_native`） |
+| `sw_flow_setup` | action=add_bc, projectName?, itemType?, name?, faceIds?, value?, temperatureK?, heatTransferCoeffWPerM2K?, externalTemperatureK?, goalParameter?, meshLevel=3, requireAddIn=false | 配置 Flow Simulation 边界条件（质量/体积流量、速度、压力、壁面热流/对流）、工程目标与网格（全 SI） |
+| `sw_flow_run` | projectName?, rebuildMesh=true, recalculate=true, includeGoalHistory=false, characteristicLengthM?, hydraulicDiameterM?, document?, requireAddIn=false | 执行 Flow Simulation 网格与水力-热工求解并提取压降、流速、Re/Pr/Nu/h、温度场与质量/能量平衡 |
+| `sw_plastics` | document?, action=analyze, stages?, materialQuery?, materialCategory=all, materialName?, meltTempC?, moldTempC?, fillTimeSec?, packTimeSec?, requireAddIn=false | SOLIDWORKS Plastics 探针、`File.MAL` CGS->SI 物性查询及 Fill/Pack/Cool/Warp 注塑仿真 |
+| `sw_dfm_check` | document, mode=all, pullDirection?, directionEntity?, minWallThicknessMm?, maxWallThicknessMm?, minDraftAngleDeg?, minHoleDepthDiameterRatio?, resolution=medium | 原生 B-rep 几何与内向射线可制造性全维度检查（CNC/注塑/钣金壁厚、深孔长径比、内圆角、拔模与拓扑缺陷） |
+| `sw_undercut_check` | document, pullDirection?, directionEntity?, flipDirection=false, minDraftAngleDeg=0.5, resolution=medium, evaluateCandidateDirections=false | 基于双向 `RayIntersections` 射线的脱模倒扣与跨模面定量检查（面积、滑块方向与 6 向候选开模评估） |
+| `sw_symmetry_check` | document, plane?, planeOriginMm?, planeNormal?, planeEntity?, checkRotational=false, rotationalOrders?, toleranceMm=0.05, volumeSymmetryThreshold=0.999 | 隔离内存副本镜像求交体积对比与旋转对称检查（`finally` 释放全部临时 COM 对象，特征树与保存标记零污染） |
 
 带 `?` 的参数可省略。文件路径必须绝对。输出目录须已存在。STEP AP 版本、STL 精度等沿用 SW 设置；如需指定，先检索对应首选项 API 并在操作后恢复设置。`precise=true` 对含复杂曲线边界的纯实体零件 STEP 额外应用临时副本细分，详见下文。
 
@@ -194,3 +216,71 @@
   - `gravity`：传 `reference`、`accelerationMS2[3]`（默认 `[0, 0, 9.81]`）、可选 `reverse=false`。
   - `temperature`：传 `entities`、`celsius`；`convection`：传 `entities`、`coefficientWM2K`、`ambientTemperatureCelsius`。
 - **运行前提与原始 `cosworks` 调用规范**：Simulation 插件只绑定当前可见的活动零件或装配体文档（不支持工程图）；如当前窗口不可见，工具会自动设为可见并激活目标文档。若通过 `sw_api_invoke` 直接调用 `ICosmosWorks` / `ICW*` 原生接口，实体集合 `DispArray` 参数须传 `{"$array": "Dispatch", "items": [...]}`，而标量参考几何 `RefGeom` / `RefEntity` 须传原生 COM 对象句柄 `{"$ref": "sw:..."}`（如平面、边或基准面特征 `IFeature`，切勿对基准面传入 `GetSpecificFeature2()` 返回的 `IRefPlane`）。
+
+### Simulation 高级算例（`sw_simulation_advanced`）
+
+- **统一调度参数**：`mode` 必填（7 类之一），`action` 支持 `setup`（创建或更新）、`create`、`configure`、`run`、`results`、`setup_and_run`（一键创建+配置+网格+求解+提取结果）。常规 `sw_simulation` 与 `sw_simulation_results` 亦同步返回 `advancedOptions` 与 `advanced` 专项结果字段。
+- **7 类高级算例 `mode` 与 `options` 关键字段**：
+  1. `droptest`（跌落测试）：`dropType`（`height` | `velocity`）、`dropHeightMm`、`impactVelocityMS`、`gravityReference`、`gravityMS2`、`targetOrientation`（`parallel_to_gravity` 或平面句柄）、`targetStiffness`（`rigid` | `flexible`）、`frictionCoefficient`、`solutionTimeAfterImpactMicrosec`、`saveStepsCount`。返回 `stepEnvelope`（峰值应力/位移时间步包络）及当前步接触压力、速度、加速度。
+  2. `nonlinear`（非线性分析）：`subType`（`static` | `dynamic`）、`endTime`、`steppingMode`（`automatic` | `fixed`）、`fixedTimeIncrement`、`initialStep`/`minStep`/`maxStep`、`largeDisplacement`、`largeStrain`、`controlMethod`（`force` | `displacement` | `arc_length`）、`iterativeMethod`、`solver`、`timeCurve`。返回伪时间步序列及峰值包络。
+  3. `dynamic`（线性动力学）：`subType`（`modal_time_history` | `harmonic` | `random_vibration`）、`modeCount`、`startTimeSec`/`endTimeSec`/`timeIncrementSec` 或 `lowerFrequencyHz`/`upperFrequencyHz`/`frequencyPoints`、`dampingType`（`modal` | `rayleigh`）、`dampingRatio`、`baseExcitation`。返回固有频率、质量参与率、峰值包络或随机振动 RMS/PSD 响应。
+  4. `fatigue`（疲劳分析）：`events`（`[{sourceStudy, cycles, loadRatio, scaleFactor, loadingType}]`）、`meanStressCorrection`（`none` | `goodman` | `gerber` | `soderberg`）、`snCurve`（`source: elastic_modulus | asme_carbon | asme_austenitic | custom` 及可选 `points`）。返回 `minLifeCycles`、`maxDamagePercent`、`minLoadFactorOfSafety`。
+  5. `pressure_vessel`（压力容器设计）：`combinationType`（`linear` | `srss`）、`combinations`（至少 2 个静力算例 `{studyName, factor}`，未求解或网格不一致时自动同步网格并求解）、可选 `sclLine`（应力分类线顶点对）。返回组合 Von Mises、应力强度 INT、主应力、安全系数及线性化 SCL 结果。
+  6. `topology`（拓扑优化）：`goal`（`best_stiffness_to_weight` | `minimize_max_displacement` | `minimize_mass`）、`reduceMassPercentage`、`preservedRegions`、`demoldControl`、`symmetryControl`、`thicknessControl`。返回收敛迭代次数、平滑网格质量阈值及位移/应力摘要。
+  7. `optimization`（设计参数优化）：`baseStudyName`、`variables`（`[{name, minMm, maxMm, samples/stepMm/values}]`）、`constraints`（`[{metric, comparator, limit}]`）、`objective`（`{metric, goal}`）。自动驱动 CAD 尺寸重建与 FEA 迭代求解并返回最优可行解。
+
+## Motion 机构运动学与多体动力学工具
+
+- **插件与单位约定**：`sw_motion`、`sw_motion_setup`、`sw_motion_run` 面向装配体文档；当选择 `studyType="motion_analysis"` 或配置动力学载荷时自动加载 `cmotionsw.dll` 插件并激活装配体。输入输出长度统一为 `mm`、线速度 `mm/s`、线加速度 `mm/s²`、角度 `deg`、角速度 `deg/s` 与 `RPM`、力 `N`、力矩 `N·m`、功率 `W`、时间 `s`。
+- **`sw_motion_setup` 载荷与机构特征**：
+  - `motors`：`kind`（`rotary` | `linear`）、`entity`（驱动圆柱面/圆边/直边/平面句柄；单实例零件句柄自动映射至装配上下文）、`profile`（`constant` | `oscillating` | `distance` | `expression`）、`speedRpm` / `speedMmPerSec` / `amplitudeDeg` / `frequencyHz` / `displacementDeg` 等。
+  - `gravity`：`axis`（`X` | `Y` | `Z` | `-Y`）或 `reference`、`reverse`、`strengthMS2`。
+  - `springs` / `dampers`：`kind`（`linear` | `torsional`）、`endpoints` 双端点句柄、刚度 `stiffnessNPerMm` / `stiffnessNmPerDeg`、自由长度/角度及阻尼系数。
+  - `contacts`：`components`（省略则默认全部顶层活动组件）、接触材料（`steel_dry` 等）、摩擦与恢复系数。
+  - `forces`：`kind`（`force` | `torque`）、`entity`、`direction`、`reactionEntity`、`valueN` / `valueNm`。
+- **`sw_motion_run` 求解与采样**：调用 `IMotionStudy.Calculate()` 后按 `sampleCount` 提取组件质心轨迹、位移、线速度/加速度、累计转角、角速度/角加速度、马达力矩/推力/功率及配合支反力的时间序列与 `{initial, final, delta, min, max, peakAbs}` 极值摘要。
+
+## 工艺检查与几何对比工具（Utilities & 内置检查）
+
+- **双引擎透明策略**：`sw_geometry_analysis`、`sw_thickness_analysis`、`sw_compare_documents` 集成 `SolidWorks.Interop.gtswutilities`；若目标机器未勾选安装 `SolidWorksUtilities` 运行时组件，默认自动回退至基于 `sldworks` 原生 B-rep 拓扑扫描、面内向射线投射（`RayIntersections`）及 Parasolid 实体布尔交差引擎，并在返回顶层用 `engine: "utilities_addin" | "brep_native"` 与 `utilitiesAddInLoaded` 明确标注（传 `requireAddIn=true` 则在插件缺失时直接报错）。
+- **内置工艺与曲面检查**：
+  - `sw_draft_analysis`：按 `directionEntity` 或显式 `pullDirection=[x,y,z]` 与 `draftAngleDeg`（deg），结合解析曲面参数与表面法向采样将全部面严格归类为 `positive`（正拔模）、`negative`（负拔模）、`requiresDraft`（竖直壁或拔模角不足）与 `straddle`（正负跨立面/潜在底切），返回各类面数量、面积（`mm²`）与句柄。
+  - `sw_hole_alignment`：提取装配体各零件的圆柱孔/圆锥孔内腔轴线并变换至装配坐标系，按 `maxDeviationMm` 与 `maxAngleDeg` 检查跨组件同轴孔对，返回对齐与偏心孔对列表及中心偏差 `deviationMm`。
+  - `sw_curvature_check`：采样计算零件全部面或指定 `faceHandles` 的主曲率 `k1, k2`（`1/mm`）、高斯曲率（`1/mm²`）、平均曲率（`1/mm`）与最小曲率半径 `minRadiusMm`（`mm`），筛查小于 `minAllowedRadiusMm` 的过急弯曲或过小加工圆角面。
+
+## Costing、Sustainability 与 Design Checker 工具（双模引擎）
+
+- **Costing 制造加工成本核算（`sw_costing`）**：
+  - `action="templates"` 可在不启动 SW 的情况下探测 `SolidWorks.Interop.sldcostingapi` 加载状态、本机 `SolidWorksCosting` 运行时安装状态与 `.sldctm`/`.sldcts`/`.sldctc` 模板列表。
+  - `action="analyze"` / `"status"` 对单实体/多实体零件及装配体执行机加工（`machining`/`machined_plate`）、钣金（`sheet_metal`）、注塑（`plastic`）、铸造（`casting`）、3D 打印（`printing_3d`/`3d_print`）或结构件（`structural`/`weldment`）成本核算：优先调用原生 `ICostManager`；当本机未安装 `SolidWorksCosting` 运行时且 `requireAddIn=false`（默认）时自动启用内置 B-rep 几何与 `.sldmat` 成本库计算引擎（`engine="brep_costing"`），返回单件总成本 `totalCostPerPart`、材料/加工/装夹与模具分摊及工序明细；传 `requireAddIn=true` 则严格要求原生插件并在缺失时立即抛出明确诊断异常。
+- **Sustainability 生命周期环保评估（`sw_sustainability`）**：
+  - `action="probe"`（`document="session"`）可在不启动 SW 的情况下探测 `SldGreen`、`swGreenU.dll`/`swGreenTPU.dll` 与 GaBi LCA 引擎安装状态及 `materials process.dat`；`action="status"` 读取当前文档材料、质量/表面积与就绪诊断（仅含 SustainabilityXpress 时保持 `ready=false` 并暴露 `nativeEngineReady=true`）。
+  - `action="analyze"` 优先调用完整 `swGreenU.dll` 插件（`engine="sustainability_addin"`）；不可用且 `requireAddIn=false`（默认）时平滑启用基于实测 B-rep 质量/表面积、`.sldmat` `matid` 中英文映射与 `materials process.dat` 的内置 LCA 引擎（`engine="lca_native"`），计算碳足迹（`carbonFootprintKgCo2e`）、总能耗（`totalEnergyMj`）、空气酸化（`airAcidificationKgSo2e`）与水体富营养化（`waterEutrophicationKgPo4e`）分阶段拆解、替代材料减排对比及报告导出；传 `requireAddIn=true` 时强制要求完整原生插件许可。
+- **Design Checker 标准合规检查（`sw_design_checker`）**：
+  - `action="standards"`（`document="session"`）返回 4 套内置标准（`iso`/`gb`/`ansi`/`manufacturing_readiness`）及本机 `dsgnchk\Data\*.swstd` 标准文件；`action="check"` 在原生 `dsgnchku.dll` 可用时调用 `RunDesignCheck5`（`engine="design_checker_addin"`），否则当 `requireAddIn=false`（默认）时自动运行内置规范与 B-rep `Check3` 引擎（`engine="native_standards"`）并支持 `.xml`/`.json`/`.doc` 报告及安全 `autoCorrect`，返回 `failedCheckCount`、`failedItemCount` 与各严重等级明细；传 `requireAddIn=true` 时严格拦截缺失原生插件。
+
+## DimXpert 与 TolAnalyst 公差分析工具
+
+- **DimXpert 智能公差方案（`sw_dimxpert`）**：封装 `SolidWorks.Interop.swdimxpert`，支持 `inspect`、`auto_scheme`（`prismatic`/`turned`、`geometric`/`plus_minus`、`linear`/`polar`）、`insert_datum`、`insert_size`、`insert_location`、`insert_basic`、`insert_angle`、`insert_pattern`、`insert_gtol`、`delete_all`、`show_tolerance_status`、`configure_schema` 与 `import_scheme`。统一使用 `mm` 与 `deg` 传参并自动读取文档单位与清理选择集。
+- **TolAnalyst 公差叠加分析（`sw_tolanalyst`）**：支持 `probe`、`extract`（从打开零件/装配体提取 DimXpert 公差、驱动尺寸及配合关联）与 `analyze`（`mode="1d"` / `"3d"` / `"both"`）。在缺失 `SwAddinTolAnalyst.dll` 时：`requireAddIn=true` 明确报错拦截；`requireAddIn=false`（默认）采用 `engine="tolerance_chain_native"` 计算 Worst-Case、RSS、Modified RSS（Bender 因子）、`Cp`/`Cpk`/`Yield`/`DPMO`、灵敏度向量与方差贡献度占比（同步输出当前 `unit` 与 SI 米值）。
+
+## Flow Simulation CFD 与 Plastics 注塑仿真工具
+
+- **Flow Simulation 流体与传热仿真（`sw_flow` / `sw_flow_setup` / `sw_flow_run`）**：采用全 SI 国际单位（`m`、`kg/s`、`m³/s`、`Pa`、`K`、`W`、`W/(m²·K)`）。`sw_flow` 支持 `fluids`/`solids` 库查询与算例创建管理；`sw_flow_setup` 支持质量/体积流量、速度、静压/总压/环境压力、壁面热流/总热功率/恒温/对流换热与对称边界，以及全局/表面/体积工程目标与网格精细度（`meshLevel` 1..7）；`sw_flow_run` 优先静默探测 `FW03.dll` / `NIKCommonApi2` 并在 `finally` 清理 `EFDApiSrv.exe`/`efdsolver.exe`，原生不可用且 `requireAddIn=false` 时回退内置水力-热工联立引擎（`engine="hydraulic_thermal_native"`，输出压降、流速、`Re`/`Pr`/`Nu`/`h`、Darcy 摩阻、温度与质量/能量边界平衡）；`requireAddIn=true` 严格拦截。
+- **Plastics 注塑成型仿真（`sw_plastics`）**：支持 `probe`、`materials`（实时解析本机 `SOLIDWORKS Plastics\Standard\File.MAL` 并精准执行 CGS→SI 换算，附带内置常见聚合物/模具钢/冷却水 SI 库）与 `analyze`/`fill`/`pack`/`cool`/`warp` 单/全阶段求解。原生 `SimpoeWorks` / `SimpoeWrapper` 不可用且 `requireAddIn=false` 时使用基于实测 B-rep 几何与双向射线壁厚的 Cross-WLF + Hele-Shaw + Tait PVT + 1D Fourier 原生引擎（`engine="cross_wlf_heleshaw_native"`）；`requireAddIn=true` 严格拦截，并在隔离 `[MethodImpl(MethodImplOptions.NoInlining)]` 块中严控 `SimpoeWrapperx64.exe`/`packw.exe`/`cool.exe`/`warp.exe` 无残留。
+
+## DFM 可制造性、脱模倒扣与对称性检查工具
+
+- **DFM 全维度可制造性检查（`sw_dfm_check`）**：纯原生 B-rep 与内向法线射线检查，支持 `mode="all"|"cnc"|"injection_mold"|"sheet_metal"`，核查壁厚分布、CNC 内圆角、深窄型腔深径比、小孔径与孔长径比（`L/D`）、薄筋高厚比、拔模角、倒扣与钣金折弯/孔边距，返回 `pass`/`warning`/`fail` 分项、涉事面/边句柄及改进建议。
+- **精确脱模倒扣与分型检查（`sw_undercut_check`）**：沿指定开模方向 `pullDirection` / `directionEntity` 双向发射 `RayIntersections` 射线并结合面法向点积与 `minDraftAngleDeg`，区分正/负拔模、零拔模直壁、侧抽芯倒扣与跨模面（Straddle），输出倒扣面数、面积/投影面积（mm²）及滑块建议；`evaluateCandidateDirections=true` 可同步评估 6 个正交候选脱模方向。
+- **高精度几何与拓扑对称性检查（`sw_symmetry_check`）**：支持 `XY`/`YZ`/`XZ`/`auto`、`planeEntity` 或自定义平面与旋转对称阶数（`checkRotational`），在隔离内存临时副本上执行 `IBody2.Copy` + `ApplyTransform` 镜像求交体积对比与面拓扑配对，并在 `finally` 释放全部临时 COM 对象（确保特征树、实体数、体积及保存脏标记零污染）。
+
+## 新增插件 API 目录与帮助空间
+
+`ApiCatalog` 除主 API 与 `SolidWorks.Interop.cosworks` 外，已自动加载并索引以下 6 个官方插件 Interop 程序集（均可通过 `sw_api_search`、`sw_api_describe` 与 `sw_api_invoke` 访问，并在 `sw_capabilities.api` 中暴露对应 `*InteropLoaded` 状态）：
+- `SolidWorks.Interop.swmotionstudy`（`motionInteropLoaded`，帮助空间 `swmotionapi`）
+- `SolidWorks.Interop.gtswutilities`（`utilitiesInteropLoaded`，帮助空间 `swutilitiesapi`）
+- `SolidWorks.Interop.sldcostingapi`（`costingInteropLoaded`，帮助空间 `swcostingapi`）
+- `SolidWorks.Interop.sustainability`（`sustainabilityInteropLoaded`，帮助空间 `swsustainabilityapi`）
+- `SolidWorks.Interop.dsgnchk`（`designCheckerInteropLoaded`，帮助空间 `swdesigncheckerapi`）
+- `SolidWorks.Interop.swdimxpert`（`dimXpertInteropLoaded`，帮助空间 `swdimxpertapi`）

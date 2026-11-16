@@ -25,5 +25,29 @@
       <HintPath>$(SwInstallDir)\api\redist\SolidWorks.Interop.cosworks.dll</HintPath>
       <EmbedInteropTypes>false</EmbedInteropTypes><Private>false</Private>
     </Reference>
+    <Reference Include="SolidWorks.Interop.swmotionstudy">
+      <HintPath>$(SwInstallDir)\api\redist\SolidWorks.Interop.swmotionstudy.dll</HintPath>
+      <EmbedInteropTypes>false</EmbedInteropTypes><Private>false</Private>
+    </Reference>
+    <Reference Include="SolidWorks.Interop.gtswutilities">
+      <HintPath>$(SwInstallDir)\api\redist\SolidWorks.Interop.gtswutilities.dll</HintPath>
+      <EmbedInteropTypes>false</EmbedInteropTypes><Private>false</Private>
+    </Reference>
+    <Reference Include="SolidWorks.Interop.sldcostingapi">
+      <HintPath>$(SwInstallDir)\api\redist\SolidWorks.Interop.sldcostingapi.dll</HintPath>
+      <EmbedInteropTypes>false</EmbedInteropTypes><Private>false</Private>
+    </Reference>
+    <Reference Include="SolidWorks.Interop.sustainability">
+      <HintPath>$(SwInstallDir)\api\redist\SolidWorks.Interop.sustainability.dll</HintPath>
+      <EmbedInteropTypes>false</EmbedInteropTypes><Private>false</Private>
+    </Reference>
+    <Reference Include="SolidWorks.Interop.dsgnchk">
+      <HintPath>$(SwInstallDir)\api\redist\SolidWorks.Interop.dsgnchk.dll</HintPath>
+      <EmbedInteropTypes>false</EmbedInteropTypes><Private>false</Private>
+    </Reference>
+    <Reference Include="SolidWorks.Interop.swdimxpert">
+      <HintPath>$(SwInstallDir)\api\redist\SolidWorks.Interop.swdimxpert.dll</HintPath>
+      <EmbedInteropTypes>false</EmbedInteropTypes><Private>false</Private>
+    </Reference>
   </ItemGroup>
 </Project>
