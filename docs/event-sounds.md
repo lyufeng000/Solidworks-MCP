@@ -16,10 +16,10 @@
 
 证据文件：
 
-- [基线运行时记录](../artifacts/validation/event-audio/baseline-runtime.json)：`ev_d7d58c2409353a609b9555ceee88a62e4672492de3304af89c60ef400c5b4e77`。
-- [关闭事件声音的对照](../artifacts/validation/event-audio/disabled-runtime.json)：`ev_ed3ff2b905137e0e49fe6ca85628c13a77977338c4f3ae2538a6609ce53e379a`。
-- [新版作用域运行时记录](../artifacts/validation/event-audio/scoped-runtime.json)：`ev_3f48da37014206ed994a59f75e046ef985a367f48b55223491affc259bab2d72`。
-- [新版实测请求和断言](../artifacts/validation/event-audio/scoped-test/result.json)、[观测脚本](../artifacts/validation/event-audio/observer.js)。
+- 基线运行时记录（历史归档 `../artifacts/validation/event-audio/baseline-runtime.json`）：`ev_d7d58c2409353a609b9555ceee88a62e4672492de3304af89c60ef400c5b4e77`。
+- 关闭事件声音的对照（历史归档 `../artifacts/validation/event-audio/disabled-runtime.json`）：`ev_ed3ff2b905137e0e49fe6ca85628c13a77977338c4f3ae2538a6609ce53e379a`。
+- 新版作用域运行时记录（历史归档 `../artifacts/validation/event-audio/scoped-runtime.json`）：`ev_3f48da37014206ed994a59f75e046ef985a367f48b55223491affc259bab2d72`。
+- 新版实测请求和断言（历史归档 `../artifacts/validation/event-audio/scoped-test/result.json`）、观测脚本（历史归档 `../artifacts/validation/event-audio/observer.js`）。
 
 三份记录均未截断，未报告观测错误或清理错误。REA 未提供该次运行的二进制摘要与 OS/架构身份，应保留此工具限制；测试结果另保存实际 MCP DLL SHA-256。
 

@@ -1,8 +1,8 @@
 # Solidworks MCP
 
-让安装了 SOLIDWORKS 的 Windows 电脑上的 Agent，通过 MCP 精确创建、检查和修改模型。当前发布版为 **1.0.0**，已在原生解析导引与高阶回归基础上扩展全分析插件与原生工程计算引擎；在 [使用准入](docs/production-readiness.md) 限定的场景内可正式使用。
+本分支共用一套源码，针对 **SOLIDWORKS 2025（基线）和 2026（实验支持）分别构建**。历史 1.0.0 的验收只对应当时的 44 工具二进制。本分支尚未完成双版本完整验收。请先阅读 [版本选择、测试与功能边界](docs/compatibility.md)。
 
-本项目提供 **70 个 MCP 工具**：常见建模、Simulation 有限元与高级算例、Motion 机构动力学、DimXpert 与 TolAnalyst 公差链、Flow Simulation CFD 流动传热、Plastics 注塑成型、DFM/倒扣/对称/几何/壁厚/对比/拔模/孔对齐/曲率检查、Costing 成本核算、Sustainability 环保评估及 Design Checker 标准检查采用专用工具；其他能力通过本机 API 元数据检索与 COM 调用入口访问。主 API 与七大官方分析插件 Interop（`cosworks`、`swmotionstudy`、`gtswutilities`、`sldcostingapi`、`sustainability`、`dsgnchk`、`swdimxpert`）在本机 SW 2025 SP5 下共包含 **694 个接口、10,835 个方法、4,481 个属性、1,409 组枚举**。这些是元数据数量，包含旧版成员和原生成员，不能等同于实测能力数量。
+本项目提供 **70 个 MCP 工具**：常见建模、Simulation 有限元与高级算例、Motion 机构动力学、DimXpert 与 TolAnalyst 公差链、Flow 已有工程求解与水热估算、Plastics 注塑估算、DFM/倒扣/对称/几何/壁厚/对比/拔模/孔对齐/曲率检查、Costing 成本核算、Sustainability 环保评估及 Design Checker 标准检查采用专用工具；其他能力通过本机 API 元数据检索与 COM 调用入口访问。主 API 与七大官方分析插件 Interop（`cosworks`、`swmotionstudy`、`gtswutilities`、`sldcostingapi`、`sustainability`、`dsgnchk`、`swdimxpert`）在本机 SW 2025 SP5 下共包含 **694 个接口、10,835 个方法、4,481 个属性、1,409 组枚举**。这些是元数据数量，包含旧版成员和原生成员，不能等同于实测能力数量。
 
 运行仍使用本机已安装的 SOLIDWORKS、模板及许可证。本项目不修改 SW 安装文件，不复制建模内核，不预加载或常驻 SW；MCP 客户端按需启动服务，`sw_connect(launch=true)` 才允许启动 SW。
 
@@ -21,8 +21,8 @@
 在 PowerShell 中：
 
 ```powershell
-Set-Location 'F:\Code\Project\Solidworks MCP'
-.\scripts\build.ps1
+# 在仓库根目录运行。2026 环境改用 -TargetYear 2026
+.\scripts\build.ps1 -TargetYear 2025
 .\scripts\client-config.ps1
 ```
 
@@ -33,7 +33,7 @@ Set-Location 'F:\Code\Project\Solidworks MCP'
 .\scripts\client-config.ps1 -SwInstallDir 'D:\Applications\SOLIDWORKS'
 ```
 
-将输出的 JSON 合并到 Agent 的 MCP 配置中。`config/mcp.json` 是保留的第一阶段本机示例，包含本机绝对路径，不要原样分发。不同客户端的配置入口可能不同，应保留已有服务。脚本只输出配置，不修改任何客户端的全局设置。为保持当前第一阶段服务原样，分发应使用 `deployment/export.ps1`，不要先运行会覆盖 `artifacts/server` 的构建脚本。
+将输出的 JSON 合并到 Agent 的 MCP 配置中。`config/mcp.json` 是保留的第一阶段本机示例，包含本机绝对路径，不要原样分发。不同客户端的配置入口可能不同，应保留已有服务。脚本只输出配置，不修改任何客户端的全局设置。每次构建后用 `deployment/export.ps1` 导出该版本到独立目录，再构建另一版本。
 
 客户端应把 `dotnet.exe` 作为进程、DLL 路径作为一个独立参数，通过 **stdio** 通信，不要用终端日志代替 MCP 连接。所有运行日志写 stderr，stdout 留给协议。
 
@@ -44,7 +44,7 @@ Set-Location 'F:\Code\Project\Solidworks MCP'
 3. `sw_documents`：确认当前打开的文档、活动草图与选择状态（协同配合时可用 `sw_select(readOnly=true)` 读回用户选中的面/边）。
 4. `sw_document_new`：`{"kind":"part"}`（新零件时）。
 5. 按 [Agent 建模指南](docs/agent-guide.md) 建模和验收。
-6. 交付：离线文件交付前调用 `sw_document_close(releaseProcess=true)` 释放文件锁与空闲进程；人机实时协同模式保持用户窗口打开。
+6. 交付：离线文件交付前调用 `sw_document_close(releaseProcess=true)` 释放文件锁并仅尝试退出本会话启动的空闲实例；人机实时协同模式保持用户窗口打开。
 
 ## 已实现功能总览（70 个 MCP 工具）
 
@@ -54,7 +54,7 @@ Set-Location 'F:\Code\Project\Solidworks MCP'
 
 | 模块分类 | 工具数 | 核心能力 | 引擎与插件策略 |
 |---|---:|---|---|
-| 会话、文档与人机协同 | 9 | 多实例连接、进程状态监控、新建/打开/激活/保存/导出/受控关闭 | 原生 `sldworks` COM；支持关闭并释放空闲 SW 进程 |
+| 会话、文档与人机协同 | 9 | 多实例连接、进程状态监控、新建/打开/激活/保存/导出/受控关闭 | 原生 `sldworks` COM；支持关闭并仅释放本会话启动的空闲 SW 进程 |
 | 选择、持久引用与通用 API | 8 | 只读读取选中实体、持久引用、特征树查询、全量 API 检索与 COM 调用 | `ApiCatalog` 元数据 + 反射 COM 调用；支持大数组分页 |
 | 二维草图、样条与尺寸约束 | 8 | 草图开关、图元、三次 B-spline、几何关系、驱动尺寸与全约束辅助 | 原生 `sldworks`；工具入参默认 `mm` / `deg` |
 | 三维特征、阵列与导引建模 | 9 | 拉伸、旋转、圆角、倒角、基准面、一/二维阵列、扫描与放样 | 原生特征与显式解析导引 / 多项式受控扭转引擎 |
@@ -65,10 +65,10 @@ Set-Location 'F:\Code\Project\Solidworks MCP'
 | Utilities 与内置工艺几何检查 | 6 | 短边小面银面诊断、壁厚分布、双零件对比、拔模分类、孔同轴与曲率半径 | `gtswutilities` 原生 / `brep_native` 回退（支持 `requireAddIn`）+ 原生 B-rep |
 | DFM、倒扣与对称性检查 | 3 | CNC/注塑/钣金 DFM 全检、双向射线脱模倒扣与 6 向评估、镜像/旋转对称检查 | 纯原生 B-rep + 双向 `RayIntersections`；临时副本 `finally` 释放 |
 | DimXpert 与 TolAnalyst 公差链 | 2 | 自动尺寸方案、基准/尺寸/形位公差标注、1D/3D 公差叠加（WC/RSS/Cp/Cpk） | 原生 `swdimxpert` + `tolanalyst_addin` / `tolerance_chain_native` 回退 |
-| Flow Simulation CFD | 3 | 流体/固体库管理、边界条件/目标/网格配置、压降/流速/Re/Pr/Nu/温度场求解 | 晚绑定 COM `FloWorks`/`EFDApi` + `hydraulic_thermal_native` 回退（全 SI） |
-| SOLIDWORKS Plastics 注塑 | 1 | `File.MAL` 物性查询与 Fill / Pack / Cool / Warp 全流程求解 | 晚绑定 `SimpoePlastics`/`SimpoeWrapper` + `cross_wlf_heleshaw_native` 回退（全 SI） |
+| Flow Simulation | 3 | 会话水热估算，或显式求解已配置的原生工程 | 估算配置不会同步到原生项目 |
+| SOLIDWORKS Plastics | 1 | 材料库查询、注塑工艺估算 | 未提供已核验的原生批处理 |
 | Costing / Sustainability / Design Checker | 3 | 机加工/钣金/注塑/铸造/3D打印/结构件报价、LCA 环保四指标与设计合规核查 | 各自官方 Interop + `brep_costing` / `lca_native` / `native_standards` 回退 |
-| **合计** | **70** | **覆盖建模、装配、仿真、公差、CFD、注塑、DFM、成本与合规全流程** | **官方插件原生接入 + 缺失插件内置工程计算双引擎** |
+| **合计** | **70** | **覆盖建模、装配、仿真、公差、CFD、注塑、DFM、成本与合规全流程** | **实际路径及限制见版本说明** |
 
 ### 工具全量明细（70 个）
 
@@ -84,7 +84,7 @@ Set-Location 'F:\Code\Project\Solidworks MCP'
 | 会话与文档 | `sw_document_open` | 打开原生 SOLIDWORKS 文档，支持只读控制与防多实例锁冲突 | `readOnly=true` 默认保护 |
 | 会话与文档 | `sw_document_activate` | 显式激活指定文档为当前工作文档 | 原生 `sldworks` |
 | 会话与文档 | `sw_document_save` | 原地保存或导出 STEP 等格式（实体零件默认 `precise=true` 曲线细分） | `1e-6 mm³` 细分收敛预算 |
-| 会话与文档 | `sw_document_close` | 关闭文档并释放文件锁；`releaseProcess=true` 时退出空闲 SW 进程 | 协同/离线双策略 |
+| 会话与文档 | `sw_document_close` | 关闭文档并释放文件锁；`releaseProcess=true` 时尝试正常退出本会话启动的空闲实例 | 协同/离线双策略 |
 | 选择与 API | `sw_select` | 设置/追加选择集，或 `readOnly=true` 读回用户鼠标选中实体与点击坐标 | 原生选择管理器 |
 | 选择与 API | `sw_reference_create` | 从会话对象句柄生成跨会话持久引用 Base64 | SOLIDWORKS Persistent ID |
 | 选择与 API | `sw_reference_resolve` | 将持久引用 Base64 还原为当前文档内 COM 对象句柄 | SOLIDWORKS Persistent ID |
@@ -144,10 +144,10 @@ Set-Location 'F:\Code\Project\Solidworks MCP'
 | DFM 与模具分析 | `sw_symmetry_check` | 平面镜像重合体积对比与旋转对称检查；临时 `IBody2` 在 `finally` 零污染释放 | 原生 B-rep（`mm³` / `mm`） |
 | 公差标注与公差链 | `sw_dimxpert` | DimXpert `inspect`、`auto_scheme`、基准/尺寸/形位公差标注、着色与导入配置 | `SolidWorks.Interop.swdimxpert`（`mm` / `deg`） |
 | 公差标注与公差链 | `sw_tolanalyst` | 1D/3D 公差叠加（WC/RSS/MRSS/Cp/Cpk/Yield）与 DimXpert/配合公差链提取 | `tolanalyst_addin` / `tolerance_chain_native` |
-| Flow Simulation | `sw_flow` | 流体（16 种）/固体（9 种）库查询及内/外流 CFD 项目创建与物理参数配置 | `FloWorks`/`EFDApi` / `hydraulic_thermal_native`（SI） |
-| Flow Simulation | `sw_flow_setup` | 配置流量/速度/压力/壁面热边界、全局/面/体目标与 1..7 级网格参数 | 原生 COM / `hydraulic_thermal_native`（SI） |
-| Flow Simulation | `sw_flow_run` | 执行 CFD 网格与求解并提取压降、流速、`Re`/`Pr`/`Nu`/`h`、温度与质量能量平衡 | 原生 COM / `hydraulic_thermal_native`（SI） |
-| Plastics 注塑 | `sw_plastics` | 解析 `File.MAL` 聚合物库（CGS→SI）并执行 Fill/Pack/Cool/Warp 注塑仿真 | `SimpoePlastics` / `cross_wlf_heleshaw_native`（SI） |
+| Flow Simulation | `sw_flow` | 管理当前文档和配置的会话项目 | 工程估算 |
+| Flow Simulation | `sw_flow_setup` | 设置会话边界与目标，记录网格偏好 | 不生成实际网格 |
+| Flow Simulation | `sw_flow_run` | 水热估算，或显式运行已有原生工程 | 两条路径互斥 |
+| Plastics 注塑 | `sw_plastics` | 解析材料库，估算填充、保压、冷却与翘曲 | 内置工程估算 |
 | 成本核算 | `sw_costing` | 探测模板或按机加工/钣金/注塑/铸造/3D打印/结构件计算单件与批量成本分解 | `sldcostingapi` / `brep_costing`（`requireAddIn`） |
 | 环保评估 | `sw_sustainability` | 探测本地 `SldGreen`/GaBi 环境并计算碳足迹、能耗、酸化与富营养化四指标及材料对比 | `sustainability` / `lca_native`（`requireAddIn`） |
 | 标准合规检查 | `sw_design_checker` | 查询 `.swstd`/内置标准，核查单位/草图/特征/属性/工程图并导出 XML/JSON/Word 报告 | `dsgnchk` / `native_standards`（`requireAddIn`） |
@@ -222,7 +222,7 @@ Set-Location 'F:\Code\Project\Solidworks MCP'
 - 持久引用可能因拓扑修改失效；普通句柄在文档关闭或 MCP 重启后失效。
 - 多步建模不是事务。错误可能保留已完成步骤；先读状态再决定修复。
 - 文件默认不覆盖；关闭文档默认不丢弃修改。通用入口不执行任意宏、UI 命令、保存或退出应用。
-- 修改或新建离线文件并向用户交付前，必须调用 `sw_document_close(releaseProcess=true)` 关闭目标文档并释放空闲 SW 进程，避免文件独占锁导致用户无法打开；正与用户实时协同同一窗口时则保持文档与窗口打开。
+- 修改或新建离线文件并向用户交付前，必须调用 `sw_document_close(releaseProcess=true)` 关闭目标文档并仅释放本会话启动的空闲 SW 进程，避免文件独占锁导致用户无法打开；正与用户实时协同同一窗口时则保持文档与窗口打开。
 - 部分复杂 API 会弹出 SW 对话框；客户端超时不代表操作已撤销。不要并发重试相同写操作。
 
 ## 参考

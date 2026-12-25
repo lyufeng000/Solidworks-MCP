@@ -9,6 +9,8 @@ if (-not (Test-Path -LiteralPath $server)) { throw '请先运行 scripts\build.p
 if (-not [IO.Path]::IsPathFullyQualified($OutputDirectory)) { throw '输出目录必须为绝对路径。' }
 if (Test-Path -LiteralPath $OutputDirectory) { throw '请选择不存在的输出目录，避免覆盖。' }
 $env:PYTHONIOENCODING = 'utf-8'
+dotnet run --project (Join-Path $projectRoot 'tests\Offline\Offline.csproj')
+if ($LASTEXITCODE -ne 0) { throw '版本及内置 Flow 离线测试未通过。' }
 python (Join-Path $projectRoot 'tests\protocol.py') --dll $server --output (Join-Path $OutputDirectory 'protocol') --schema (Join-Path $OutputDirectory 'tool-schema.json')
 if ($LASTEXITCODE -ne 0) { throw 'MCP 协议与目录验收未通过；查看 protocol\result.json。' }
 python (Join-Path $projectRoot 'tests\smoke.py') --dll $server --output (Join-Path $OutputDirectory 'smoke')

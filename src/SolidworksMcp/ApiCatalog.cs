@@ -103,7 +103,7 @@ public sealed class ApiCatalog
 
     static string Help(Type type, string member)
     {
-        var year = typeof(ISldWorks).Assembly.GetName().Version!.Major + 1992;
+        var year = SwCompatibility.Profile.Year;
         var ns = type.Namespace ?? "SolidWorks.Interop.sldworks";
         var docSet = ns switch
         {

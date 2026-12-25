@@ -6,7 +6,7 @@ namespace SolidworksMcp;
 
 public sealed partial class SwTools
 {
-    [McpServerTool(Name = "sw_plastics"), Description("SOLIDWORKS Plastics 注塑成型仿真与聚合物材料物性工具：支持探测本机安装/COM/求解器与加载项状态（action=probe）、检索并读取 Standard\\File.MAL / MB 材料库并精确将 CGS 单位换算为 SI 单位（action=materials），以及执行注塑填充/保压/冷却/翘曲全流程或单阶段分析（action=analyze/fill/pack/cool/warp）。优先在 [MethodImpl(MethodImplOptions.NoInlining)] 隔离块中静默探测原生 SimpoePlastics / SimpoeWrapper 并严格清理进程；当原生加载项/无界面求解器不可用且 requireAddIn=false（默认）时，自动采用基于实测 B-rep 几何（体积、投影面积、双向射线法壁厚、L/t 流动比）与真实聚合物物性的 Cross-WLF + Hele-Shaw + Tait PVT + 1D Fourier 原生物理引擎（engine=\"cross_wlf_heleshaw_native\"，全 SI 输出）；传 requireAddIn=true 可强制要求原生插件并输出明确诊断异常。")]
+    [McpServerTool(Name = "sw_plastics"), Description("SOLIDWORKS Plastics 注塑成型仿真与聚合物材料物性工具：支持探测本机安装/COM/求解器与加载项状态（action=probe）、检索并读取 Standard\\File.MAL / MB 材料库并精确将 CGS 单位换算为 SI 单位（action=materials），以及执行注塑填充/保压/冷却/翘曲全流程或单阶段分析（action=analyze/fill/pack/cool/warp）。使用 Cross-WLF / Hele-Shaw 等方法进行内置工程估算。无法核验原生材料、浇口和工艺参数时拒绝 requireAddIn=true，不运行已有批处理。")]
     public Task<CallToolResult> Plastics(
         [Description("目标文档句柄（action=probe 或 materials 时可传空或 'session'；analyze/fill/pack/cool/warp 时传 IModelDoc2 句柄，省略则尝试当前活动文档）。")] string? document = null,
         [Description("操作类型：analyze（默认，执行指定注塑阶段）、fill（仅填充）、pack（仅保压）、cool（仅冷却）、warp（仅翘曲）、materials（检索并读取 File.MAL 与聚合物库 SI 物性）、probe（探测本机 SOLIDWORKS Plastics 安装、COM、求解器与加载项状态）。")] string action = "analyze",

@@ -13,11 +13,10 @@ public sealed partial class SwWorker
 {
     // ======================== SOLIDWORKS Plastics Constants ========================
 
-    const string PlasticsSimpoeWorksClsid = "{10F5A14F-E81C-4323-91C7-4D2FC0D43124}";
-    const string PlasticsSimpoeWorksProgId = "SimpoePlastics.SimpoePlastics.33";
-    const string PlasticsSimpoeWrapperClsid = "{21EE348A-E4CA-448C-BEFF-ABB0E72DB68B}";
-    const string PlasticsSimpoeWrapperProgId = "SimpoeWrapper.SimpoeWrapperClass.33";
-    const string PlasticsDefaultInstallDir = @"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS Plastics";
+    static string PlasticsSimpoeWorksProgId => SwCompatibility.Profile.PlasticsProgId;
+    static string PlasticsSimpoeWrapperProgId => SwCompatibility.Profile.WrapperProgId;
+    static string? PlasticsSimpoeWorksClsid => SwCompatibility.RegisteredClass(PlasticsSimpoeWorksProgId);
+    static string? PlasticsSimpoeWrapperClsid => SwCompatibility.RegisteredClass(PlasticsSimpoeWrapperProgId);
     const double PlasticsAtmosphericPressurePa = 101325.0;
     const double PlasticsTaitConstantC = 0.0894;
 
@@ -183,6 +182,11 @@ public sealed partial class SwWorker
             return QueryPlasticsMaterials(materialQuery, materialCategory, malPath, Math.Clamp(limit, 1, 200));
         }
 
+        // A global wrapper batch cannot verify which document and inputs would be used.
+        const string nativeUnavailableReason = "Plastics 尚无法逐项回读并核实原生研究参数，未启动批处理。";
+        if (requireAddIn) throw new NotSupportedException(nativeUnavailableReason);
+        var nativeProbeSummary = new { attempted = false, inputSyncVerified = false };
+
         string[] resolvedStages = ResolveRequestedStages(act, stages);
         PlasticsNeed(resolvedStages.Length > 0, "未识别有效的注塑分析阶段；支持 fill、pack、cool、warp、all 或 action=analyze/fill/pack/cool/warp。");
 
@@ -203,26 +207,6 @@ public sealed partial class SwWorker
         PlasticsAuxMaterialRecord moldMat = ResolveAuxMaterial("mold", "Steel", malPath, installDir);
         PlasticsAuxMaterialRecord coolantMat = ResolveAuxMaterial("coolant", "Water", malPath, installDir);
 
-        // 1. Strictly isolated native SimpoePlastics / SimpoeWrapper attempt with leak-proof cleanup
-        if (TryAttemptNativePlasticsNoInlining(
-                doc,
-                resolvedStages,
-                polymer,
-                requireAddIn,
-                out object? nativePayload,
-                out string nativeUnavailableReason,
-                out object nativeProbeSummary))
-        {
-            return nativePayload!;
-        }
-
-        if (requireAddIn)
-        {
-            throw new InvalidOperationException(
-                $"SOLIDWORKS Plastics (SimpoePlastics / SimpoeWrapper) 原生求解不可用：{nativeUnavailableReason}");
-        }
-
-        // 2. Native physics engine fallback: B-rep ray-cast geometry + Cross-WLF + Hele-Shaw + Tait PVT + 1D Fourier
         PlasticsBrepGeometryMetrics geom = ExtractBrepMetricsForPlastics(
             doc,
             docId,
@@ -277,7 +261,7 @@ public sealed partial class SwWorker
         }
         catch { }
 
-        return PlasticsDefaultInstallDir;
+        return Path.GetFullPath(Path.Combine(SwCompatibility.InstallDir, "..", "SOLIDWORKS Plastics"));
     }
 
     static HashSet<int> SnapshotPlasticsChildProcessIds()
@@ -295,57 +279,6 @@ public sealed partial class SwWorker
             catch { }
         }
         return pids;
-    }
-
-    static int CleanupSpawnedPlasticsChildProcesses(HashSet<int> baselinePids)
-    {
-        int killed = 0;
-        foreach (string procName in PlasticsChildProcessNames)
-        {
-            try
-            {
-                foreach (var p in Process.GetProcessesByName(procName))
-                {
-                    using (p)
-                    {
-                        if (!baselinePids.Contains(p.Id))
-                        {
-                            try
-                            {
-                                p.Kill(entireProcessTree: true);
-                                p.WaitForExit(1500);
-                                killed++;
-                            }
-                            catch { }
-                        }
-                    }
-                }
-            }
-            catch { }
-        }
-        return killed;
-    }
-
-    static void PlasticsSafeReleaseCom(object? obj)
-    {
-        if (obj != null && Marshal.IsComObject(obj))
-        {
-            try { Marshal.FinalReleaseComObject(obj); } catch { }
-        }
-    }
-
-    static bool IsRegistryClassRegistered(string progId, string clsid)
-    {
-        try
-        {
-            using var k1 = Registry.ClassesRoot.OpenSubKey(progId);
-            using var k2 = Registry.ClassesRoot.OpenSubKey($@"CLSID\{clsid}");
-            return k1 != null || k2 != null;
-        }
-        catch
-        {
-            return false;
-        }
     }
 
     static bool HasPlasticsLicenseRegistryEntry()
@@ -368,7 +301,7 @@ public sealed partial class SwWorker
         if (app == null) return null;
         try
         {
-            var obj = app.GetAddInObject(PlasticsSimpoeWorksClsid);
+            var obj = PlasticsSimpoeWorksClsid is string clsid ? app.GetAddInObject(clsid) : null;
             if (obj != null) return obj;
         }
         catch { }
@@ -381,204 +314,6 @@ public sealed partial class SwWorker
         {
             return null;
         }
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    bool TryAttemptNativePlasticsNoInlining(
-        IModelDoc2 doc,
-        string[] stages,
-        PlasticsPolymerRecord polymer,
-        bool requireAddIn,
-        out object? nativeResult,
-        out string unavailableReason,
-        out object probeSummary)
-    {
-        nativeResult = null;
-        string installDir = ResolvePlasticsInstallDir();
-        string simpoeWorksDll = Path.Combine(installDir, "SimpoeWorks.dll");
-        string simpoeWrapperExe = Path.Combine(installDir, "SimpoeMV", "SimpoeWrapperx64.exe");
-        bool worksRegistered = IsRegistryClassRegistered(PlasticsSimpoeWorksProgId, PlasticsSimpoeWorksClsid);
-        bool wrapperRegistered = IsRegistryClassRegistered(PlasticsSimpoeWrapperProgId, PlasticsSimpoeWrapperClsid);
-        bool dllExists = File.Exists(simpoeWorksDll);
-        bool wrapperExists = File.Exists(simpoeWrapperExe);
-        bool licensePresent = HasPlasticsLicenseRegistryEntry();
-
-        object? addInObj = TryGetActivePlasticsAddInObjectNoInlining();
-        bool addInLoaded = addInObj != null;
-
-        // Only attempt silent LoadAddIn if caller explicitly requested requireAddIn AND it is not yet loaded.
-        // Keeping requireAddIn=false non-intrusive avoids launching modal Simpoe startup/license UI in SW.
-        string? loadAttemptNote = null;
-        if (!addInLoaded && requireAddIn && dllExists && app != null)
-        {
-            try
-            {
-                int loadStatus = app.LoadAddIn(simpoeWorksDll);
-                loadAttemptNote = $"LoadAddIn({simpoeWorksDll}) => {loadStatus}";
-                addInObj = TryGetActivePlasticsAddInObjectNoInlining();
-                addInLoaded = addInObj != null;
-            }
-            catch (Exception ex)
-            {
-                loadAttemptNote = $"LoadAddIn failed: {ex.Message}";
-            }
-        }
-
-        if (!addInLoaded)
-        {
-            unavailableReason =
-                $"SOLIDWORKS Plastics (SimpoePlastics / SimpoeWorks, CLSID {PlasticsSimpoeWorksClsid}) 当前未在 SOLIDWORKS 会话中加载" +
-                (loadAttemptNote != null ? $"（{loadAttemptNote}）" : "（为避免弹窗与无研究上下文挂载，默认不强行加载 UI 加载项）") +
-                $"; wrapperRegistered={wrapperRegistered}, dllExists={dllExists}, licenseSerialPresent={licensePresent}.";
-            probeSummary = new
-            {
-                addInLoaded = false,
-                simpoeWorksRegistered = worksRegistered,
-                simpoeWrapperRegistered = wrapperRegistered,
-                simpoeWorksDllExists = dllExists,
-                simpoeWrapperExeExists = wrapperExists,
-                licenseSerialPresent = licensePresent,
-                loadAttemptNote
-            };
-            return false;
-        }
-
-        // Add-in IS already loaded in active SOLIDWORKS session: probe SimpoeWrapper COM safely with process-leak guard.
-        HashSet<int> baselinePids = SnapshotPlasticsChildProcessIds();
-        object? wrapperObj = null;
-        try
-        {
-            if (!wrapperRegistered)
-            {
-                unavailableReason = "SimpoePlastics 加载项已加载，但 SimpoeWrapper (SimpoeWrapper.SimpoeWrapperClass.33) COM 未注册。";
-                probeSummary = new { addInLoaded = true, simpoeWrapperRegistered = false };
-                return false;
-            }
-
-            Type? wrapperType = Type.GetTypeFromProgID(PlasticsSimpoeWrapperProgId, throwOnError: false);
-            if (wrapperType == null)
-            {
-                unavailableReason = $"无法通过 ProgID {PlasticsSimpoeWrapperProgId} 解析 SimpoeWrapper COM 类型。";
-                probeSummary = new { addInLoaded = true, simpoeWrapperRegistered = true, resolvedWrapperType = false };
-                return false;
-            }
-
-            wrapperObj = Activator.CreateInstance(wrapperType);
-            if (wrapperObj == null)
-            {
-                unavailableReason = "Activator.CreateInstance(SimpoeWrapper.SimpoeWrapperClass.33) 返回 null。";
-                probeSummary = new { addInLoaded = true, simpoeWrapperCreated = false };
-                return false;
-            }
-
-            // Read-only probe via ISimpoeWrapper non-modal queries (never invoke GUI modal dialogs)
-            bool hasReadyStudy = false;
-            bool isRunning = false;
-            string? docTitle = doc.GetTitle();
-            string? activeMat = null;
-            try
-            {
-                object? r = wrapperType.InvokeMember(
-                    "SWPAPI_GetAnalyzeIsRunningDirectly",
-                    System.Reflection.BindingFlags.InvokeMethod,
-                    null,
-                    wrapperObj,
-                    null);
-                isRunning = r is bool b && b;
-                object? s = wrapperType.InvokeMember(
-                    "SWPAPI_GetStringData",
-                    System.Reflection.BindingFlags.InvokeMethod,
-                    null,
-                    wrapperObj,
-                    ["PolymerFamily"]);
-                activeMat = s as string;
-                hasReadyStudy = !string.IsNullOrWhiteSpace(activeMat) && !isRunning;
-            }
-            catch
-            {
-                hasReadyStudy = false;
-            }
-
-            if (hasReadyStudy)
-            {
-                // Even if a study exists, check whether batch execution is safe & populated
-                object? batchOk = null;
-                try
-                {
-                    batchOk = wrapperType.InvokeMember(
-                        "SWPAPI_RunBatchManager",
-                        System.Reflection.BindingFlags.InvokeMethod,
-                        null,
-                        wrapperObj,
-                        [true]);
-                }
-                catch { batchOk = false; }
-
-                if (batchOk is true)
-                {
-                    double? fillTime = TryWrapperDouble(wrapperType, wrapperObj, "FillTime");
-                    double? maxInjMPa = TryWrapperDouble(wrapperType, wrapperObj, "MaxInjectionPressure");
-                    double? clampTonne = TryWrapperDouble(wrapperType, wrapperObj, "ClampForce");
-                    double? cycleSec = TryWrapperDouble(wrapperType, wrapperObj, "CoolingTime");
-                    if (fillTime.HasValue || maxInjMPa.HasValue || clampTonne.HasValue)
-                    {
-                        nativeResult = new
-                        {
-                            engine = "simpoe_plastics_native",
-                            document = docTitle,
-                            polymer = new { requested = polymer.GradeName, activeInStudy = activeMat },
-                            stages,
-                            fillTimeSec = fillTime,
-                            maxInjectionPressureMPa = maxInjMPa,
-                            clampingForceTonne = clampTonne,
-                            coolingTimeSec = cycleSec
-                        };
-                        unavailableReason = string.Empty;
-                        probeSummary = new { addInLoaded = true, simpoeWrapperAttached = true, nativeSolved = true };
-                        return true;
-                    }
-                }
-            }
-
-            unavailableReason =
-                $"SOLIDWORKS Plastics (SimpoePlastics / SimpoeWrapper) 已连接但当前文档 '{docTitle}' 未在原生 Simpoe 共享内存研究中包含可直接无界面批量求解的完整网格与边界定义" +
-                (isRunning ? "（当前已有求解任务运行中）" : "") + "。";
-            probeSummary = new
-            {
-                addInLoaded = true,
-                simpoeWrapperCreated = true,
-                activeStudyPolymer = activeMat,
-                studySolverBusy = isRunning
-            };
-            return false;
-        }
-        catch (Exception ex)
-        {
-            unavailableReason = $"探测 SimpoePlastics / SimpoeWrapper COM 失败：{ex.Message}";
-            probeSummary = new { addInLoaded = true, error = ex.Message };
-            return false;
-        }
-        finally
-        {
-            PlasticsSafeReleaseCom(wrapperObj);
-            CleanupSpawnedPlasticsChildProcesses(baselinePids);
-        }
-    }
-
-    static double? TryWrapperDouble(Type wrapperType, object wrapperObj, string dataName)
-    {
-        try
-        {
-            object? val = wrapperType.InvokeMember(
-                "SWPAPI_GetDoubleData",
-                System.Reflection.BindingFlags.InvokeMethod,
-                null,
-                wrapperObj,
-                [dataName]);
-            if (val is double d && double.IsFinite(d) && d > 0) return d;
-        }
-        catch { }
-        return null;
     }
 
     object ProbePlasticsEnvironment(bool querySwSession)
@@ -606,8 +341,8 @@ public sealed partial class SwWorker
             })
             .ToArray();
 
-        bool worksRegistered = IsRegistryClassRegistered(PlasticsSimpoeWorksProgId, PlasticsSimpoeWorksClsid);
-        bool wrapperRegistered = IsRegistryClassRegistered(PlasticsSimpoeWrapperProgId, PlasticsSimpoeWrapperClsid);
+        bool worksRegistered = PlasticsSimpoeWorksClsid != null;
+        bool wrapperRegistered = PlasticsSimpoeWrapperClsid != null;
         bool licenseSerialPresent = HasPlasticsLicenseRegistryEntry();
         object? loadedAddIn = querySwSession ? TryGetActivePlasticsAddInObjectNoInlining() : null;
 
@@ -2342,6 +2077,7 @@ public sealed partial class SwWorker
         return new
         {
             engine = "cross_wlf_heleshaw_native",
+            resultKind = "engineering_estimate",
             unitSystem = "SI_with_engineering_aliases",
             document = new
             {

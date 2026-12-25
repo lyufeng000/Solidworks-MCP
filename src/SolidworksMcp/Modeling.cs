@@ -61,8 +61,11 @@ public sealed partial class SwWorker
                 bool canAutoSwitch = Items(App.GetDocuments()).Length == 0 && ownedDocuments.Count == 0 && sessionOpenedDocuments.Count == 0;
                 if (canAutoSwitch)
                 {
+                    string revision = inst.Sw!.RevisionNumber();
+                    SwCompatibility.Verify(revision);
                     ResetSessionState();
                     app = inst.Sw;
+                    Volatile.Write(ref connectedRevision, revision);
                     launchedBySession = false;
                     Volatile.Write(ref connectedProcessId, inst.ProcessId);
                     return new { reused = true, switchedInstance = true, processId = inst.ProcessId, document = DocInfo(otherDoc) };
@@ -102,6 +105,7 @@ public sealed partial class SwWorker
             owners.Remove(id);
         }
         foreach (var key in identities.Where(x => stale.Contains(x.Value)).Select(x => x.Key).ToArray()) identities.Remove(key);
+        ForgetFlowDocument(document);
         ownedDocuments.Remove(document);
         sessionOpenedDocuments.Remove(document);
         foreach (var comObj in comRefs.Distinct(ReferenceEqualityComparer.Instance))
@@ -113,7 +117,8 @@ public sealed partial class SwWorker
         int remainingDocuments = Items(App.GetDocuments()).Length;
         bool processReleased = false;
         int releasedPid = 0;
-        if (releaseProcess && remainingDocuments == 0 && app != null)
+        string? releaseWarning = releaseProcess && !launchedBySession ? "保留非本会话启动的 SOLIDWORKS 实例。" : null;
+        if (releaseProcess && launchedBySession && remainingDocuments == 0 && app != null)
         {
             var swApp = app;
             if (Interlocked.CompareExchange(ref eventSoundsSuppressed, 0, 1) == 1)
@@ -122,26 +127,23 @@ public sealed partial class SwWorker
                 catch { }
             }
             releasedPid = Volatile.Read(ref connectedProcessId);
-            try { swApp.ExitApp(); } catch { }
-            app = null;
-            launchedBySession = false;
-            Volatile.Write(ref connectedProcessId, 0);
-            ResetSessionState();
-            try { Marshal.FinalReleaseComObject(swApp); } catch { }
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            if (releasedPid > 0)
+            try
             {
-                try
-                {
-                    using var proc = System.Diagnostics.Process.GetProcessById(releasedPid);
-                    if (!proc.WaitForExit(3000)) { proc.Kill(); proc.WaitForExit(2000); }
-                }
-                catch { }
+                using var proc = System.Diagnostics.Process.GetProcessById(releasedPid);
+                if (swApp.GetProcessID() != releasedPid || Items(swApp.GetDocuments()).Length != 0)
+                    throw new InvalidOperationException("进程或文档列表已变化，取消退出。");
+                swApp.ExitApp();
+                app = null;
+                launchedBySession = false;
+                Volatile.Write(ref connectedProcessId, 0);
+                ResetSessionState();
+                try { Marshal.FinalReleaseComObject(swApp); } catch (InvalidComObjectException) { }
+                processReleased = proc.WaitForExit(3000);
+                if (!processReleased) releaseWarning = "退出请求已发送，进程仍运行。未强制终止。";
             }
-            processReleased = true;
+            catch (Exception ex) { releaseWarning = $"未确认实例退出：{ex.Message}"; }
         }
-        return new { closed = true, title, remainingDocuments, processReleased, releasedProcessId = processReleased ? releasedPid : (int?)null };
+        return new { closed = true, title, remainingDocuments, processReleased, releaseWarning, releasedProcessId = processReleased ? releasedPid : (int?)null };
     }
 
     public object Save(string document, string path, bool overwrite, bool precise = true)

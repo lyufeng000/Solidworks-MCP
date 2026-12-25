@@ -60,13 +60,17 @@ def main():
     failure = None
     def check(name, value):
         checks.append({"name":name,"passed":bool(value)})
-        assert value, name
+        if not value:
+            raise AssertionError(name)
     try:
         tools = c.request("tools/list", {})["tools"]
         tool_names = {t["name"] for t in tools}
         tools_by_name = {t["name"]: t for t in tools}
-        check("工具名唯一且总数为 70", len(tools)==len(tool_names)==70 and EXPECTED_NEW_TOOLS <= tool_names and EXPECTED_PHASE2_TOOLS <= tool_names)
+        reference = json.loads((Path(__file__).resolve().parents[1]/"docs/tool-schema.json").read_text(encoding="utf8"))["tools"]
+        expected = {t["name"] for t in reference}
+        check("工具名唯一且匹配完整清单", len(tools)==len(tool_names)==len(reference) and tool_names==expected and EXPECTED_NEW_TOOLS <= tool_names and EXPECTED_PHASE2_TOOLS <= tool_names)
         check("工具输入 Schema", all(t["inputSchema"]["type"]=="object" for t in tools))
+        check("发布 Schema 与运行时一致", tools_by_name == {t["name"]:t for t in reference})
         require_addin_ok = all(
             (prop := tools_by_name[name]["inputSchema"]["properties"].get("requireAddIn")) is not None
             and prop.get("type") == "boolean"
@@ -146,7 +150,7 @@ def main():
         raise
     finally:
         c.stop()
-        (args.output / "result.json").write_text(json.dumps({"success":failure is None and len(checks)==16 and all(x["passed"] for x in checks),"binarySha256":c.binary_sha256,"failure":failure,"checks":checks,"calls":c.calls},ensure_ascii=False,indent=2),encoding="utf-8")
+        (args.output / "result.json").write_text(json.dumps({"success":failure is None and len(checks)==17 and all(x["passed"] for x in checks),"binarySha256":c.binary_sha256,"failure":failure,"checks":checks,"calls":c.calls},ensure_ascii=False,indent=2),encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -58,7 +58,7 @@ XY 平面为底面，原点是左下角，长 100 mm、宽 60 mm、厚 20 mm，�
 
 ## 验证与维护
 
-本次交付检查 Skill 格式、相对引用、JSON 示例的工具名/必填字段/已声明类型，以及与实际服务实现和既有实测边界的一致性。离线记录见 [validation.json](../artifacts/skills/solidworks-modeling/validation.json)。这些检查不等同于另一个 Agent 的实际执行或新增 SW 实机验收。
+本次交付检查 Skill 格式、相对引用、JSON 示例的工具名/必填字段/已声明类型，以及与实际服务实现和既有实测边界的一致性。离线记录见 validation.json（历史归档 `../artifacts/skills/solidworks-modeling/validation.json`）。这些检查不等同于另一个 Agent 的实际执行或新增 SW 实机验收。
 
 目标电脑首次使用应在独立测试文档中运行一个已知尺寸零件；装配任务再验证预期自由度和干涉范围。复用项目既有精度阈值，未完成的验证明确保留。复杂模型不能仅凭 API 返回成功、体积接近或截图看起来正确判为合格。
 

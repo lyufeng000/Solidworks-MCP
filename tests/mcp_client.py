@@ -1,4 +1,5 @@
 """仅使用 Python 标准库的 stdio MCP 验收客户端；不代替服务端官方 SDK。"""
+import os
 import json
 import hashlib
 import queue
@@ -85,9 +86,15 @@ class Client:
             return response["result"]
 
     def tool(self, tool_name, expect_error=False, **arguments):
+        # Pin every test connection to the disposable instance when explicitly selected.
+        pid = os.getenv("SW_TEST_PROCESS_ID")
+        if tool_name == "sw_connect" and pid:
+            arguments.update(processId=int(pid), launch=False, closeEmptyInstances=False)
         started_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
         started = time.monotonic()
-        result = self.request("tools/call", {"name": tool_name, "arguments": arguments})
+        # B-rep ray tracing can take several minutes. Keep reporting modal dialogs while waiting.
+        timeout = 300 if tool_name in {"sw_dfm_check", "sw_undercut_check", "sw_symmetry_check"} else 90
+        result = self.request("tools/call", {"name": tool_name, "arguments": arguments}, timeout=timeout)
         body = result.get("structuredContent")
         if body is None:
             body = json.loads(result["content"][0]["text"])
@@ -99,6 +106,8 @@ class Client:
             return body
         if result.get("isError") or not body.get("ok"):
             raise RuntimeError(f"{tool_name}: {body}")
+        if tool_name == "sw_connect" and pid and body["data"]["processId"] != int(pid):
+            raise RuntimeError("SOLIDWORKS 测试进程不匹配")
         return body["data"]
 
     def stop(self):

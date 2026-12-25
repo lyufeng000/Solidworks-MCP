@@ -21,6 +21,7 @@ public sealed partial class SwWorker : IDisposable
     int sequence;
     ISldWorks? app;
     int connectedProcessId;
+    string? connectedRevision;
     bool launchedBySession;
     long operationStarted;
 
@@ -90,6 +91,8 @@ public sealed partial class SwWorker : IDisposable
 
     void ResetSessionState()
     {
+        Volatile.Write(ref connectedRevision, null);
+        _flowDocs.Clear();
         objects.Clear();
         owners.Clear();
         identities.Clear();
@@ -101,7 +104,7 @@ public sealed partial class SwWorker : IDisposable
     {
         var swByPid = new Dictionary<int, ISldWorks>();
         var skippedBlocked = new HashSet<int>();
-        var clsidToken = Type.GetTypeFromProgID("SldWorks.Application")?.GUID.ToString("B");
+        var clsidToken = Type.GetTypeFromProgID($"SldWorks.Application.{SwCompatibility.BuildMajor}")?.GUID.ToString("B");
         var clsidMonikers = new List<IMoniker>();
 
         IBindCtx? bindCtx = null;
@@ -132,6 +135,7 @@ public sealed partial class SwWorker : IDisposable
                             if (trimmed.StartsWith("SolidWorks_PID_", StringComparison.OrdinalIgnoreCase)
                                 && int.TryParse(trimmed["SolidWorks_PID_".Length..], out int pid))
                             {
+                                if (requestedPid.HasValue && pid != requestedPid) continue;
                                 if (winMap.TryGetValue(pid, out var wi) && wi.IsHung && requestedPid != pid)
                                 {
                                     skippedBlocked.Add(pid);
@@ -157,7 +161,7 @@ public sealed partial class SwWorker : IDisposable
                     }
 
                     // 仅当 SolidWorks_PID_<pid> 未覆盖全部可见进程时，才尝试从 CLSID Moniker 兜底补全。
-                    if (swByPid.Count < winMap.Count && clsidMonikers.Count > 0 && winMap.Values.All(w => !w.IsHung || requestedPid == w.ProcessId))
+                    if ((!requestedPid.HasValue || !swByPid.ContainsKey(requestedPid.Value)) && swByPid.Count < winMap.Count && clsidMonikers.Count > 0 && winMap.Values.All(w => !w.IsHung || requestedPid == w.ProcessId))
                     {
                         foreach (var moniker in clsidMonikers)
                         {
@@ -166,7 +170,7 @@ public sealed partial class SwWorker : IDisposable
                                 if (rot.GetObject(moniker, out var raw) == 0 && raw is ISldWorks sw)
                                 {
                                     int pid = sw.GetProcessID();
-                                    if (pid > 0 && !swByPid.ContainsKey(pid))
+                                    if (pid > 0 && (requestedPid == null || requestedPid == pid) && !swByPid.ContainsKey(pid))
                                         swByPid[pid] = sw;
                                 }
                             }
@@ -368,11 +372,15 @@ public sealed partial class SwWorker : IDisposable
                 }
                 throw new InvalidOperationException("SOLIDWORKS 未运行。使用 launch=true 启动。");
             }
-            var type = Type.GetTypeFromProgID("SldWorks.Application") ?? throw new InvalidOperationException("未注册 SOLIDWORKS COM。");
+            var type = Type.GetTypeFromProgID($"SldWorks.Application.{SwCompatibility.BuildMajor}") ?? throw new InvalidOperationException("未注册 SOLIDWORKS COM。");
             chosenSw = (ISldWorks)(Activator.CreateInstance(type) ?? throw new InvalidOperationException("启动失败。"));
             spawnedNew = true;
         }
 
+        string revision = chosenSw.RevisionNumber();
+        SwCompatibility.Verify(revision);
+        // COM activation can reuse an existing application.
+        spawnedNew &= !winMap.ContainsKey(chosenSw.GetProcessID());
         bool switchedInstance = app != null && !Same(app, chosenSw);
         if (switchedInstance) ResetSessionState();
         if (spawnedNew) launchedBySession = true;
@@ -382,34 +390,17 @@ public sealed partial class SwWorker : IDisposable
         if (visible) app.Visible = true;
         chosenPid = app.GetProcessID();
         Volatile.Write(ref connectedProcessId, chosenPid);
+        Volatile.Write(ref connectedRevision, revision);
 
-        var closedEmptyProcessIds = new List<int>();
-        if (closeEmptyInstances)
-        {
-            foreach (var inst in instances)
-            {
-                if (inst.Sw == null || inst.ProcessId == chosenPid || inst.DocumentCount > 0 || inst.SkippedBecauseBlocked || (inst.WindowInfo?.IsHung ?? false))
-                    continue;
-                try
-                {
-                    inst.Sw.ExitApp();
-                    closedEmptyProcessIds.Add(inst.ProcessId);
-                }
-                catch { }
-                finally
-                {
-                    try { Marshal.FinalReleaseComObject(inst.Sw); } catch { }
-                }
-            }
-        }
-
+        // An empty window is not proof of ownership. Keep this legacy option non-destructive.
+        var closedEmptyProcessIds = Array.Empty<int>();
         var docInfos = Documents();
         bool hasUserOpenedDocs = Items(App.GetDocuments()).OfType<IModelDoc2>().Any(doc =>
         {
             var id = Ref(doc);
             return !ownedDocuments.Contains(id) && !sessionOpenedDocuments.Contains(id);
         });
-        string collaborationMode = (!launchedBySession && (hasUserOpenedDocs || !switchedInstance && Items(App.GetDocuments()).Length > 0 && ownedDocuments.Count == 0 && sessionOpenedDocuments.Count == 0))
+        string collaborationMode = hasUserOpenedDocs
             ? "live_user_session"
             : "standalone_session";
 
@@ -434,7 +425,9 @@ public sealed partial class SwWorker : IDisposable
         {
             application = Pack(app),
             processId = chosenPid,
-            revision = app.RevisionNumber(),
+            revision,
+            compatibility = SwCompatibility.Describe(revision),
+            cleanupWarning = closeEmptyInstances ? "已保留其他实例。仅允许释放本会话创建且已清空的实例。" : null,
             documents = docInfos,
             switchedInstance,
             launchedBySession,
@@ -457,6 +450,8 @@ public sealed partial class SwWorker : IDisposable
         catch { }
         return null;
     }
+
+    internal string? CurrentRevision => Volatile.Read(ref connectedRevision);
 
     public object Documents() => Items(App.GetDocuments()).Cast<IModelDoc2>().Select(DocInfo).ToArray();
 

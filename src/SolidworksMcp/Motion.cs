@@ -589,22 +589,7 @@ public sealed partial class SwWorker
         }
     }
 
-    static string MotionResolveSwInstallDir()
-    {
-        var env = System.Environment.GetEnvironmentVariable("SW_INSTALL_DIR");
-        if (!string.IsNullOrWhiteSpace(env) && Directory.Exists(env)) return env;
-        try
-        {
-            var interopDir = Path.GetDirectoryName(typeof(ISldWorks).Assembly.Location);
-            if (!string.IsNullOrEmpty(interopDir))
-            {
-                var candidate = Path.GetFullPath(Path.Combine(interopDir, "..", ".."));
-                if (File.Exists(Path.Combine(candidate, "cmotionsw.dll"))) return candidate;
-            }
-        }
-        catch { }
-        return @"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS";
-    }
+    static string MotionResolveSwInstallDir() => SwCompatibility.InstallDir;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     static string[] MotionGetStudyNames(IMotionStudyManager mgr)

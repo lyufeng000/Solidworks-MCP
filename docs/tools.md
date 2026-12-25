@@ -73,10 +73,10 @@
 | `sw_design_checker` | document=session, action=check, standardFile?, reportDir?, autoCorrect=false, reportFormat=xml, requireAddIn=false | 探测 `.swstd` / 内置标准并对活动文档执行合规检查（支持原生与 `native_standards` 双引擎） |
 | `sw_dimxpert` | document=active, action=inspect, configuration?, createSchema?, entities?, datumEntities?, partType?, toleranceType?, patternType?, gtolType?, toleranceMm?, datums?, ... | DimXpert 智能公差方案检视、`auto_scheme` 自动方案、基准/尺寸/形位公差插入、着色与导入导出 |
 | `sw_tolanalyst` | document=session, action=analyze, mode=1d, chain?, analysisDirection?, specMin?, specMax?, sigmaLevel=3.0, benderFactor=1.5, unit=mm, requireAddIn=false | 1D/3D 公差叠加分析（Worst-Case/RSS/MRSS/Cp/Cpk/DPMO）与模型 DimXpert/配合公差链提取 |
-| `sw_flow` | action=status, projectName?, analysisType=internal, fluid=Air, flowType=both, heatConduction=false, ..., referencePressurePa=101325, requireAddIn=false | Flow Simulation 流体/固体库查询与算例创建、物性/初始条件配置（支持原生与 `hydraulic_thermal_native`） |
+| `sw_flow` | action=status, projectName?, analysisType=internal, fluid=Air, flowType=both, heatConduction=false, ..., referencePressurePa=101325, requireAddIn=false | Flow Simulation 流体/固体库查询与算例创建、物性/初始条件配置（仅会话估算） |
 | `sw_flow_setup` | action=add_bc, projectName?, itemType?, name?, faceIds?, value?, temperatureK?, heatTransferCoeffWPerM2K?, externalTemperatureK?, goalParameter?, meshLevel=3, requireAddIn=false | 配置 Flow Simulation 边界条件（质量/体积流量、速度、压力、壁面热流/对流）、工程目标与网格（全 SI） |
-| `sw_flow_run` | projectName?, rebuildMesh=true, recalculate=true, includeGoalHistory=false, characteristicLengthM?, hydraulicDiameterM?, document?, requireAddIn=false | 执行 Flow Simulation 网格与水力-热工求解并提取压降、流速、Re/Pr/Nu/h、温度场与质量/能量平衡 |
-| `sw_plastics` | document?, action=analyze, stages?, materialQuery?, materialCategory=all, materialName?, meltTempC?, moldTempC?, fillTimeSec?, packTimeSec?, requireAddIn=false | SOLIDWORKS Plastics 探针、`File.MAL` CGS->SI 物性查询及 Fill/Pack/Cool/Warp 注塑仿真 |
+| `sw_flow_run` | projectName?, rebuildMesh=true, recalculate=true, includeGoalHistory=false, characteristicLengthM?, hydraulicDiameterM?, document?, requireAddIn=false | 默认执行水热估算。已有原生工程要求 nativeExistingProject=true 和 requireAddIn=true |
+| `sw_plastics` | document?, action=analyze, stages?, materialQuery?, materialCategory=all, materialName?, meltTempC?, moldTempC?, fillTimeSec?, packTimeSec?, requireAddIn=false | SOLIDWORKS Plastics 探针、`File.MAL` CGS->SI 物性查询及 Fill/Pack/Cool/Warp 注塑估算 |
 | `sw_dfm_check` | document, mode=all, pullDirection?, directionEntity?, minWallThicknessMm?, maxWallThicknessMm?, minDraftAngleDeg?, minHoleDepthDiameterRatio?, resolution=medium | 原生 B-rep 几何与内向射线可制造性全维度检查（CNC/注塑/钣金壁厚、深孔长径比、内圆角、拔模与拓扑缺陷） |
 | `sw_undercut_check` | document, pullDirection?, directionEntity?, flipDirection=false, minDraftAngleDeg=0.5, resolution=medium, evaluateCandidateDirections=false | 基于双向 `RayIntersections` 射线的脱模倒扣与跨模面定量检查（面积、滑块方向与 6 向候选开模评估） |
 | `sw_symmetry_check` | document, plane?, planeOriginMm?, planeNormal?, planeEntity?, checkRotational=false, rotationalOrders?, toleranceMm=0.05, volumeSymmetryThreshold=0.999 | 隔离内存副本镜像求交体积对比与旋转对称检查（`finally` 释放全部临时 COM 对象，特征树与保存标记零污染） |
@@ -266,8 +266,8 @@
 
 ## Flow Simulation CFD 与 Plastics 注塑仿真工具
 
-- **Flow Simulation 流体与传热仿真（`sw_flow` / `sw_flow_setup` / `sw_flow_run`）**：采用全 SI 国际单位（`m`、`kg/s`、`m³/s`、`Pa`、`K`、`W`、`W/(m²·K)`）。`sw_flow` 支持 `fluids`/`solids` 库查询与算例创建管理；`sw_flow_setup` 支持质量/体积流量、速度、静压/总压/环境压力、壁面热流/总热功率/恒温/对流换热与对称边界，以及全局/表面/体积工程目标与网格精细度（`meshLevel` 1..7）；`sw_flow_run` 优先静默探测 `FW03.dll` / `NIKCommonApi2` 并在 `finally` 清理 `EFDApiSrv.exe`/`efdsolver.exe`，原生不可用且 `requireAddIn=false` 时回退内置水力-热工联立引擎（`engine="hydraulic_thermal_native"`，输出压降、流速、`Re`/`Pr`/`Nu`/`h`、Darcy 摩阻、温度与质量/能量边界平衡）；`requireAddIn=true` 严格拦截。
-- **Plastics 注塑成型仿真（`sw_plastics`）**：支持 `probe`、`materials`（实时解析本机 `SOLIDWORKS Plastics\Standard\File.MAL` 并精准执行 CGS→SI 换算，附带内置常见聚合物/模具钢/冷却水 SI 库）与 `analyze`/`fill`/`pack`/`cool`/`warp` 单/全阶段求解。原生 `SimpoeWorks` / `SimpoeWrapper` 不可用且 `requireAddIn=false` 时使用基于实测 B-rep 几何与双向射线壁厚的 Cross-WLF + Hele-Shaw + Tait PVT + 1D Fourier 原生引擎（`engine="cross_wlf_heleshaw_native"`）；`requireAddIn=true` 严格拦截，并在隔离 `[MethodImpl(MethodImplOptions.NoInlining)]` 块中严控 `SimpoeWrapperx64.exe`/`packw.exe`/`cool.exe`/`warp.exe` 无残留。
+- **Flow** 的会话项目只用于内置估算。原生求解须选择已有工程，详见 [运行限制](compatibility.md)。
+- **Plastics** 支持安装探测、材料查询和工程估算。原生研究输入尚无法核实，严格模式会拒绝求解。
 
 ## DFM 可制造性、脱模倒扣与对称性检查工具
 

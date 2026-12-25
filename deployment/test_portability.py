@@ -45,11 +45,14 @@ def main():
         return json.loads(cp.stdout) if cp.stdout.strip().startswith('{') else cp.stdout
 
     try:
-        baseline = json.loads((root/'deployment/stage1-manifest.json').read_text(encoding='utf-8'))
-        check('第一阶段 266 文件保持原样', all(digest(root/k) == v for k, v in baseline['files'].items()), len(baseline['files']))
+        manifest = json.loads((bundle/'distribution-manifest.json').read_text(encoding='utf-8-sig'))
+        server = root/'artifacts/server/SolidworksMcp.dll'
+        check('当前构建与分发 DLL 一致', digest(server) == manifest['binarySha256'])
         doctor = run(bundle/'deployment/doctor.ps1')
         check('不依赖系统 dotnet PATH 或 DOTNET_ROOT', doctor['passed'] and doctor['runtime']['privateRuntime'], doctor)
-        check('SW 文件版本前导零不产生误判', doctor['solidworks']['stage1VersionMatch'])
+        check('SW 文件和 Interop 主版本与目标一致', all(
+            int(doctor['solidworks'][field].split('.')[0])+1992 == manifest['targetYear']
+            for field in ['interopVersion', 'fileVersion']))
         run(bundle/'deployment/probe.ps1')
         check('迁移目录中文、空格、& 且工作目录无关时协议成功', True, str(bundle))
         config = run(bundle/'deployment/configure.ps1')['mcpServers']['solidworks']
@@ -123,9 +126,10 @@ def main():
         check('追加绝对体积与包围盒阈值检查', abs(part['volumeMm3']-120000) <= 1e-4 and all(abs(a-b) <= 1e-7 for a,b in zip(part['exactBoxesMm'][0],[0,0,0,100,60,20])))
         interference = next(c['details'] for c in model['checks'] if c['name'] == '重叠体积 60000 mm³')
         check('追加干涉绝对体积阈值 1e-5 mm³', abs(interference['totalVolumeMm3']-60000) <= 1e-5)
-        connected = run(bundle/'deployment/probe.ps1', '-Connect')
+        pin = ['-ProcessId', os.environ['SW_TEST_PROCESS_ID']] if os.getenv('SW_TEST_PROCESS_ID') else []
+        connected = run(bundle/'deployment/probe.ps1', '-Connect', *pin)
         check('只读探测已运行 SW 会话', connected['passed'])
-        check('测试后原第一阶段全部文件仍匹配', all(digest(root/k) == v for k, v in baseline['files'].items()))
+        check('迁移后服务与原构建仍一致', digest(server) == digest(bundle/'server/SolidworksMcp.dll') == manifest['binarySha256'])
     except BaseException as error:
         failed = repr(error)
     finally:

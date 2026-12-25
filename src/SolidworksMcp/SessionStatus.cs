@@ -160,7 +160,7 @@ public sealed partial class SwWorker
             textTruncated = current?.TextTruncated ?? false,
             windows = current?.Windows ?? Array.Empty<object>(),
             allProcesses,
-            recovery = "发现对话框时读取提示并用 UI 工具处理；未知弹窗不自动确认。当前 COM 请求结束前不要重试写操作。若 allProcesses 中存在空实例挡路，可用 sw_connect 指定 processId、targetDocument 或 closeEmptyInstances=true 切换。"
+            recovery = "发现对话框时读取提示并用 UI 工具处理；未知弹窗不自动确认。当前 COM 请求结束前不要重试写操作。若 allProcesses 中存在空实例挡路，可用 sw_connect 指定 processId 或 targetDocument 切换。"
         };
     }
 

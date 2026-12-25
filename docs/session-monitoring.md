@@ -20,7 +20,7 @@
 
 真实对照复现了“装配体中的模型已经改变”的旧提示：COM 被阻塞时，独立查询在 3.031 秒检测到对话框，主窗口处于禁用状态；修复后的相同切换在 0.533 秒返回，没有询问，重建后仍完全约束。SW 在该次旧提示中显示自动解除倒计时，测试没有执行自动点击。
 
-证据：[原始请求与断言](../artifacts/validation/dialog-activation-01/result.json)、[等待期间的查询记录](../artifacts/validation/dialog-activation-01/session-monitor.json)。可选复现脚本为 [dialog_probe.py](../tests/dialog_probe.py)，默认只验证无提示策略，只有明确提供 `--probe-legacy-prompt` 才触发旧提示。不要在无人值守的常规验收中启用该选项。
+证据：原始请求与断言（历史归档 `../artifacts/validation/dialog-activation-01/result.json`）、等待期间的查询记录（历史归档 `../artifacts/validation/dialog-activation-01/session-monitor.json`）。可选复现脚本为 [dialog_probe.py](../tests/dialog_probe.py)，默认只验证无提示策略，只有明确提供 `--probe-legacy-prompt` 才触发旧提示。不要在无人值守的常规验收中启用该选项。
 
 ## 处理规则
 

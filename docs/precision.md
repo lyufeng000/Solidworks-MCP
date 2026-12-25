@@ -52,7 +52,7 @@
 
 运行 [verify.ps1](../scripts/verify.ps1) 并传入 `-PrecisionPython`。`tests/precision.py` 生成参数变体、原始与精细 STEP、原生交线点和源模型保护断言。`tests/occt_precision.py` 通过两种积分方法及相邻圆柱面交线采样读取实际文件；不重建或修补 SW 导出文件。
 
-原始失败证据保留于 [v0.2.0-r2](../artifacts/validation/v0.2.0-r2/)，新证据于 [v0.3.0](../artifacts/validation/v0.3.0/)。文件、源码、测试脚本与发布 DLL 的哈希记录在 [verification.json](verification.json)。
+原始失败证据保留于 v0.2.0-r2（历史归档 `../artifacts/validation/v0.2.0-r2/`），新证据于 v0.3.0（历史归档 `../artifacts/validation/v0.3.0/`）。文件、源码、测试脚本与发布 DLL 的哈希记录在 [verification.json](verification.json)。
 
 相关语义：[最高精度质量属性](https://help.solidworks.com/2024/english/api/sldworksapi/solidworks.interop.sldworks~solidworks.interop.sldworks.imodeldocextension~getmassproperties2.html)、[Modeler 输出容差](https://help.solidworks.com/2023/English/api/sldworksapi/SOLIDWORKS.Interop.sldworks~SOLIDWORKS.Interop.sldworks.IModeler~SetToleranceValue.html)、[Open CASCADE 质量积分](https://www.occt3d.com/dev/doc/refman/html/class_b_rep_g_prop.html)。
 

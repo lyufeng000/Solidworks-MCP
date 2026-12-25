@@ -1,5 +1,7 @@
 # 分发方操作说明
 
+当前构建按 SW 主版本区分。必须先执行对应目标的 scripts/build.ps1，导出后检查 distribution-manifest.json 的 targetYear。历史基线仅用于单独归档校验。
+
 本目录为服务 **1.0.0**（含 **70 个 MCP 工具**）提供独立部署层（当前默认版本 **`1.0.0-deploy.2`**）。`stage1-manifest.json` 仍保留作为第一阶段 266 个基线文件的归档校验清单；如须验证未改动的第一阶段原始目录，可在导出时显式传入 `-VerifyStage1Baseline`。
 
 ## 生成可分发目录
@@ -10,7 +12,7 @@
 .\deployment\export.ps1 -OutputDirectory (Join-Path $PWD 'dist\SolidworksMcp-1.0.0-deploy.2-win-x64')
 ```
 
-默认 `private-runtime` 模式：从分发机已安装的 .NET 10 x64 中收集版本一致的 `dotnet.exe`、`host/fxr`、NETCore、WindowsDesktop 和原始声明文件，并连同 `artifacts\server` 下当前已验收的 **70 工具**服务端构建产物一并导出。**不重新编译服务**，不携带 SDK、ASP.NET、SW DLL、许可证、用户模板或模型，也不生成压缩包。需要输出目录不存在；失败会保留现场，不自动删除或覆盖文件。
+默认 `private-runtime` 模式：从分发机已安装的 .NET 10 x64 中收集版本一致的 `dotnet.exe`、`host/fxr`、NETCore、WindowsDesktop 和原始声明文件，并连同 `artifacts\server` 下当前构建的 **70 工具**服务端构建产物一并导出。**不重新编译服务**，不携带 SDK、ASP.NET、SW DLL、许可证、用户模板或模型，也不生成压缩包。需要输出目录不存在；失败会保留现场，不自动删除或覆盖文件。
 
 精简模式适用于目标电脑已经有 .NET 10 Desktop Runtime x64 的情况：
 

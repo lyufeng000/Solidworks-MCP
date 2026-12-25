@@ -12,13 +12,16 @@ internal static class Program
 {
     static async Task Main(string[] args)
     {
-        var install = Environment.GetEnvironmentVariable("SW_INSTALL_DIR")
-            ?? @"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS";
+        var install = SwCompatibility.InstallDir;
+        var mainInterop = Path.Combine(install, "api", "redist", "SolidWorks.Interop.sldworks.dll");
+        SwCompatibility.Verify(AssemblyName.GetAssemblyName(mainInterop).Version!.ToString());
         AssemblyLoadContext.Default.Resolving += (_, name) =>
         {
             if (name.Name?.StartsWith("SolidWorks.Interop.", StringComparison.Ordinal) != true) return null;
             var path = Path.Combine(install, "api", "redist", name.Name + ".dll");
-            return File.Exists(path) ? AssemblyLoadContext.Default.LoadFromAssemblyPath(path) : null;
+            if (!File.Exists(path)) return null;
+            SwCompatibility.Verify(AssemblyName.GetAssemblyName(path).Version!.ToString());
+            return AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
         };
         await Run(args);
     }

@@ -27,13 +27,13 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
     }
 
     [McpServerTool(Name = "sw_capabilities", ReadOnly = true), Description("读取本机接口库覆盖统计和单位约定；接口覆盖数不等于实测数。")]
-    public Task<CallToolResult> Capabilities(CancellationToken ct) => Do(_ => new { api = catalog.Statistics(), units = new { modelingTools = "mm/deg（工具参数明确标注）", rawApi = "SOLIDWORKS 原生 SI：m/rad/kg" }, workflow = "读取→规划→建模→尺寸及约束读回→重建→几何核验→装配干涉→保存→交付决策（离线文件关闭文档并释放进程；人机实时协同保持窗口打开）", collaboration = new { multiInstance = "sw_connect 通过 COM ROT（SolidWorks_PID_<pid>）与 Z-order 发现全部运行实例，默认自动跳过空实例直连有打开文档的实例；支持指定 processId、targetDocument 或 closeEmptyInstances=true 清理多余空实例。", liveSession = "通过 sw_documents 检查 activeSketch 与 selectionCount，用 sw_select(readOnly=true) 读取用户鼠标选中的面/边/特征/尺寸句柄；协同完成后保持用户窗口打开，不强行关文档或杀进程。", offlineDelivery = "离线打开/新建文件修改交付时，保存截图后调用 sw_document_close(releaseProcess=true) 关闭文档并释放空闲 SW 进程。" }, automation = new { eventSounds = "建模/验证及原始 API call/set 期间临时关闭 SW 事件音效，操作结束恢复；显式声音偏好读写例外。", dialogs = "通过 sw_session_status 独立读取；未知弹窗不自动确认。" }, reference = "句柄仅在本 MCP 进程和对象存活期间有效；跨会话保存使用持久引用。" }, ct);
+    public Task<CallToolResult> Capabilities(CancellationToken ct) => Do(w => new { api = catalog.Statistics(), compatibility = SwCompatibility.Describe(w.CurrentRevision), units = new { modelingTools = "mm/deg（工具参数明确标注）", rawApi = "SOLIDWORKS 原生 SI：m/rad/kg" }, workflow = "读取→规划→建模→尺寸及约束读回→重建→几何核验→装配干涉→保存→交付决策（离线文件关闭文档并释放进程；人机实时协同保持窗口打开）", collaboration = new { multiInstance = "sw_connect 通过 COM ROT（SolidWorks_PID_<pid>）与 Z-order 发现全部运行实例，默认自动跳过空实例直连有打开文档的实例；支持指定 processId、targetDocument ；保留其他空实例。", liveSession = "通过 sw_documents 检查 activeSketch 与 selectionCount，用 sw_select(readOnly=true) 读取用户鼠标选中的面/边/特征/尺寸句柄；协同完成后保持用户窗口打开，不强行关文档或杀进程。", offlineDelivery = "离线打开/新建文件修改交付时，保存截图后调用 sw_document_close(releaseProcess=true) 关闭文档并尝试正常退出本会话启动的空闲实例。" }, automation = new { eventSounds = "建模/验证及原始 API call/set 期间临时关闭 SW 事件音效，操作结束恢复；显式声音偏好读写例外。", dialogs = "通过 sw_session_status 独立读取；未知弹窗不自动确认。" }, reference = "句柄仅在本 MCP 进程和对象存活期间有效；跨会话保存使用持久引用。" }, ct, outsideComQueue: true);
 
     [McpServerTool(Name = "sw_api_search", ReadOnly = true), Description("检索已安装版本的全部主 API 接口、方法、属性和枚举。query 支持空格分隔的多个英文关键词；返回分页结果。")]
-    public Task<CallToolResult> Search(string query, int offset = 0, int limit = 25, CancellationToken ct = default) => Do(_ => catalog.Search(query, offset, limit), ct);
+    public Task<CallToolResult> Search(string query, int offset = 0, int limit = 25, CancellationToken ct = default) => Do(_ => catalog.Search(query, offset, limit), ct, outsideComQueue: true);
 
     [McpServerTool(Name = "sw_api_describe", ReadOnly = true), Description("读取接口/枚举的真实签名，含参数名、类型、out/ref、可读写性和官方帮助链接。调用底层 API 前必须读取。")]
-    public Task<CallToolResult> Describe(string type, string? member = null, CancellationToken ct = default) => Do(_ => catalog.Describe(type, member), ct);
+    public Task<CallToolResult> Describe(string type, string? member = null, CancellationToken ct = default) => Do(_ => catalog.Describe(type, member), ct, outsideComQueue: true);
 
     [McpServerTool(Name = "sw_api_invoke", Destructive = true), Description("高级扩展入口：调用已检索的 COM 方法或读写属性。operation=call/get/set；arguments 是签名中的参数名到值的对象，out 参数可省略；COM 对象用 {$ref:'sw:1'}，枚举用 {$enum:'swEndConditions_e.swEndCondBlind'}，SAFEARRAY 用 {$array:'Double',items:[...]}。原生单位 m/rad。call/set 必须提供 expectedDocument；无文档应用对象用 session。失败不自动回滚，必须检查状态。")]
     public Task<CallToolResult> Invoke(string handle, string interfaceName, string member, JsonElement arguments, string operation = "call", string? expectedDocument = null, CancellationToken ct = default) => Do(w => w.Invoke(handle, interfaceName, member, operation, arguments, expectedDocument), ct, quietEvents: operation != "get" && member is not ("GetUserPreferenceToggle" or "SetUserPreferenceToggle"));
@@ -41,7 +41,7 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
     [McpServerTool(Name = "sw_array_read", ReadOnly = true), Description("分页读取超过 200 项的 API 返回数组，避免大量几何对象截断。")]
     public Task<CallToolResult> ArrayRead(string handle, int offset = 0, int limit = 100, CancellationToken ct = default) => Do(w => w.ArrayPage(handle, offset, limit), ct);
 
-    [McpServerTool(Name = "sw_connect"), Description("连接本机 SOLIDWORKS（支持多实例精确寻址）。默认自动识别 COM ROT 与前台 Z-order，跳过空白实例直连用户正在编辑的非空实例。可用 processId 绑定指定进程、用 targetDocument（路径/文件名/标题子串）定位含目标文档的实例，或设 closeEmptyInstances=true 顺带退出其余无文档空实例。launch=true 仅在无可用实例时允许启动新进程；返回 instances 列表及 collaborationMode。")]
+    [McpServerTool(Name = "sw_connect"), Description("连接本机 SOLIDWORKS（支持多实例精确寻址）。默认自动识别 COM ROT 与前台 Z-order，跳过空白实例直连用户正在编辑的非空实例。可用 processId 绑定指定进程、用 targetDocument（路径/文件名/标题子串）定位含目标文档的实例，旧参数 closeEmptyInstances 仅返回保留提示，不退出其他实例。launch=true 仅在无可用实例时允许启动新进程；返回 instances 列表及 collaborationMode。")]
     public Task<CallToolResult> Connect(bool launch = false, bool visible = true, int? processId = null, string? targetDocument = null, bool closeEmptyInstances = false, CancellationToken ct = default) => Do(w => w.Connect(launch, visible, processId, targetDocument, closeEmptyInstances), ct);
 
     [McpServerTool(Name = "sw_documents", ReadOnly = true), Description("列出打开文档、活动状态、修改状态、只读状态、当前选中实体数量 selectionCount、正在编辑的活动草图 activeSketch 和会话句柄。")]
@@ -59,7 +59,7 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
     [McpServerTool(Name = "sw_document_activate"), Description("显式激活文档，避免重建询问弹窗；返回 needsRebuild，实际重建由后续 sw_validate 执行。建模工具拒绝修改未激活文档。")]
     public Task<CallToolResult> Activate(string document, CancellationToken ct = default) => Do(w => w.Activate(document), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_document_close", Destructive = true), Description("关闭指定文档并释放其文件锁。默认拒绝丢失未保存更改；明确丢弃才传 discardChanges=true。离线修改文件向用户交付前，必须传 releaseProcess=true（若无其他打开文档则同步退出空闲 SW 进程）；若正与用户实时协同同一打开窗口，则应保留用户的文档和窗口打开。")]
+    [McpServerTool(Name = "sw_document_close", Destructive = true), Description("关闭指定文档并释放其文件锁。默认拒绝丢失未保存更改；明确丢弃才传 discardChanges=true。离线修改文件向用户交付前，必须传 releaseProcess=true（仅尝试正常退出本会话启动的空闲实例）；若正与用户实时协同同一打开窗口，则应保留用户的文档和窗口打开。")]
     public Task<CallToolResult> Close(string document, bool discardChanges = false, bool releaseProcess = false, CancellationToken ct = default) => Do(w => w.Close(document, discardChanges, releaseProcess), ct, quietEvents: true);
 
     [McpServerTool(Name = "sw_document_save", Destructive = true), Description("保存原生文件或导出 STEP/IGES/Parasolid/STL/PDF/DXF/DWG。原生文件传 path=\"\"（且已保存过）配合 overwrite=true 可通过 Save3 原地保存；导出格式必须传绝对 path。precise=true 默认对含复杂曲线边界的实体零件 STEP 使用临时副本细分，提高曲线拟合精度，保留源模型；仅承诺实体几何。precise=false 使用 SW 原始导出。离线改完文件向用户交付前，保存及截图后须调用 sw_document_close(releaseProcess=true) 释放进程与文件锁；人机实时协同模式则保持窗口打开。")]

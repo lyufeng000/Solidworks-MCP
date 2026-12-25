@@ -5,7 +5,7 @@ param(
     [string]$DotnetRoot,
     [string]$BundleVersion='1.0.0-deploy.2',
     [string]$ServerVersion='1.0.0',
-    [int]$ExpectedToolCount=70,
+    [int]$ExpectedToolCount=0,
     [switch]$VerifyStage1Baseline
 )
 . (Join-Path $PSScriptRoot 'common.ps1')
@@ -16,6 +16,10 @@ if (Test-Path -LiteralPath $output) { throw "输出目录必须不存在，拒�
 $serverDllPath=Join-Path $projectRoot 'artifacts\server\SolidworksMcp.dll'
 if (-not (Test-Path -LiteralPath $serverDllPath -PathType Leaf)) { throw "缺少服务端产物，请先运行 scripts\build.ps1：$serverDllPath" }
 $serverDllSha256=Get-Sha256 $serverDllPath
+$toolNames=@((Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'docs\tool-schema.json') | ConvertFrom-Json).tools.name | Sort-Object)
+if (!$ExpectedToolCount) { $ExpectedToolCount=$toolNames.Count }
+if ($ExpectedToolCount -ne $toolNames.Count) { throw '工具清单与预期数量不匹配。' }
+$buildTarget=Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'artifacts\server\sw-target.json') | ConvertFrom-Json
 $stage1ManifestPath=Join-Path $PSScriptRoot 'stage1-manifest.json'
 $stage1SummarySha256=$null
 if (Test-Path -LiteralPath $stage1ManifestPath -PathType Leaf) {
@@ -103,7 +107,7 @@ $files=[ordered]@{}
 foreach ($file in Get-ChildItem -LiteralPath $output -File -Recurse | Sort-Object FullName) {
     $files[[IO.Path]::GetRelativePath($output,$file.FullName).Replace('\','/')]=Get-Sha256 $file.FullName
 }
-$manifest=[ordered]@{formatVersion=1;bundleVersion=$BundleVersion;serverVersion=$ServerVersion;expectedToolCount=$ExpectedToolCount;mode=$Mode;platform='win-x64';binarySha256=$serverDllSha256;stage1SummarySha256=$stage1SummarySha256;runtimeVersion=$(if ($Mode -eq 'private-runtime') {$runtimeVersion} else {$null});builtAt=[DateTimeOffset]::Now.ToString('o');files=$files}
+$manifest=[ordered]@{formatVersion=1;targetYear=$buildTarget.year;toolNames=$toolNames;bundleVersion=$BundleVersion;serverVersion=$ServerVersion;expectedToolCount=$ExpectedToolCount;mode=$Mode;platform='win-x64';binarySha256=$serverDllSha256;stage1SummarySha256=$stage1SummarySha256;runtimeVersion=$(if ($Mode -eq 'private-runtime') {$runtimeVersion} else {$null});builtAt=[DateTimeOffset]::Now.ToString('o');files=$files}
 $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $output 'distribution-manifest.json') -Encoding utf8NoBOM
 $size=(Get-ChildItem -LiteralPath $output -File -Recurse | Measure-Object Length -Sum).Sum
 @{outputDirectory=$output;bundleVersion=$manifest.bundleVersion;mode=$Mode;files=$files.Count;bytes=$size;manifestSha256=(Get-Sha256 (Join-Path $output 'distribution-manifest.json'));binarySha256=$manifest.binarySha256} | ConvertTo-Json -Compress

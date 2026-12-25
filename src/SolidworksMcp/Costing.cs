@@ -331,8 +331,8 @@ public sealed partial class SwWorker
         string msiState = QueryCostingMsiFeatureState(runtimeInstalled);
 
         string commonData = System.Environment.GetFolderPath(System.Environment.SpecialFolder.CommonApplicationData);
-        string expectedTplDir = Path.Combine(commonData, "SOLIDWORKS", "SOLIDWORKS 2025", "lang", "chinese-simplified", "Costing templates");
-        string enTplDir = Path.Combine(commonData, "SOLIDWORKS", "SOLIDWORKS 2025", "lang", "english", "Costing templates");
+        string expectedTplDir = Path.Combine(commonData, "SOLIDWORKS", SwCompatibility.Profile.DataFolder, "lang", "chinese-simplified", "Costing templates");
+        string enTplDir = Path.Combine(commonData, "SOLIDWORKS", SwCompatibility.Profile.DataFolder, "lang", "english", "Costing templates");
         if (!Directory.Exists(expectedTplDir) && Directory.Exists(enTplDir))
             expectedTplDir = enTplDir;
 
@@ -404,22 +404,7 @@ public sealed partial class SwWorker
         return results;
     }
 
-    static string ResolveCostingSwDir()
-    {
-        var env = System.Environment.GetEnvironmentVariable("SW_INSTALL_DIR");
-        if (!string.IsNullOrWhiteSpace(env) && Directory.Exists(env)) return env;
-        try
-        {
-            var interopDir = Path.GetDirectoryName(typeof(ISldWorks).Assembly.Location);
-            if (!string.IsNullOrEmpty(interopDir))
-            {
-                var candidate = Path.GetFullPath(Path.Combine(interopDir, "..", ".."));
-                if (Directory.Exists(Path.Combine(candidate, "api"))) return candidate;
-            }
-        }
-        catch { }
-        return @"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS";
-    }
+    static string ResolveCostingSwDir() => SwCompatibility.InstallDir;
 
     [DllImport("msi.dll", CharSet = CharSet.Unicode)]
     static extern int MsiQueryFeatureStateW(string szProduct, string szFeature);

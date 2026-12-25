@@ -1,5 +1,5 @@
 ﻿#requires -Version 7.0
-param([string]$SwInstallDir,[string]$DotnetPath,[switch]$Connect,[string]$OutputPath)
+param([int]$ProcessId,[string]$SwInstallDir,[string]$DotnetPath,[switch]$Connect,[string]$OutputPath)
 . (Join-Path $PSScriptRoot 'common.ps1')
 $process=$null; $failure=$null; $checks=[Collections.Generic.List[object]]::new()
 try {
@@ -45,10 +45,15 @@ try {
     $list=Send-Rpc 'tools/list' @{}
     if ($list.tools.Count -ne $expectedTools) { throw "工具数量与分发清单不符：期望 $expectedTools，实际 $($list.tools.Count)" }
     $checks.Add(@{name="$expectedTools 个工具发现";passed=$true;count=$list.tools.Count})
+    if ($context.manifest.ContainsKey('toolNames') -and (Compare-Object $context.manifest.toolNames @($list.tools.name) -CaseSensitive)) {
+        throw '运行时工具名称与分发清单不一致。'
+    }
     $cap=Call-Tool 'sw_capabilities'
     $checks.Add(@{name='本机 API 元数据';passed=$true;details=$cap.api})
     if ($Connect) {
-        $connection=Call-Tool 'sw_connect' @{launch=$false;visible=$false}
+        $connectionArgs=@{launch=$false;visible=$false}
+        if ($ProcessId) { $connectionArgs.processId=$ProcessId }
+        $connection=Call-Tool 'sw_connect' $connectionArgs
         $status=Call-Tool 'sw_session_status'
         if (-not $status.processAlive -or $status.potentiallyBlocked) { throw 'SW 进程不存在或被可见窗口阻塞。' }
         $documents=Call-Tool 'sw_documents'

@@ -517,22 +517,7 @@ public sealed partial class SwWorker
         catch { return null; }
     }
 
-    static string ResolveSwInstallDirectory()
-    {
-        var env = System.Environment.GetEnvironmentVariable("SW_INSTALL_DIR");
-        if (!string.IsNullOrWhiteSpace(env) && Directory.Exists(env)) return env;
-        try
-        {
-            var interopDir = Path.GetDirectoryName(typeof(ISldWorks).Assembly.Location);
-            if (!string.IsNullOrEmpty(interopDir))
-            {
-                var candidate = Path.GetFullPath(Path.Combine(interopDir, "..", ".."));
-                if (Directory.Exists(Path.Combine(candidate, "Simulation"))) return candidate;
-            }
-        }
-        catch { }
-        return @"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS";
-    }
+    static string ResolveSwInstallDirectory() => SwCompatibility.InstallDir;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     static bool TryFindStudy(ICWStudyManager sm, string name, out int index, out ICWStudy? study)

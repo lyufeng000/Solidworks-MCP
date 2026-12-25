@@ -13,8 +13,7 @@ public sealed partial class SwTools
         "流态 flowType='laminar'|'turbulent'|'both'、固体热传导 heatConduction（可选 defaultSolid）、辐射 radiation、" +
         "重力 gravity 与 gravityVector（m/s²）、旋转参考系 rotation 与 angularVelocityRadS（rad/s）、壁面粗糙度 wallRoughnessUm（μm，内部自动换算 SI m）、" +
         "参考压力 referencePressurePa（Pa）与参考温度 referenceTemperatureK（K）、初始/来流速度 velocityX/velocityY/velocityZ（m/s）。" +
-        "优先尝试静默接入原生 Flow Simulation（FW03.dll / FloWorks.App / NIKCommonApi2）；" +
-        "不可用时若 requireAddIn=false 则平滑回退至内置水力-热工联立引擎（hydraulic_thermal_native），requireAddIn=true 则抛出包含 Flow Simulation 诊断信息的异常。")]
+        "会话配置只供内置估算，未写入原生工程。requireAddIn=true 仅允许状态探测。")]
     public Task<CallToolResult> Flow(
         string action = "status",
         string? projectName = null,
@@ -70,7 +69,7 @@ public sealed partial class SwTools
         "add_goal 的 itemType 支持 global_goal / surface_goal / volume_goal，goalParameter 支持 static_pressure / total_pressure / velocity / temperature / wall_temperature / mass_flow / volume_flow / heat_transfer_rate / heat_flux / heat_transfer_coefficient / reynolds_number / nusselt_number / prandtl_number / force 等，" +
         "goalCalcType 支持 average / min / max / bulk_average / integral。" +
         "mesh 操作支持全局网格精细度 meshLevel（1..7）、minGapSizeM（m）、minWallThicknessM（m）、fluidRefinement（0..7）、solidRefinement（0..7）。" +
-        "末尾可选 requireAddIn=true 强制使用原生 Flow Simulation。")]
+        "仅用于会话估算，不生成实际网格。requireAddIn=true 将拒绝未验证的原生同步。")]
     public Task<CallToolResult> FlowSetup(
         string action = "add_bc",
         string? projectName = null,
@@ -112,13 +111,9 @@ public sealed partial class SwTools
             requireAddIn), ct, quietEvents: true);
 
     [McpServerTool(Name = "sw_flow_run"), Description(
-        "执行 Flow Simulation CFD 网格生成与求解，并提取全 SI 单位流动与传热结果：" +
-        "压降 pressureDropPa（Pa）、进出口压力（Pa）、平均/最大流速（m/s）、质量流量（kg/s）与体积流量（m³/s）、" +
-        "雷诺数 Re、流态 flowRegime、Darcy 摩擦系数、普朗特数 Pr、努塞尔数 Nu、对流换热系数 h [W/(m²·K)]、" +
-        "流体与壁面最高/平均温度（K）、总传热量（W）、质量/能量边界平衡 boundaryBalance 及目标 Goals 汇总。" +
-        "优先静默尝试原生 Flow Simulation（FW03.dll / NIKCommonApi2），结束自动清理 COM 与后台求解进程（EFDApiSrv.exe / efdsolver.exe）；" +
-        "原生不可用时，requireAddIn=false 平滑回退至基于活动文档实测 B-rep 几何的内置水力-热工联立引擎（engine='hydraulic_thermal_native'），" +
-        "可选 characteristicLengthM 与 hydraulicDiameterM 显式覆盖特征尺寸；requireAddIn=true 则抛出明确诊断异常。")]
+        "默认运行内置水力热工估算，始终重测几何，不生成 CFD 网格。检查 converged、stopReason 和残差。" +
+        "仅 nativeExistingProject=true 且 requireAddIn=true、明确指定 projectName 时求解已保存文档中匹配的原生活动工程。" +
+        "原生模式仅用工程自身设置，不使用会话估算参数；无法核实的压降、均值与收敛性为 null。")]
     public Task<CallToolResult> FlowRun(
         string? projectName = null,
         bool rebuildMesh = true,
@@ -128,6 +123,7 @@ public sealed partial class SwTools
         double? hydraulicDiameterM = null,
         string? document = null,
         bool requireAddIn = false,
+        bool nativeExistingProject = false,
         CancellationToken ct = default)
         => Do(w => w.FlowRun(
             projectName,
@@ -137,5 +133,5 @@ public sealed partial class SwTools
             characteristicLengthM,
             hydraulicDiameterM,
             document,
-            requireAddIn), ct, quietEvents: true);
+            requireAddIn, nativeExistingProject), ct, quietEvents: true);
 }

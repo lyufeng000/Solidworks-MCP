@@ -4,7 +4,7 @@
 
 ## 开始之前
 
-先调用 `sw_connect` 连接实例：若同时存在空白 SW 实例和用户正在画图的实例，`sw_connect` 会自动通过 COM ROT 与前台 Z-order 跳过空白实例直连含打开文档的实例；需要清理残留空窗口时可传 `closeEmptyInstances=true`，或通过 `processId` / `targetDocument` 精确定位。随后读 `sw_documents`，确认目标文档、修改状态、`activeSketch` 和 `selectionCount`。只有任务授权编辑的文档才能修改；测试在新文档中进行。使用 `sw_document_activate` 显式激活，随后始终传同一 `document` 句柄。
+先调用 `sw_connect` 连接实例：若同时存在空白 SW 实例和用户正在画图的实例，`sw_connect` 会自动通过 COM ROT 与前台 Z-order 跳过空白实例直连含打开文档的实例；保留其他空窗口，通过 `processId` / `targetDocument` 精确定位。随后读 `sw_documents`，确认目标文档、修改状态、`activeSketch` 和 `selectionCount`。只有任务授权编辑的文档才能修改；测试在新文档中进行。使用 `sw_document_activate` 显式激活，随后始终传同一 `document` 句柄。
 
 ## 人机实时协同
 

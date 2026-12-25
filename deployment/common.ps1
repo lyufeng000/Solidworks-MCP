@@ -22,11 +22,12 @@ function Assert-X64Exe([string]$Path) {
     } finally { $reader.Dispose(); $stream.Dispose() }
 }
 
-function Get-RegisteredSw {
+function Get-RegisteredSw([int]$TargetYear) {
     $classes = [Microsoft.Win32.RegistryKey]::OpenBaseKey('ClassesRoot', 'Registry64')
     try {
-        $key = $classes.OpenSubKey('SldWorks.Application\CLSID')
-        if (-not $key) { throw '未注册 64 位 SldWorks.Application；请先完成 SOLIDWORKS 安装并手动启动一次。' }
+        $progId=if ($TargetYear) { "SldWorks.Application.$($TargetYear-1992)" } else { 'SldWorks.Application' }
+        $key = $classes.OpenSubKey("$progId\CLSID")
+        if (-not $key) { throw "未注册 64 位 $progId，请检查目标版本和本机安装。" }
         try { $id = [string]$key.GetValue('') } finally { $key.Dispose() }
         $key = $classes.OpenSubKey("CLSID\$id\LocalServer32")
         if (-not $key) { throw 'SldWorks.Application 缺少 LocalServer32。' }
@@ -40,8 +41,8 @@ function Get-RegisteredSw {
     } finally { $classes.Dispose() }
 }
 
-function Resolve-SwInstallation([string]$SwInstallDir) {
-    $registered = Get-RegisteredSw
+function Resolve-SwInstallation([string]$SwInstallDir, [int]$TargetYear) {
+    $registered = Get-RegisteredSw $TargetYear
     $source = 'COM 注册'
     if ($SwInstallDir) { $source = '显式参数' }
     elseif ($env:SW_INSTALL_DIR) { $SwInstallDir=$env:SW_INSTALL_DIR; $source='SW_INSTALL_DIR' }
@@ -118,7 +119,9 @@ function Get-DeploymentContext([string]$SwInstallDir, [string]$DotnetPath) {
     Assert-Platform
     $root=Get-BundleRoot
     $manifest=Test-BundleIntegrity $root
-    $sw=Resolve-SwInstallation $SwInstallDir
+    $year=if ($manifest.ContainsKey('targetYear')) { [int]$manifest.targetYear } else { 0 }
+    $sw=Resolve-SwInstallation $SwInstallDir $year
+    if ($year -and ([version]$sw.interopVersion).Major+1992 -ne $year) { throw "目标 SW $year 与本机 Interop 不匹配。" }
     $runtime=Resolve-DotnetHost $root $DotnetPath
     $environment=@{ SW_INSTALL_DIR=$sw.directory; DOTNET_ROOT=(Split-Path -Parent $runtime.path); DOTNET_ROOT_X64=(Split-Path -Parent $runtime.path); DOTNET_MULTILEVEL_LOOKUP='0'; DOTNET_ROLL_FORWARD='LatestPatch' }
     return [pscustomobject]@{ root=$root; manifest=$manifest; sw=$sw; runtime=$runtime; server=(Join-Path $root 'server\SolidworksMcp.dll'); environment=$environment }

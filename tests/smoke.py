@@ -52,6 +52,7 @@ def main():
         restored = c.tool("sw_reference_resolve", document=part, base64=persistent["base64"])
         check("面持久引用回读", restored["error"] == 0)
         # 使用官方原生 API 的 get / call 和 by-ref 返回实际测试通用入口。
+        c.tool("sw_document_activate", document=part)
         c.tool("sw_api_describe", type="IModelDoc2", member="Extension")
         extension = c.tool("sw_api_invoke", handle=part, interfaceName="IModelDoc2", member="Extension", operation="get", arguments={})["value"]["ref"]
         c.tool("sw_api_describe", type="IModelDocExtension", member="GetMassProperties2")
@@ -70,6 +71,7 @@ def main():
         asm = c.tool("sw_document_new", kind="assembly")["document"]
         owned.append(asm)
         c.tool("sw_sketch_begin", document=part, expect_error=True)
+        c.tool("sw_document_activate", document=asm)
         a = c.tool("sw_component_add", document=asm, path=str(fixture), translationMm=[0,0,0], fixedComponent=True)
         b = c.tool("sw_component_add", document=asm, path=str(fixture), translationMm=[0,0,10])
         comps = c.tool("sw_components", document=asm)

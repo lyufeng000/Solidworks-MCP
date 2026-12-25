@@ -1,5 +1,7 @@
 # 实机验证记录
 
+> 本文记录第一阶段 2025 基线。新分支的适用范围、构建和验证方式见 [2025 / 2026 兼容说明](compatibility.md)。
+
 **1.0.0 已通过全部发布准入条件：1081/1081 项断言，44/44 个工具直接成功调用，十一套完整回归；`fullAcceptancePassed=true`。** 样条导引、受控扭转、复杂零件和装配的原有容差没有放宽。
 
 平台：Windows x64、SOLIDWORKS 2025 SP5（33.5.0.53）、.NET 10、Python 3.13、Open CASCADE 7.9.3.1.1。所有套件使用同一发布 DLL；MCP/COM 串行执行。生成时间：`2026-11-15T05:03:02.603579+08:00`。
@@ -34,7 +36,7 @@ STEP 列取原始与默认导出中较大的误差；两种导出分别验算，
 
 SW 体积和 STEP 体积容差均为 `1e-4 mm³`；每个极值坐标为 `1e-7 mm`；曲面/导引采样为 `1e-6 mm`。多项式曲面采用真实边界求极值，原始保守包围盒也保存在 JSON 中。采样检查不是任意形状的连续误差证明。
 
-![样条扭转转子冷却总成](../artifacts/validation/v1.0.0-r3/freeform/样条扭转转子冷却总成.png)
+样条扭转转子冷却总成（历史归档 `../artifacts/validation/v1.0.0-r3/freeform/样条扭转转子冷却总成.png`）
 
 ## 九组件十六配合装配
 
@@ -75,23 +77,23 @@ SW 体积和 STEP 体积容差均为 `1e-4 mm³`；每个极值坐标为 `1e-7 m
 
 修复 `ActivateDoc3(..., Option=0)` 触发用户重建询问的问题：文档切换明确使用 `swDontRebuildActiveDoc`，返回 `needsRebuild`，由后续重建/验证完成实际更新，且不修改用户的全局设置。精细 STEP 导出恢复原文档也采用该策略。
 
-新增 `sw_session_status`，从 COM 队列之外只读查询已连接的 SW 进程、可见对话框和标准提示/按钮。验收客户端等待超过三秒后每三秒查询一次；不自动确认未知弹窗、不重复写操作。真实旧提示对照在 3.031 秒被识别；同一装配的新切换策略实测 0.533 秒返回且无询问，随后的重建及完整约束检查通过。见 [真实弹窗对照](../artifacts/validation/dialog-activation-01/result.json)。窗口自定义绘制的正文可能读不到，仍需 UI 截图确认。
+新增 `sw_session_status`，从 COM 队列之外只读查询已连接的 SW 进程、可见对话框和标准提示/按钮。验收客户端等待超过三秒后每三秒查询一次；不自动确认未知弹窗、不重复写操作。真实旧提示对照在 3.031 秒被识别；同一装配的新切换策略实测 0.533 秒返回且无询问，随后的重建及完整约束检查通过。见 真实弹窗对照（历史归档 `../artifacts/validation/dialog-activation-01/result.json`）。窗口自定义绘制的正文可能读不到，仍需 UI 截图确认。
 
-首轮候选回归在旧 SW 进程执行交叉孔 STEP 导出时出现 `0x800706BA`，该轮未通过且未计入本次结果，证据保留于 [失败记录](../artifacts/validation/v1.0.0/mechanical/result.json)。新 SW 进程的完整机械复验通过，本次完整回归再次覆盖同一位置；未找到确定的崩溃根因，不能据此承诺长期运行永不崩溃。发生 RPC 断开应先核对进程，显式重新连接；禁止直接重复上一次写操作。
+首轮候选回归在旧 SW 进程执行交叉孔 STEP 导出时出现 `0x800706BA`，该轮未通过且未计入本次结果，证据保留于 失败记录（历史归档 `../artifacts/validation/v1.0.0/mechanical/result.json`）。新 SW 进程的完整机械复验通过，本次完整回归再次覆盖同一位置；未找到确定的崩溃根因，不能据此承诺长期运行永不崩溃。发生 RPC 断开应先核对进程，显式重新连接；禁止直接重复上一次写操作。
 
 ## 原始证据与复验
 
 | 内容 | 文件 |
 |---|---|
-| 全量汇总、二进制和源码哈希 | [summary.json](../artifacts/validation/v1.0.0-r3/summary.json) |
-| 发布审计、源码及产物完整性 | [release-audit.json](../artifacts/validation/v1.0.0-r3/release-audit.json) |
-| 新场景全部请求和断言 | [freeform/result.json](../artifacts/validation/v1.0.0-r3/freeform/result.json) |
-| 新场景设计值及模型列表 | [freeform/cases.json](../artifacts/validation/v1.0.0-r3/freeform/cases.json) |
-| 新场景独立 STEP 复核 | [occt-freeform.json](../artifacts/validation/v1.0.0-r3/occt-freeform.json) |
-| 原生扭转失败对照 | [native-control.json](../artifacts/validation/v1.0.0-r3/freeform/native-control.json) |
-| 装配定位及干涉 | [assembly-cases.json](../artifacts/validation/v1.0.0-r3/freeform/assembly-cases.json) |
-| 既有场景独立 STEP 复核 | [occt-precision.json](../artifacts/validation/v1.0.0-r3/occt-precision.json) |
-| 0.6.0 历史结果 | [历史 summary.json](../artifacts/validation/v0.6.0/summary.json) |
+| 全量汇总、二进制和源码哈希 | summary.json（历史归档 `../artifacts/validation/v1.0.0-r3/summary.json`） |
+| 发布审计、源码及产物完整性 | release-audit.json（历史归档 `../artifacts/validation/v1.0.0-r3/release-audit.json`） |
+| 新场景全部请求和断言 | freeform/result.json（历史归档 `../artifacts/validation/v1.0.0-r3/freeform/result.json`） |
+| 新场景设计值及模型列表 | freeform/cases.json（历史归档 `../artifacts/validation/v1.0.0-r3/freeform/cases.json`） |
+| 新场景独立 STEP 复核 | occt-freeform.json（历史归档 `../artifacts/validation/v1.0.0-r3/occt-freeform.json`） |
+| 原生扭转失败对照 | native-control.json（历史归档 `../artifacts/validation/v1.0.0-r3/freeform/native-control.json`） |
+| 装配定位及干涉 | assembly-cases.json（历史归档 `../artifacts/validation/v1.0.0-r3/freeform/assembly-cases.json`） |
+| 既有场景独立 STEP 复核 | occt-precision.json（历史归档 `../artifacts/validation/v1.0.0-r3/occt-precision.json`） |
+| 0.6.0 历史结果 | 历史 summary.json（历史归档 `../artifacts/validation/v0.6.0/summary.json`） |
 
 运行 `scripts/verify.ps1` 并提供新的绝对输出目录及安装了固定精度依赖的 `-PrecisionPython`，然后运行 `scripts/audit-release.py --results <本次目录>`。发布必须同时满足 `fullAcceptancePassed=true` 和审计 `passed=true`。
 

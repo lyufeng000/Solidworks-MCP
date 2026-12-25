@@ -16,10 +16,15 @@ def main():
     schema=json.loads((args.results/'tool-schema.json').read_text(encoding='utf-8'))
     discovered={t['name'] for t in schema['tools']}
     summaries=[];used=set();hashes=set();observations=[];geometry_observations=[]
-    for name in ['protocol','smoke','features','remaining','mechanical','precision','advanced','guided','analytic','freeform','quiet-events','simulation','analysis-plugins','phase2-plugins']:
+    suites=json.loads((root/'scripts/suites.json').read_text(encoding='utf8'))
+    expected=json.loads((root/'docs/tool-schema.json').read_text(encoding='utf8'))['tools']
+    if (len(discovered)!=len(schema['tools']) or len(discovered)!=len(expected)
+            or {t['name']:t for t in schema['tools']}!={t['name']:t for t in expected}):
+        raise ValueError("运行工具与版本清单不同，请核对 docs/tool-schema.json")
+    for name in suites:
         path=args.results/name/'result.json'
         result=json.loads(path.read_text(encoding='utf-8'))
-        calls=result['calls'];used.update(c['tool'] for c in calls if not c['isError'])
+        calls=result['calls'];used.update(c['tool'] for c in calls if not c['isError'] and not c.get('backgroundObservation'))
         sha=result['binarySha256'];hashes.add(sha)
         try:relative=path.resolve().relative_to(root).as_posix()
         except ValueError:relative=str(path.resolve())
@@ -31,8 +36,8 @@ def main():
         observations.extend(result.get('precisionObservations',[]))
         geometry_observations.extend(result.get('geometryObservations',[]))
     binary=root/'artifacts/server/SolidworksMcp.dll'
-    assert hashes=={digest(binary)},'各套验收必须使用同一发布二进制'
-    assert used<=discovered,'调用集合超出 Schema'
+    if hashes!={digest(binary)}:raise ValueError('各套验收必须使用同一发布二进制')
+    if not used<=discovered:raise ValueError('调用集合超出 Schema')
     occt_path=args.results/'occt-precision.json'
     occt=json.loads(occt_path.read_text(encoding='utf-8')) if occt_path.exists() else None
     freeform_path=args.results/'occt-freeform.json'
@@ -42,7 +47,8 @@ def main():
     for path in sorted(args.results.glob('*/session-monitor.json')):
         monitor.extend(dict(suite=path.parent.name,**e) for e in json.loads(path.read_text(encoding='utf-8')))
     blocked=[e for e in monitor if e['status'].get('potentiallyBlocked')]
-    report={'version':'1.0.0','generatedAt':datetime.datetime.now().astimezone().isoformat(),
+    target=json.loads((binary.parent/'sw-target.json').read_text(encoding='utf-8-sig'))
+    report={'target':target,'version':'1.0.0','generatedAt':datetime.datetime.now().astimezone().isoformat(),
         'functionalSuccess':functional,'strictVolumePassed':all(x['passed'] for x in observations),
         'strictGeometryPassed':all(x['passed'] for x in geometry_observations),
         'fullAcceptancePassed':functional and used==discovered and not blocked and all(x['passed'] for x in observations)
@@ -60,10 +66,10 @@ def main():
         'artifactSha256':{f.relative_to(args.results).as_posix():digest(f) for f in sorted(args.results.rglob('*'))
             if f.is_file() and f.suffix.lower() in ['.sldprt','.sldasm','.step','.png','.bmp','.json']
             and f.name not in ['summary.json','release-audit.json']},
-        'sourceSha256':{f.relative_to(root).as_posix():digest(f)
+        'sourceSha256':{'docs/tool-schema.json':digest(root/'docs/tool-schema.json'), **{f.relative_to(root).as_posix():digest(f)
             for directory in ['src','tests','scripts'] for f in sorted((root/directory).rglob('*'))
             if f.is_file() and f.suffix in ['.cs','.csproj','.py','.ps1','.txt','.json']
-            and not {'bin','obj','__pycache__'}.intersection(f.relative_to(root).parts)}}
+            and not {'bin','obj','__pycache__'}.intersection(f.relative_to(root).parts)}}}
     args.output.parent.mkdir(parents=True,exist_ok=True)
     args.output.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     print(json.dumps({k:report[k] for k in ['functionalSuccess','fullAcceptancePassed','directSuccessfulToolCount','checksPassed','toolCalls','expectedErrorCalls']},ensure_ascii=False))

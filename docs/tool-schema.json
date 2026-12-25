@@ -252,7 +252,7 @@
     },
     {
       "name": "sw_connect",
-      "description": "连接本机 SOLIDWORKS（支持多实例精确寻址）。默认自动识别 COM ROT 与前台 Z-order，跳过空白实例直连用户正在编辑的非空实例。可用 processId 绑定指定进程、用 targetDocument（路径/文件名/标题子串）定位含目标文档的实例，或设 closeEmptyInstances=true 顺带退出其余无文档空实例。launch=true 仅在无可用实例时允许启动新进程；返回 instances 列表及 collaborationMode。",
+      "description": "连接本机 SOLIDWORKS（支持多实例精确寻址）。默认自动识别 COM ROT 与前台 Z-order，跳过空白实例直连用户正在编辑的非空实例。可用 processId 绑定指定进程、用 targetDocument（路径/文件名/标题子串）定位含目标文档的实例，旧参数 closeEmptyInstances 仅返回保留提示，不退出其他实例。launch=true 仅在无可用实例时允许启动新进程；返回 instances 列表及 collaborationMode。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -365,7 +365,7 @@
     },
     {
       "name": "sw_document_close",
-      "description": "关闭指定文档并释放其文件锁。默认拒绝丢失未保存更改；明确丢弃才传 discardChanges=true。离线修改文件向用户交付前，必须传 releaseProcess=true（若无其他打开文档则同步退出空闲 SW 进程）；若正与用户实时协同同一打开窗口，则应保留用户的文档和窗口打开。",
+      "description": "关闭指定文档并释放其文件锁。默认拒绝丢失未保存更改；明确丢弃才传 discardChanges=true。离线修改文件向用户交付前，必须传 releaseProcess=true（仅尝试正常退出本会话启动的空闲实例）；若正与用户实时协同同一打开窗口，则应保留用户的文档和窗口打开。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2302,7 +2302,7 @@
     },
     {
       "name": "sw_flow",
-      "description": "管理并配置 SOLIDWORKS Flow Simulation（CFD）算例与向导参数。支持 action='status'|'list'|'create'|'configure'|'create_or_configure'|'activate'|'delete'|'fluids'；可设置流动类型 analysisType='internal'|'external'（内部流/外部流）、流体介质 fluid（Air/Water/Nitrogen/Oxygen/CO2/Helium/Hydrogen/Steam/Water-Glycol 50%/Engine Oil 等）、流态 flowType='laminar'|'turbulent'|'both'、固体热传导 heatConduction（可选 defaultSolid）、辐射 radiation、重力 gravity 与 gravityVector（m/s²）、旋转参考系 rotation 与 angularVelocityRadS（rad/s）、壁面粗糙度 wallRoughnessUm（μm，内部自动换算 SI m）、参考压力 referencePressurePa（Pa）与参考温度 referenceTemperatureK（K）、初始/来流速度 velocityX/velocityY/velocityZ（m/s）。优先尝试静默接入原生 Flow Simulation（FW03.dll / FloWorks.App / NIKCommonApi2）；不可用时若 requireAddIn=false 则平滑回退至内置水力-热工联立引擎（hydraulic_thermal_native），requireAddIn=true 则抛出包含 Flow Simulation 诊断信息的异常。",
+      "description": "管理并配置 SOLIDWORKS Flow Simulation（CFD）算例与向导参数。支持 action='status'|'list'|'create'|'configure'|'create_or_configure'|'activate'|'delete'|'fluids'；可设置流动类型 analysisType='internal'|'external'（内部流/外部流）、流体介质 fluid（Air/Water/Nitrogen/Oxygen/CO2/Helium/Hydrogen/Steam/Water-Glycol 50%/Engine Oil 等）、流态 flowType='laminar'|'turbulent'|'both'、固体热传导 heatConduction（可选 defaultSolid）、辐射 radiation、重力 gravity 与 gravityVector（m/s²）、旋转参考系 rotation 与 angularVelocityRadS（rad/s）、壁面粗糙度 wallRoughnessUm（μm，内部自动换算 SI m）、参考压力 referencePressurePa（Pa）与参考温度 referenceTemperatureK（K）、初始/来流速度 velocityX/velocityY/velocityZ（m/s）。会话配置只供内置估算，未写入原生工程。requireAddIn=true 仅允许状态探测。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2415,7 +2415,7 @@
     },
     {
       "name": "sw_flow_setup",
-      "description": "配置 Flow Simulation 算例的边界条件、工程目标（Goals）与计算网格（全 SI 单位）。支持 action='list'|'add_bc'|'clear_bc'|'add_goal'|'clear_goals'|'mesh'|'clear'。add_bc 的 itemType 支持：inlet_mass_flow（kg/s）、inlet_volume_flow（m³/s）、inlet_velocity（m/s）、outlet_mass_flow（kg/s）、outlet_volume_flow（m³/s）、outlet_velocity（m/s）、static_pressure（Pa）、total_pressure（Pa）、environment_pressure（Pa）、real_wall、ideal_wall、heat_flux（W/m²）、total_heat_flow（W）、wall_temperature（K）、convection_wall（需传 heatTransferCoeffWPerM2K [W/(m²·K)] 与 externalTemperatureK [K]）、symmetry；可通过 faceIds 绑定拓扑面句柄。add_goal 的 itemType 支持 global_goal / surface_goal / volume_goal，goalParameter 支持 static_pressure / total_pressure / velocity / temperature / wall_temperature / mass_flow / volume_flow / heat_transfer_rate / heat_flux / heat_transfer_coefficient / reynolds_number / nusselt_number / prandtl_number / force 等，goalCalcType 支持 average / min / max / bulk_average / integral。mesh 操作支持全局网格精细度 meshLevel（1..7）、minGapSizeM（m）、minWallThicknessM（m）、fluidRefinement（0..7）、solidRefinement（0..7）。末尾可选 requireAddIn=true 强制使用原生 Flow Simulation。",
+      "description": "配置 Flow Simulation 算例的边界条件、工程目标（Goals）与计算网格（全 SI 单位）。支持 action='list'|'add_bc'|'clear_bc'|'add_goal'|'clear_goals'|'mesh'|'clear'。add_bc 的 itemType 支持：inlet_mass_flow（kg/s）、inlet_volume_flow（m³/s）、inlet_velocity（m/s）、outlet_mass_flow（kg/s）、outlet_volume_flow（m³/s）、outlet_velocity（m/s）、static_pressure（Pa）、total_pressure（Pa）、environment_pressure（Pa）、real_wall、ideal_wall、heat_flux（W/m²）、total_heat_flow（W）、wall_temperature（K）、convection_wall（需传 heatTransferCoeffWPerM2K [W/(m²·K)] 与 externalTemperatureK [K]）、symmetry；可通过 faceIds 绑定拓扑面句柄。add_goal 的 itemType 支持 global_goal / surface_goal / volume_goal，goalParameter 支持 static_pressure / total_pressure / velocity / temperature / wall_temperature / mass_flow / volume_flow / heat_transfer_rate / heat_flux / heat_transfer_coefficient / reynolds_number / nusselt_number / prandtl_number / force 等，goalCalcType 支持 average / min / max / bulk_average / integral。mesh 操作支持全局网格精细度 meshLevel（1..7）、minGapSizeM（m）、minWallThicknessM（m）、fluidRefinement（0..7）、solidRefinement（0..7）。仅用于会话估算，不生成实际网格。requireAddIn=true 将拒绝未验证的原生同步。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2538,7 +2538,7 @@
     },
     {
       "name": "sw_flow_run",
-      "description": "执行 Flow Simulation CFD 网格生成与求解，并提取全 SI 单位流动与传热结果：压降 pressureDropPa（Pa）、进出口压力（Pa）、平均/最大流速（m/s）、质量流量（kg/s）与体积流量（m³/s）、雷诺数 Re、流态 flowRegime、Darcy 摩擦系数、普朗特数 Pr、努塞尔数 Nu、对流换热系数 h [W/(m²·K)]、流体与壁面最高/平均温度（K）、总传热量（W）、质量/能量边界平衡 boundaryBalance 及目标 Goals 汇总。优先静默尝试原生 Flow Simulation（FW03.dll / NIKCommonApi2），结束自动清理 COM 与后台求解进程（EFDApiSrv.exe / efdsolver.exe）；原生不可用时，requireAddIn=false 平滑回退至基于活动文档实测 B-rep 几何的内置水力-热工联立引擎（engine='hydraulic_thermal_native'），可选 characteristicLengthM 与 hydraulicDiameterM 显式覆盖特征尺寸；requireAddIn=true 则抛出明确诊断异常。",
+      "description": "默认运行内置水力热工估算，始终重测几何，不生成 CFD 网格。检查 converged、stopReason 和残差。仅 nativeExistingProject=true 且 requireAddIn=true、明确指定 projectName 时求解已保存文档中匹配的原生活动工程。原生模式仅用工程自身设置，不使用会话估算参数；无法核实的压降、均值与收敛性为 null。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2583,6 +2583,10 @@
             "default": null
           },
           "requireAddIn": {
+            "type": "boolean",
+            "default": false
+          },
+          "nativeExistingProject": {
             "type": "boolean",
             "default": false
           }
@@ -3059,7 +3063,7 @@
     },
     {
       "name": "sw_plastics",
-      "description": "SOLIDWORKS Plastics 注塑成型仿真与聚合物材料物性工具：支持探测本机安装/COM/求解器与加载项状态（action=probe）、检索并读取 Standard\\File.MAL / MB 材料库并精确将 CGS 单位换算为 SI 单位（action=materials），以及执行注塑填充/保压/冷却/翘曲全流程或单阶段分析（action=analyze/fill/pack/cool/warp）。优先在 [MethodImpl(MethodImplOptions.NoInlining)] 隔离块中静默探测原生 SimpoePlastics / SimpoeWrapper 并严格清理进程；当原生加载项/无界面求解器不可用且 requireAddIn=false（默认）时，自动采用基于实测 B-rep 几何（体积、投影面积、双向射线法壁厚、L/t 流动比）与真实聚合物物性的 Cross-WLF + Hele-Shaw + Tait PVT + 1D Fourier 原生物理引擎（engine=\"cross_wlf_heleshaw_native\"，全 SI 输出）；传 requireAddIn=true 可强制要求原生插件并输出明确诊断异常。",
+      "description": "SOLIDWORKS Plastics 注塑成型仿真与聚合物材料物性工具：支持探测本机安装/COM/求解器与加载项状态（action=probe）、检索并读取 Standard\\File.MAL / MB 材料库并精确将 CGS 单位换算为 SI 单位（action=materials），以及执行注塑填充/保压/冷却/翘曲全流程或单阶段分析（action=analyze/fill/pack/cool/warp）。使用 Cross-WLF / Hele-Shaw 等方法进行内置工程估算。无法核验原生材料、浇口和工艺参数时拒绝 requireAddIn=true，不运行已有批处理。",
       "inputSchema": {
         "type": "object",
         "properties": {

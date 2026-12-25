@@ -1,5 +1,7 @@
 # 移植性与分发
 
+> 本文记录第一阶段 2025 基线。新分支的适用范围、构建和验证方式见 [2025 / 2026 兼容说明](compatibility.md)。
+
 第一阶段建模服务保持 **1.0.0**；新增部署层为 **1.0.0-deploy.1**。目标是把完整目录复制到另一台装有 SW 的 Windows x64 电脑，再由接收方 Agent 根据本机环境生成 stdio 配置。
 
 ## 部署方式
@@ -47,7 +49,7 @@ SW 主程序及许可证、COM 注册、`api/redist` 内的主 Interop、可用�
 | SW 实际安装于非默认盘符/多个 SW 版本切换 | 参数与注册核对逻辑已测；尚未在这种实际安装布局上实测 |
 | 其他 SW 版本/Service Pack、模板、插件组合 | 尚未实测，需目标环境复验 |
 
-原始记录：[部署检查](../artifacts/portability/v1.0.0-deploy.1/result.json)、[迁移后的实机冒烟](../artifacts/portability/v1.0.0-deploy.1/model-smoke/result.json)。测试结束时 SW 正常、打开文档为零、无可见阻塞窗口。首次连接探测在 SW 未启动时按设计返回错误；后续实机测试明确启动后连接成功，没有把该错误误认为移植失败。
+原始记录：部署检查（历史归档 `../artifacts/portability/v1.0.0-deploy.1/result.json`）、迁移后的实机冒烟（历史归档 `../artifacts/portability/v1.0.0-deploy.1/model-smoke/result.json`）。测试结束时 SW 正常、打开文档为零、无可见阻塞窗口。首次连接探测在 SW 未启动时按设计返回错误；后续实机测试明确启动后连接成功，没有把该错误误认为移植失败。
 
 这证明已消除已测路径和全局 .NET 定位依赖，并不等于在干净电脑上逐项安装过全部前置条件。发给另一台电脑后，接收方 Agent 必须回传 `doctor`、`probe` 和其本机建模检查结果，才能增加该环境的兼容记录。
 

@@ -1,5 +1,5 @@
 param(
-    [string]$SwInstallDir = 'C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS'
+    [string]$SwInstallDir = $env:SW_INSTALL_DIR
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
@@ -11,7 +11,7 @@ if (-not (Test-Path -LiteralPath $server)) { throw '请先运行 scripts\build.p
         solidworks = @{
             command = $runtime
             args = @($server)
-            env = @{ SW_INSTALL_DIR = $SwInstallDir }
+            env = $(if ($SwInstallDir) { @{ SW_INSTALL_DIR = $SwInstallDir } } else { @{} })
         }
     }
 } | ConvertTo-Json -Depth 6
