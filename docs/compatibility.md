@@ -1,6 +1,6 @@
 # SOLIDWORKS 2025 / 2026 兼容说明
 
-同一分支按实际安装的主版本构建。2025 为基线，2026 为实验支持。历史 2025 验收只适用于对应的旧二进制。本分支没有取得 2025 新构建实机验收结论。
+同一分支按实际安装的主版本构建。2025 为基线，2026 为实验支持。历史 2025 验收只适用于对应的旧二进制。当前分支已在 SOLIDWORKS Premium 2025 SP5.0（`33.5.0`）上完成 `compatibility.py`、257 条线分页、14 个实机套件（1231/1231）、独立 OCCT 7.9 STEP 精度复核与自包含分发包移植测试；Flow 原生路径及脚本兼容问题记录在 [Issue #2](https://github.com/lyufeng000/Solidworks-MCP/issues/2)。
 
 | 主版本 | 目标年份 | 插件 ProgID 后缀 | 安装数据目录 |
 | --- | --- | --- | --- |
@@ -26,7 +26,7 @@ $env:SW_INSTALL_DIR = 'D:\Program Files\SOLIDWORKS Corp\SOLIDWORKS'
 
 - Flow 会话绑定文档句柄和配置，首次保存不丢失，关闭或切换实例时清除。每次估算重测几何，即使 recalculate=false 也不会直接返回历史估算。边界面变化后重新选择并设置。
 - sw_flow_setup 只配置会话估算，网格字段仅记录偏好。不同流量约束不一致时拒绝计算。检查 resultKind、converged、bulkTempResidualK、stopReason 和 boundaryBalance。工程估算只适用于其模型假设，不能代替 CFD 验收。
-- 已有原生 Flow 工程须事先在 SW 内完成配置、保存并激活。仅在明确指定 projectName、requireAddIn=true 和 nativeExistingProject=true 时调用 sw_flow_run 原生路径。校验 PID、文件路径、活动配置和工程名，禁止与同名会话项目混用。不根据全场极值推断压降、均值或收敛。该路径仍需持有许可证的实机工程验证。
+- 已有原生 Flow 工程须事先在 SW 内完成配置、保存并激活。仅在明确指定 projectName、requireAddIn=true 和 nativeExistingProject=true 时调用 sw_flow_run 原生路径。校验 PID、文件路径、活动配置和工程名，禁止与同名会话项目混用。不根据全场极值推断压降、均值或收敛。SW 2025 SP5 实机验证已检出 `native_read`/`native_sync`、`LoadLastResults` 与插件未自动加载三处缺陷，修复前暂不可用，详见 [Issue #2](https://github.com/lyufeng000/Solidworks-MCP/issues/2)。
 - sw_plastics 支持探测、材料查询与内置估算。原生批处理无法核实本次文档、材料、浇口和工艺参数，因此严格模式拒绝运行。未核验的结果不能用于生产放行。
 - 服务不再按进程名终止求解器。closeEmptyInstances 仅保留兼容提示。releaseProcess 只会请求本会话启动且无文档的实例正常退出。须检查 processReleased 和 releaseWarning。
 
