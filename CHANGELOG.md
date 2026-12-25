@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Issue #2 全量修复与 SW 2025 SP5 实机验收通过**：
+  - **Flow 原生参数读取/同步隔离不可读字段（`FlowNativeParameters.cs`）**：枚举 `GlobalInitialConditions` 前先试读 `GetValue`，跳过不可读/无效状态参数（如 `solidTemperatureK`，`type=94` / `status=4` `nikParameterManageValueErrors_InvalidValue`）并披露在 `unavailableParameters`；`native_sync` 显式写入不可用字段时原子报错拒绝、零部分写入。
+  - **Flow 原生求解 `VT_VOID` 结果加载与 COM/RCW 加固（`FlowSimulation.cs`）**：修复 `RunExisting` 误将 `IFDAResultHandler.LoadLastResults()` 的 `VT_VOID` 返回值判空导致失败的问题，保留真实 COM 异常并直接从 `reader` 读取全部 Goals 与压力/速度/温度极值；同步加固 `ReadNativeGoals`、`TryGetParameterMinMax` 及逆序去重 RCW 释放。
+  - **Flow 原生入口自动加载插件与 COM `-Embedding` 防崩溃守卫（`FlowSimulation.cs`、`FlowNativeParameters.cs`）**：`native_read`、`native_sync` 与 `nativeExistingProject=true` 统一自动加载 `FW03.dll` 并对 `Attach2RunningObject2` 做有界短重试；新增基于 `NtQueryInformationProcess` 的进程命令行守卫，精准识别 COM 嵌入/自动化模式（`-Embedding`/`/Embedding`/`-Automation`/`/Automation` 及 SW 打开文档后原地改写的无前缀 `  Embedding`/`  Automation` 词元），在未加载 `FW03.dll` 时安全拦截动态 `LoadAddIn` 避免 `0xC0000005` 崩溃并给出常规启动指引。
+  - **弹窗阻塞分级与发布审计去误报（`SessionStatus.cs`、`scripts/collect-verification.py`、`tests/dialog_probe.py`）**：新增 `blockingDialogCount`、`nonBlockingDialogCount` 与 `windows[].blocking`，仅在存在阻塞模态弹窗或主窗口被禁用时置 `potentiallyBlocked=true`；`collect-verification.py` 兼容新旧监控样本并采用 fail-closed 原则，将非模态信息/介绍窗透明记录于 `nonBlockingDialogObservations` / `nonBlockingDialogs`，仅由阻塞模态弹窗阻断 `fullAcceptancePassed`。
+  - **独立 STEP 复核脚本兼容 `cadquery-ocp` 8.x（`tests/occt_precision.py`、`tests/occt_freeform.py`）**：增加跨版本适配层，兼容 `TopoDS.Face`/`Edge` 去 `_s`、拓扑映射迁至 `OCP.collections`、`Bnd_Box.Get()` 未注册 `Bnd_Box::Limits` 回退 `CornerMin()`/`CornerMax()` 与 OCP 发行包版本自动识别，容差零放宽；在 `cadquery-ocp 8.0.1.1.0` 与 `cadquery-ocp-novtk 7.9.3.1.1` 上双版本全量通过（30 项可比 STEP 最大体积差 `0.000e+00 mm³`）。
+  - **新增回归与实机验收**：补充离线单测（`tests/Offline` 42/42 PASS）与 Flow 原生专项实机脚本 `tests/flow_native.py`（COM `-Embedding` 防崩溃守卫 7/7 + 常规 SW 三项冷启动 16/16 PASS）；SW 2025 SP5（`33.5.0.53`）全量 14 套件（1231/1231，70/70 工具，11,070 次调用，`fullAcceptancePassed=true`）、`scripts/audit-release.py`（392/392，`passed=true`）、`tests/compatibility.py`（11/11）与 `tests/cli_e2e.py`（24/24）全部通过。
 - **CLI + Skill 架构升级（`sw`）**：
   - 新增极速薄 CLI + 热命名管道守护进程（`src/SolidworksMcp/Cli/*`），提供 10 个一级命令组、三层渐进式 `--help` / `sw schema` / `sw search`、`sw batch` 声明式批处理（支持 `$stepId.field` / `$prev.field` 插值）、落盘 PNG 截图（零 Base64 污染），同时 100% 保留 70 项底层能力及 `sw mcp` / `sw call <sw_*>` 兼容入口。
   - 新增一键安装脚本 `scripts/install-cli.ps1`（编译部署独立运行体、生成原生 `sw.exe` 转发器并镜像同步全局 Skill），升级配套 Skill 至 `skills/solidworks/`，新增端到端验收套件 `tests/cli_e2e.py`。

@@ -222,7 +222,7 @@ Get-Content -Raw .\plate.json | sw batch --stdin
 | `scripts/build.ps1` | 按目标版本（2025/2026）与锁定依赖构建本机程序到 `artifacts/server/` |
 | `scripts/verify.ps1` | 顺序执行真实实机回归测试 |
 | `skills/solidworks/` | 渐进式披露 Agent Skill 源码目录（使用说明见 [docs/modeling-skill.md](docs/modeling-skill.md)） |
-| `tests/` | `Offline/` 离线单测、`cli_e2e.py` CLI/Daemon 端到端测试及 `protocol.py`/`compatibility.py`/`native_prc.py` 等回归套件 |
+| `tests/` | `Offline/` 离线单测、`cli_e2e.py` CLI/Daemon 端到端测试及 `protocol.py`/`compatibility.py`/`flow_native.py`/`native_prc.py` 等回归套件 |
 | [docs/compatibility.md](docs/compatibility.md) | SW 2025 / 2026 分版本构建、原生/估算隔离边界与复验命令 |
 | `docs/` | 详细工具文档、架构设计、导引/自由曲面建模、精度边界与故障排除 |
 | `startup-optimization/` | SW 主程序冷启动提速实验与原始数据（独立资料，见 [startup-optimization/README.md](startup-optimization/README.md)） |

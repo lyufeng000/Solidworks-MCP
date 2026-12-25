@@ -1,6 +1,6 @@
 # SOLIDWORKS 2025 / 2026 兼容说明
 
-同一分支按实际安装的主版本构建。2025 为基线，2026 为实验支持。历史 2025 验收只适用于对应的旧二进制。当前分支已在 SOLIDWORKS Premium 2025 SP5.0（`33.5.0`）上完成 `compatibility.py`、257 条线分页、14 个实机套件（1231/1231）、独立 OCCT 7.9 STEP 精度复核与自包含分发包移植测试；Flow 原生路径及脚本兼容问题记录在 [Issue #2](https://github.com/lyufeng000/Solidworks-MCP/issues/2)。
+同一分支按实际安装的主版本构建。2025 为基线，2026 为实验支持。历史 2025 验收只适用于对应的旧二进制。当前分支已在 SOLIDWORKS Premium 2025 SP5.0（`33.5.0`，Interop `33.5.0.53`）上修复 [Issue #2](https://github.com/lyufeng000/Solidworks-MCP/issues/2) 的全部 5 项缺陷并完成全量实机复验：`tests/Offline`（42/42）、`tests/release_pipeline.py`、`tests/compatibility.py`（11/11）、Flow 原生专项验证（COM `-Embedding` 防崩溃守卫 7/7 + 常规 SW 三项冷启动 16/16）、14 个实机套件（1231/1231，70/70 工具，`fullAcceptancePassed=true`）、`scripts/audit-release.py`（392/392，`passed=true`）、`tests/cli_e2e.py`（24/24）、以及独立 OCCT 8.0.1.1.0 / 7.9.3.1.1 双版本 STEP 精度复核（容差零放宽，双版本可比体积最大差值 `0.000e+00 mm³`）。
 
 | 主版本 | 目标年份 | 插件 ProgID 后缀 | 安装数据目录 |
 | --- | --- | --- | --- |
@@ -26,7 +26,8 @@ $env:SW_INSTALL_DIR = 'D:\Program Files\SOLIDWORKS Corp\SOLIDWORKS'
 
 - Flow 会话绑定文档句柄和配置，首次保存不丢失，关闭或切换实例时清除。每次估算重测几何，即使 recalculate=false 也不会直接返回历史估算。边界面变化后重新选择并设置。
 - sw_flow_setup 只配置会话估算，网格字段仅记录偏好。不同流量约束不一致时拒绝计算。检查 resultKind、converged、bulkTempResidualK、stopReason 和 boundaryBalance。工程估算只适用于其模型假设，不能代替 CFD 验收。
-- 已有原生 Flow 工程须事先在 SW 内完成配置、保存并激活。仅在明确指定 projectName、requireAddIn=true 和 nativeExistingProject=true 时调用 sw_flow_run 原生路径。校验 PID、文件路径、活动配置和工程名，禁止与同名会话项目混用。不根据全场极值推断压降、均值或收敛。SW 2025 SP5 实机验证已检出 `native_read`/`native_sync`、`LoadLastResults` 与插件未自动加载三处缺陷，修复前暂不可用，详见 [Issue #2](https://github.com/lyufeng000/Solidworks-MCP/issues/2)。
+- 已有原生 Flow 工程须事先在 SW 内完成配置、保存并激活。仅在明确指定 projectName、requireAddIn=true 和 nativeExistingProject=true 时调用 sw_flow_run 原生路径；`sw_flow` 的 `native_read` / `native_sync` 与 `sw_flow_run` 原生路径均会自动加载 `FW03.dll` 并带短重试附加 `NIKCommonApi2`。校验 PID、文件路径、活动配置和工程名，禁止与同名会话项目混用。不可读的初始条件字段（如 `solidTemperatureK`，`type=94` / `status=4`）会披露在 `unavailableParameters`，`native_sync` 显式写入不可用字段时原子拒绝、零部分写入；`LoadLastResults()` 正常加载全部 Goals 及全场极值，但仍不根据全场极值推断压降、均值或收敛。
+- 原生 Flow 路径须连接常规启动的 `SLDWORKS.exe` 会话。通过 COM 激活（如 `sw_connect(launch=true)`）拉起的实例命令行含 `-Embedding` / `/Automation`（SW 打开文档后还会将其原地改写为无前缀 `  Embedding`），该模式下 `FW03.dll` 无法注册原生 ROT 且在有打开文档时调用 `LoadAddIn(FW03.dll)` 会触发 `0xC0000005` 崩溃；服务已在加载前拦截并给出明确诊断，不会影响 `requireAddIn=false` 的内置估算路径。
 - sw_plastics 支持探测、材料查询与内置估算。原生批处理无法核实本次文档、材料、浇口和工艺参数，因此严格模式拒绝运行。未核验的结果不能用于生产放行。
 - 服务不再按进程名终止求解器。closeEmptyInstances 仅保留兼容提示。releaseProcess 只会请求本会话启动且无文档的实例正常退出。须检查 processReleased 和 releaseWarning。
 
@@ -34,6 +35,7 @@ $env:SW_INSTALL_DIR = 'D:\Program Files\SOLIDWORKS Corp\SOLIDWORKS'
 
 ~~~powershell
 dotnet run --project tests/Offline
+python tests/release_pipeline.py
 python tests/protocol.py --dll .\artifacts\server\SolidworksMcp.dll --output "$PWD\test-results\protocol"
 $env:SW_TEST_PROCESS_ID = '请替换成专用空实例的进程号'
 python tests/compatibility.py --dll .\artifacts\server\SolidworksMcp.dll --output "$PWD\test-results\compat"
@@ -41,4 +43,4 @@ python tests/compatibility.py --dll .\artifacts\server\SolidworksMcp.dll --outpu
 python scripts/audit-release.py --results "$PWD\test-results\release"
 ~~~
 
-使用未占用的输出目录。实机测试期间请勿切换测试实例的文档。协议检查比较 docs/tool-schema.json 中的全部定义。完整发布还需要 scripts/suites.json 中的全部实测记录和独立 STEP 验证。既往 evidence 与本轮结果分开记录。如需核验归档，在审计命令后加 --history-root 和含 v0.5.0、v0.6.0 的目录。
+使用未占用的输出目录。实机测试期间请勿切换测试实例的文档。协议检查比较 docs/tool-schema.json 中的全部定义。完整发布还需要 scripts/suites.json 中的全部实测记录和独立 STEP 验证（`tests/occt_precision.py` 与 `tests/occt_freeform.py` 同时兼容 `cadquery-ocp-novtk` 7.9.x 与 `cadquery-ocp` 8.x，不放宽任何几何或体积容差）；Flow 原生路径与 COM `-Embedding` 防崩溃守卫可另用专项脚本 `tests/flow_native.py` 复验。既往 evidence 与本轮结果分开记录。如需核验归档，在审计命令后加 --history-root 和含 v0.5.0、v0.6.0 的目录。

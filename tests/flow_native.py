@@ -1,0 +1,714 @@
+"""SOLIDWORKS Flow Simulation 原生路径专项实机回归（COM -Embedding 防崩溃守卫 + 三项冷启动）。
+
+覆盖场景（始终在隔离临时副本上执行，绝不修改官方示例目录）：
+1. COM `-Embedding` 模式防崩溃守卫：验证 `sw_connect(launch=true)` 拉起的嵌入式实例在打开文档后
+   调用 `sw_flow(status/native_read, requireAddIn=true)` 与 `sw_flow_run(nativeExistingProject=true)`
+   均在 `LoadAddIn(FW03.dll)` 前安全拦截且进程保持存活，同时 `requireAddIn=false` 本地路径不受影响。
+2. 常规启动 `SLDWORKS.exe` 三项独立冷启动（每轮启动前临时置 `AddInsStartup=0` 确保插件未预加载，
+   `try/finally` 保证注册表必恢复且仅退出本脚本拉起的测试 SW 进程）：
+   - ColdA：冷启动直调 `sw_flow(action="native_read", requireAddIn=true)` 测 `valve.sldprt`（`HT=false`）
+     与 `A2 - Conjugate HT/Ready/assembly.sldasm`（`HT=true`），核验可读字段与 `unavailableParameters`
+     对 `solidTemperatureK`（`type=94, status=4`）的披露。
+   - ColdB：冷启动直调 `sw_flow(action="native_sync", requireAddIn=true)` 修改 `gravity` 与
+     `referencePressurePa`、独立回读并恢复原值，并验证显式写入 `solidTemperatureK` 时原子报错拒绝且零部分写入。
+   - ColdC：冷启动直调 `sw_flow_run(..., projectName="Project 1", nativeExistingProject=true, requireAddIn=true)`
+     求解副本 `valve.sldprt`，核验 `Solve2` 与 `LoadLastResults` 成功返回全部 8 项 Goals 与压力/温度/速度极值，
+     以及清理后同会话再次 `native_read` 正常。
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import winreg
+from pathlib import Path
+
+from mcp_client import Client
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+FLOW_CLSID = "{D08D09B9-5944-48DF-9269-936C312A2FEE}"
+FLOW_STARTUP_REG = rf"Software\SolidWorks\AddInsStartup\{FLOW_CLSID}"
+VALVE_REL = Path("b1 - hydraulic loss") / "Ready" / "valve.sldprt"
+A2_REL = Path("A2 - Conjugate HT") / "Ready" / "assembly.sldasm"
+
+
+def resolve_pwsh() -> str:
+    found = shutil.which("pwsh")
+    if not found:
+        raise RuntimeError("未找到 PowerShell 7 (pwsh)，请安装 pwsh 7 后再运行本脚本。")
+    return found
+
+
+def resolve_sw_exe(explicit: Path | None) -> Path:
+    if explicit is not None:
+        if not explicit.is_file():
+            raise FileNotFoundError(f"未找到指定的 sldworks.exe：{explicit}")
+        return explicit.resolve()
+
+    env_dir = os.getenv("SW_INSTALL_DIR")
+    if env_dir:
+        cand = Path(env_dir) / "sldworks.exe"
+        if cand.is_file():
+            return cand.resolve()
+
+    for prog_id in ("SldWorks.Application.33", "SldWorks.Application.34", "SldWorks.Application"):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, rf"{prog_id}\CLSID") as k:
+                clsid, _ = winreg.QueryValueEx(k, "")
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, rf"CLSID\{clsid}\LocalServer32") as k:
+                raw, _ = winreg.QueryValueEx(k, "")
+            m = re.match(r'^"?(.+?\.exe)"?(?:\s|$)', raw.strip(), flags=re.IGNORECASE)
+            if m:
+                cand = Path(m.group(1))
+                if cand.is_file():
+                    return cand.resolve()
+        except OSError:
+            continue
+
+    raise FileNotFoundError("未能自动定位 sldworks.exe，请通过 --sw-exe 或 SW_INSTALL_DIR 指定。")
+
+
+def resolve_examples_dir(sw_exe: Path, explicit: Path | None) -> Path:
+    if explicit is not None:
+        if not explicit.is_dir():
+            raise FileNotFoundError(f"未找到指定的 Flow Simulation 示例目录：{explicit}")
+        return explicit.resolve()
+
+    corp_dir = sw_exe.parent.parent
+    cand = corp_dir / "SOLIDWORKS Flow Simulation" / "Examples"
+    if cand.is_dir():
+        return cand.resolve()
+    raise FileNotFoundError(f"未找到 Flow Simulation 示例目录：{cand}，请通过 --examples-dir 指定。")
+
+
+def read_flow_startup_reg() -> tuple[bool, object | None, int | None]:
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, FLOW_STARTUP_REG, 0, winreg.KEY_READ) as k:
+            val, typ = winreg.QueryValueEx(k, "")
+            return True, val, typ
+    except FileNotFoundError:
+        return False, None, None
+
+
+def write_flow_startup_reg(val: object, typ: int) -> None:
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, FLOW_STARTUP_REG) as k:
+        winreg.SetValueEx(k, "", 0, typ, val)
+
+
+def delete_flow_startup_reg() -> None:
+    try:
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, FLOW_STARTUP_REG)
+    except FileNotFoundError:
+        pass
+
+
+def make_writable_tree(path: Path) -> None:
+    if path.is_file():
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+    elif path.is_dir():
+        for item in path.rglob("*"):
+            if item.is_file():
+                os.chmod(item, stat.S_IWRITE | stat.S_IREAD)
+
+
+def list_sw_pids(pwsh: str) -> list[int]:
+    cp = subprocess.run(
+        [pwsh, "-NoProfile", "-Command", "@(Get-Process SLDWORKS -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id) -join ','"],
+        capture_output=True, text=True, encoding="utf-8", timeout=15,
+    )
+    raw = cp.stdout.strip()
+    if not raw:
+        return []
+    return [int(x) for x in raw.split(",") if x.strip().isdigit()]
+
+
+def wait_pid_exit(pwsh: str, pid: int, timeout_s: float = 25.0) -> bool:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if pid not in list_sw_pids(pwsh):
+            return True
+        time.sleep(0.5)
+    return pid not in list_sw_pids(pwsh)
+
+
+def get_process_cmdline(pwsh: str, pid: int) -> str:
+    cp = subprocess.run(
+        [pwsh, "-NoProfile", "-Command", f"(Get-CimInstance Win32_Process -Filter 'ProcessId = {pid}').CommandLine"],
+        capture_output=True, text=True, encoding="utf-8", timeout=15,
+    )
+    return cp.stdout.strip()
+
+
+def dismiss_utf8_startup_dialog(pwsh: str, pid: int) -> bool:
+    """仅点击 Windows UTF-8 Beta 区域设置提示弹窗的“确定”按钮，不勾选“不要再显示”。"""
+    ps = f"""
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$root = [System.Windows.Automation.AutomationElement]::RootElement
+$cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, {pid})
+foreach ($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children, $cond)) {{
+    $dlgCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, "#32770")
+    foreach ($d in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, $dlgCond)) {{
+        $all = $d.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+        $isUtf8 = $false; $okBtn = $null
+        foreach ($el in $all) {{
+            if ($el.Current.Name -like "*Unicode UTF-8*") {{ $isUtf8 = $true }}
+            if ($el.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and ($el.Current.Name -eq "确定" -or $el.Current.Name -eq "OK")) {{ $okBtn = $el }}
+        }}
+        if ($isUtf8 -and $okBtn) {{
+            $okBtn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Write-Output "DISMISSED"
+        }}
+    }}
+}}
+"""
+    cp = subprocess.run([pwsh, "-NoProfile", "-Command", ps], capture_output=True, text=True, encoding="utf-8", timeout=15)
+    return "DISMISSED" in cp.stdout
+
+
+def probe_flow_addin_loaded(client: Client, app_ref: str) -> bool:
+    res = client.tool(
+        "sw_api_invoke",
+        handle=app_ref,
+        interfaceName="ISldWorks",
+        member="GetAddInObject",
+        operation="call",
+        arguments={"Clsid": FLOW_CLSID},
+        expectedDocument="session",
+    )
+    return res.get("value") is not None
+
+
+def launch_normal_sw(pwsh: str, sw_exe: Path, client: Client) -> tuple[dict, int]:
+    existing = list_sw_pids(pwsh)
+    if existing:
+        raise RuntimeError(f"检测到已有 SLDWORKS.exe 进程 {existing}，为避免干扰用户会话已中止冷启动测试。")
+    proc = subprocess.Popen([str(sw_exe)])
+    pid = proc.pid
+    conn = None
+    for _ in range(45):
+        dismiss_utf8_startup_dialog(pwsh, pid)
+        try:
+            conn = client.tool("sw_connect", launch=False, processId=pid)
+            break
+        except Exception:
+            time.sleep(1.0)
+    if conn is None:
+        subprocess.run([pwsh, "-NoProfile", "-Command", f"Stop-Process -Id {pid} -Force -ErrorAction SilentlyContinue"], timeout=10)
+        raise RuntimeError(f"未能通过 ROT 连接到新启动的 SLDWORKS (PID={pid})。")
+    time.sleep(2.5)
+    dismiss_utf8_startup_dialog(pwsh, pid)
+    return conn, pid
+
+
+def close_all_and_quit_sw(pwsh: str, client: Client, app_ref: str, primary_docs: list[str], pid: int) -> None:
+    try:
+        docs = client.tool("sw_documents")
+        ordered: list[str] = []
+        seen: set[str] = set()
+        for doc_id in reversed(primary_docs):
+            if any(d["document"] == doc_id for d in docs) and doc_id not in seen:
+                ordered.append(doc_id)
+                seen.add(doc_id)
+        for doc_info in docs:
+            if doc_info["document"] not in seen:
+                ordered.append(doc_info["document"])
+                seen.add(doc_info["document"])
+        for doc_id in ordered:
+            try:
+                client.tool("sw_document_close", document=doc_id, discardChanges=True)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    if app_ref:
+        try:
+            client.tool("sw_api_invoke", handle=app_ref, interfaceName="ISldWorks", member="ExitApp", operation="call", expectedDocument="session")
+        except Exception:
+            pass
+    if pid > 0 and not wait_pid_exit(pwsh, pid, 20.0):
+        subprocess.run([pwsh, "-NoProfile", "-Command", f"Stop-Process -Id {pid} -Force -ErrorAction SilentlyContinue"], timeout=10)
+        wait_pid_exit(pwsh, pid, 10.0)
+
+
+def copy_samples(examples_dir: Path, samples_root: Path) -> tuple[Path, Path]:
+    src_valve_dir = examples_dir / "b1 - hydraulic loss"
+    src_a2_dir = examples_dir / "A2 - Conjugate HT"
+    if not (src_valve_dir / "Ready" / "valve.sldprt").is_file():
+        raise FileNotFoundError(f"缺少官方示例：{src_valve_dir / 'Ready' / 'valve.sldprt'}")
+    if not (src_a2_dir / "Ready" / "assembly.sldasm").is_file():
+        raise FileNotFoundError(f"缺少官方示例：{src_a2_dir / 'Ready' / 'assembly.sldasm'}")
+
+    if samples_root.exists():
+        make_writable_tree(samples_root)
+        shutil.rmtree(samples_root)
+    samples_root.mkdir(parents=True, exist_ok=True)
+
+    dst_valve_dir = samples_root / "b1 - hydraulic loss"
+    dst_a2_dir = samples_root / "A2 - Conjugate HT"
+    shutil.copytree(src_valve_dir, dst_valve_dir)
+    shutil.copytree(src_a2_dir, dst_a2_dir)
+    make_writable_tree(dst_valve_dir)
+    make_writable_tree(dst_a2_dir)
+    return samples_root / VALVE_REL, samples_root / A2_REL
+
+
+def run_suite(dll: Path, sw_exe: Path, examples_dir: Path, out_dir: Path) -> dict:
+    pwsh = resolve_pwsh()
+    existing = list_sw_pids(pwsh)
+    if existing:
+        raise RuntimeError(f"测试开始前存在未退出的 SLDWORKS.exe 进程 {existing}，请先关闭后再运行。")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    valve_path, a2_path = copy_samples(examples_dir, out_dir / "samples")
+
+    report: dict = {
+        "binarySha256": hashlib.sha256(dll.read_bytes()).hexdigest(),
+        "swExe": str(sw_exe),
+        "examplesDir": str(examples_dir),
+        "checks": [],
+        "captures": {},
+        "success": False,
+    }
+
+    def check(name: str, ok: bool, details=None) -> None:
+        row = {"name": name, "passed": bool(ok), "details": details}
+        report["checks"].append(row)
+        print(json.dumps(row, ensure_ascii=False), flush=True)
+        if not ok:
+            raise AssertionError(f"检查失败：{name} | {details}")
+
+    # =========================================================================
+    # 1. COM -Embedding 防崩溃守卫（含打开文档后 PEB 原地改写为 `  Embedding` 场景）
+    # =========================================================================
+    client = Client(dll, out_dir / "embedding-guard.log")
+    v_doc = None
+    emb_pid = 0
+    try:
+        conn = client.tool("sw_connect", launch=True)
+        emb_pid = conn["processId"]
+        time.sleep(1.5)
+        dismiss_utf8_startup_dialog(pwsh, emb_pid)
+        time.sleep(1.0)
+
+        cmdline = get_process_cmdline(pwsh, emb_pid)
+        check("Emb.1 sw_connect(launch=true) 启动真实 -Embedding 进程", "-Embedding" in cmdline, {"pid": emb_pid, "cmdline": cmdline})
+
+        v_doc = client.tool("sw_document_open", path=str(valve_path), readOnly=False)["document"]["document"]
+
+        st_local = client.tool("sw_flow", document=v_doc, action="status", requireAddIn=False)
+        check("Emb.2 requireAddIn=false 本地状态查询不受影响", not st_local["nativeFlow"]["attempted"], st_local["nativeFlow"])
+
+        err_st = client.tool("sw_flow", document=v_doc, action="status", requireAddIn=True, expect_error=True)
+        check(
+            "Emb.3 -Embedding 下 status(requireAddIn=true) 安全拦截并给出诊断",
+            "-Embedding" in err_st.get("error", "") and "FW03.dll" in err_st.get("error", ""),
+            err_st,
+        )
+
+        err_nr = client.tool("sw_flow", document=v_doc, action="native_read", requireAddIn=True, expect_error=True)
+        check(
+            "Emb.4 -Embedding 下 native_read 安全拦截并给出诊断",
+            "-Embedding" in err_nr.get("error", "") and "FW03.dll" in err_nr.get("error", ""),
+            err_nr,
+        )
+
+        err_run = client.tool(
+            "sw_flow_run",
+            document=v_doc,
+            projectName="Project 1",
+            requireAddIn=True,
+            nativeExistingProject=True,
+            expect_error=True,
+        )
+        check(
+            "Emb.5 -Embedding 下 sw_flow_run(nativeExistingProject=true) 安全拦截",
+            "-Embedding" in err_run.get("error", "") and "FW03.dll" in err_run.get("error", ""),
+            err_run,
+        )
+
+        sess = client.tool("sw_session_status")
+        docs = client.tool("sw_documents")
+        check(
+            "Emb.6 拦截后 SOLIDWORKS 进程保持存活无崩溃",
+            sess["processAlive"] is True and sess["blockingDialogCount"] == 0 and len(docs) == 1,
+            {"processAlive": sess["processAlive"], "blockingDialogCount": sess["blockingDialogCount"], "docCount": len(docs)},
+        )
+    finally:
+        if v_doc:
+            try:
+                client.tool("sw_document_close", document=v_doc, discardChanges=True, releaseProcess=True)
+            except Exception:
+                pass
+        client.stop()
+        if emb_pid > 0 and not wait_pid_exit(pwsh, emb_pid, 20.0):
+            subprocess.run([pwsh, "-NoProfile", "-Command", f"Stop-Process -Id {emb_pid} -Force -ErrorAction SilentlyContinue"], timeout=10)
+            wait_pid_exit(pwsh, emb_pid, 10.0)
+
+    check("Emb.7 测试 SW 进程已干净退出", emb_pid == 0 or emb_pid not in list_sw_pids(pwsh))
+
+    # =========================================================================
+    # 2. 常规启动 SW 三项冷启动 Flow 原生验证
+    # =========================================================================
+    had_reg, orig_val, orig_typ = read_flow_startup_reg()
+    reg_type = orig_typ if orig_typ is not None else winreg.REG_DWORD
+    try:
+        # ---------------------------------------------------------------------
+        # ColdA: 直接 native_read（valve.sldprt HT=false 与 A2 assembly.sldasm HT=true）
+        # ---------------------------------------------------------------------
+        write_flow_startup_reg(0, reg_type)
+        client = Client(dll, out_dir / "cold-a-native-read.log")
+        opened: list[str] = []
+        pid = 0
+        app_ref = ""
+        try:
+            conn, pid = launch_normal_sw(pwsh, sw_exe, client)
+            app_ref = conn["application"]["ref"]
+            loaded_before = probe_flow_addin_loaded(client, app_ref)
+            check("ColdA.1 常规启动 SW 且 Flow 插件未预加载", not loaded_before, {"pid": pid, "loadedBefore": loaded_before})
+
+            v_doc = client.tool("sw_document_open", path=str(valve_path), readOnly=False)["document"]["document"]
+            opened.append(v_doc)
+
+            v_read = client.tool("sw_flow", document=v_doc, action="native_read", requireAddIn=True)
+            report["captures"]["valve_native_read"] = v_read
+            v_unavail = {u["name"]: u for u in v_read.get("unavailableParameters", [])}
+            v_vals = v_read["values"]
+            check(
+                "ColdA.2 valve.sldprt (HT=false) 冷启动直调 native_read 成功并披露 solidTemperatureK 不可用",
+                v_read["verified"] is True
+                and v_read["synchronized"] is False
+                and v_read["saved"] is False
+                and v_read["solved"] is False
+                and v_vals.get("heatConduction") is False
+                and "gravity" in v_vals
+                and "referencePressurePa" in v_vals
+                and math.isfinite(v_vals["referencePressurePa"])
+                and "solidTemperatureK" not in v_vals
+                and "solidTemperatureK" in v_unavail
+                and v_unavail["solidTemperatureK"]["type"] == 94
+                and v_unavail["solidTemperatureK"]["status"] == 4,
+                {"projectName": v_read["projectName"], "uuid": v_read["uuid"], "values": v_vals, "unavailable": v_unavail},
+            )
+
+            # 升级副本保存为干净当前版本格式，供 ColdC 直接原生求解
+            client.tool("sw_document_save", document=v_doc, overwrite=True)
+            v_info = next(d for d in client.tool("sw_documents") if d["document"] == v_doc)
+            check("ColdA.3 valve.sldprt 副本保存升级为无脏标志格式", not v_info["dirty"], v_info)
+
+            a_doc = client.tool("sw_document_open", path=str(a2_path), readOnly=False)["document"]["document"]
+            opened.append(a_doc)
+            client.tool("sw_document_activate", document=a_doc)
+
+            a_read = client.tool("sw_flow", document=a_doc, action="native_read", requireAddIn=True)
+            report["captures"]["a2_native_read"] = a_read
+            a_unavail = {u["name"]: u for u in a_read.get("unavailableParameters", [])}
+            a_vals = a_read["values"]
+            check(
+                "ColdA.4 A2-Conjugate HT (HT=true) native_read 成功并披露 solidTemperatureK 不可用",
+                a_read["verified"] is True
+                and a_vals.get("heatConduction") is True
+                and "gravity" in a_vals
+                and "referencePressurePa" in a_vals
+                and math.isfinite(a_vals["referencePressurePa"])
+                and "solidTemperatureK" not in a_vals
+                and "solidTemperatureK" in a_unavail
+                and a_unavail["solidTemperatureK"]["type"] == 94
+                and a_unavail["solidTemperatureK"]["status"] == 4,
+                {"projectName": a_read["projectName"], "uuid": a_read["uuid"], "values": a_vals, "unavailable": a_unavail},
+            )
+        finally:
+            close_all_and_quit_sw(pwsh, client, app_ref, opened, pid)
+            client.stop()
+        check("ColdA.5 测试 SW 进程已干净退出", pid == 0 or pid not in list_sw_pids(pwsh))
+
+        # ---------------------------------------------------------------------
+        # ColdB: 冷启动直调 native_sync（改写 + 回读 + 恢复 + 原子拒绝 solidTemperatureK）
+        # ---------------------------------------------------------------------
+        v_meta = report["captures"]["valve_native_read"]
+        a_meta = report["captures"]["a2_native_read"]
+        write_flow_startup_reg(0, reg_type)
+        client = Client(dll, out_dir / "cold-b-native-sync.log")
+        opened = []
+        pid = 0
+        app_ref = ""
+        try:
+            conn, pid = launch_normal_sw(pwsh, sw_exe, client)
+            app_ref = conn["application"]["ref"]
+            loaded_before = probe_flow_addin_loaded(client, app_ref)
+            check("ColdB.1 常规启动 SW 且 Flow 插件未预加载", not loaded_before, {"pid": pid, "loadedBefore": loaded_before})
+
+            v_doc = client.tool("sw_document_open", path=str(valve_path), readOnly=False)["document"]["document"]
+            opened.append(v_doc)
+
+            orig_g = v_meta["values"]["gravity"]
+            orig_p = v_meta["values"]["referencePressurePa"]
+            new_g = not orig_g
+            new_p = orig_p + 500.0
+
+            sync_res = client.tool(
+                "sw_flow",
+                document=v_doc,
+                action="native_sync",
+                projectName=v_meta["projectName"],
+                requireAddIn=True,
+                nativeParameters={
+                    "uuid": v_meta["uuid"],
+                    "configuration": v_meta["configuration"],
+                    "changes": {
+                        "gravity": {"expected": orig_g, "value": new_g},
+                        "referencePressurePa": {"expected": orig_p, "value": new_p},
+                    },
+                },
+            )
+            rb_after = client.tool("sw_flow", document=v_doc, action="native_read", projectName=v_meta["projectName"], requireAddIn=True)
+            check(
+                "ColdB.2 valve.sldprt 冷启动直调 native_sync 修改 gravity/referencePressurePa 并回读生效",
+                sync_res["synchronized"] is True
+                and sync_res["verified"] is True
+                and sync_res["saved"] is False
+                and sync_res["solved"] is False
+                and rb_after["values"]["gravity"] == new_g
+                and abs(rb_after["values"]["referencePressurePa"] - new_p) < 1e-6,
+                {"sync": sync_res["values"], "readback": rb_after["values"]},
+            )
+
+            rest_res = client.tool(
+                "sw_flow",
+                document=v_doc,
+                action="native_sync",
+                projectName=v_meta["projectName"],
+                requireAddIn=True,
+                nativeParameters={
+                    "uuid": v_meta["uuid"],
+                    "configuration": v_meta["configuration"],
+                    "changes": {
+                        "gravity": {"expected": new_g, "value": orig_g},
+                        "referencePressurePa": {"expected": new_p, "value": orig_p},
+                    },
+                },
+            )
+            rb_rest = client.tool("sw_flow", document=v_doc, action="native_read", projectName=v_meta["projectName"], requireAddIn=True)
+            check(
+                "ColdB.3 valve.sldprt 原值恢复并独立回读一致",
+                rest_res["synchronized"] is True
+                and rb_rest["values"]["gravity"] == orig_g
+                and abs(rb_rest["values"]["referencePressurePa"] - orig_p) < 1e-6,
+                {"restored": rb_rest["values"]},
+            )
+
+            err_solid = client.tool(
+                "sw_flow",
+                document=v_doc,
+                action="native_sync",
+                projectName=v_meta["projectName"],
+                requireAddIn=True,
+                nativeParameters={
+                    "uuid": v_meta["uuid"],
+                    "configuration": v_meta["configuration"],
+                    "changes": {
+                        "gravity": {"expected": orig_g, "value": new_g},
+                        "solidTemperatureK": {"expected": 293.2, "value": 310.0},
+                    },
+                },
+                expect_error=True,
+            )
+            rb_after_err = client.tool("sw_flow", document=v_doc, action="native_read", projectName=v_meta["projectName"], requireAddIn=True)
+            err_msg = err_solid.get("error", "")
+            check(
+                "ColdB.4 valve.sldprt 显式写入 solidTemperatureK 被原子拒绝且零部分写入",
+                "solidTemperatureK" in err_msg and "94" in err_msg and "4" in err_msg and rb_after_err["values"]["gravity"] == orig_g,
+                {"error": err_msg, "gravityAfter": rb_after_err["values"]["gravity"]},
+            )
+
+            a_doc = client.tool("sw_document_open", path=str(a2_path), readOnly=False)["document"]["document"]
+            opened.append(a_doc)
+            client.tool("sw_document_activate", document=a_doc)
+            a_orig_g = a_meta["values"]["gravity"]
+            a_orig_p = a_meta["values"]["referencePressurePa"]
+            a_sync = client.tool(
+                "sw_flow",
+                document=a_doc,
+                action="native_sync",
+                projectName=a_meta["projectName"],
+                requireAddIn=True,
+                nativeParameters={
+                    "uuid": a_meta["uuid"],
+                    "configuration": a_meta["configuration"],
+                    "changes": {
+                        "gravity": {"expected": a_orig_g, "value": not a_orig_g},
+                        "referencePressurePa": {"expected": a_orig_p, "value": a_orig_p + 250.0},
+                    },
+                },
+            )
+            a_rb = client.tool("sw_flow", document=a_doc, action="native_read", projectName=a_meta["projectName"], requireAddIn=True)
+            a_rest = client.tool(
+                "sw_flow",
+                document=a_doc,
+                action="native_sync",
+                projectName=a_meta["projectName"],
+                requireAddIn=True,
+                nativeParameters={
+                    "uuid": a_meta["uuid"],
+                    "configuration": a_meta["configuration"],
+                    "changes": {
+                        "gravity": {"expected": not a_orig_g, "value": a_orig_g},
+                        "referencePressurePa": {"expected": a_orig_p + 250.0, "value": a_orig_p},
+                    },
+                },
+            )
+            a_err_solid = client.tool(
+                "sw_flow",
+                document=a_doc,
+                action="native_sync",
+                projectName=a_meta["projectName"],
+                requireAddIn=True,
+                nativeParameters={
+                    "uuid": a_meta["uuid"],
+                    "configuration": a_meta["configuration"],
+                    "changes": {"solidTemperatureK": {"expected": 293.2, "value": 305.0}},
+                },
+                expect_error=True,
+            )
+            check(
+                "ColdB.5 A2-Conjugate HT native_sync 修改/恢复与 solidTemperatureK 拒绝全通过",
+                a_sync["synchronized"] is True
+                and a_rb["values"]["gravity"] == (not a_orig_g)
+                and abs(a_rb["values"]["referencePressurePa"] - (a_orig_p + 250.0)) < 1e-6
+                and a_rest["values"]["gravity"] == a_orig_g
+                and abs(a_rest["values"]["referencePressurePa"] - a_orig_p) < 1e-6
+                and "solidTemperatureK" in a_err_solid.get("error", "")
+                and "4" in a_err_solid.get("error", ""),
+                {"a2Error": a_err_solid.get("error"), "restored": a_rest["values"]},
+            )
+        finally:
+            close_all_and_quit_sw(pwsh, client, app_ref, opened, pid)
+            client.stop()
+        check("ColdB.6 测试 SW 进程已干净退出", pid == 0 or pid not in list_sw_pids(pwsh))
+
+        # ---------------------------------------------------------------------
+        # ColdC: 冷启动直调 sw_flow_run(..., nativeExistingProject=true)
+        # ---------------------------------------------------------------------
+        write_flow_startup_reg(0, reg_type)
+        client = Client(dll, out_dir / "cold-c-native-run.log")
+        opened = []
+        pid = 0
+        app_ref = ""
+        try:
+            conn, pid = launch_normal_sw(pwsh, sw_exe, client)
+            app_ref = conn["application"]["ref"]
+            loaded_before = probe_flow_addin_loaded(client, app_ref)
+            check("ColdC.1 常规启动 SW 且 Flow 插件未预加载", not loaded_before, {"pid": pid, "loadedBefore": loaded_before})
+
+            v_doc = client.tool("sw_document_open", path=str(valve_path), readOnly=False)["document"]["document"]
+            opened.append(v_doc)
+            v_info = next(d for d in client.tool("sw_documents") if d["document"] == v_doc)
+            check("ColdC.2 打开已升级的 valve.sldprt 副本且无脏标志", not v_info["dirty"], v_info)
+
+            raw_run = client.request(
+                "tools/call",
+                {
+                    "name": "sw_flow_run",
+                    "arguments": {
+                        "document": v_doc,
+                        "projectName": "Project 1",
+                        "requireAddIn": True,
+                        "nativeExistingProject": True,
+                        "rebuildMesh": True,
+                        "recalculate": True,
+                    },
+                },
+                timeout=300,
+            )
+            run_body = raw_run.get("structuredContent") or json.loads(raw_run["content"][0]["text"])
+            report["captures"]["valve_native_run"] = run_body
+            ok_run = (not raw_run.get("isError")) and bool(run_body.get("ok"))
+            run_data = run_body.get("data", {}) if ok_run else {}
+            goals = run_data.get("goals", [])
+            flow_f = run_data.get("flow", {})
+            therm_f = run_data.get("thermal", {})
+
+            def valid_minmax(lo, hi) -> bool:
+                return (
+                    isinstance(lo, (int, float))
+                    and isinstance(hi, (int, float))
+                    and math.isfinite(lo)
+                    and math.isfinite(hi)
+                    and lo <= hi
+                )
+
+            check(
+                "ColdC.3 valve.sldprt 冷启动直调 sw_flow_run(nativeExistingProject=true) 返回 8 Goals 与压力/温度/速度极值",
+                ok_run
+                and run_data.get("engine") == "solidworks_flow_simulation"
+                and run_data.get("resultKind") == "existing_native_project"
+                and len(goals) == 8
+                and all(isinstance(g.get("value"), (int, float)) and math.isfinite(g["value"]) for g in goals)
+                and valid_minmax(flow_f.get("minStaticPressurePa"), flow_f.get("maxStaticPressurePa"))
+                and valid_minmax(flow_f.get("minVelocityMS"), flow_f.get("maxVelocityMS"))
+                and valid_minmax(therm_f.get("minTemperatureK"), therm_f.get("maxTemperatureK"))
+                and flow_f["maxStaticPressurePa"] > flow_f["minStaticPressurePa"]
+                and flow_f["maxVelocityMS"] > 0.0,
+                {"goalsCount": len(goals), "goals": goals, "flow": flow_f, "thermal": therm_f, "rawError": None if ok_run else run_body},
+            )
+
+            post_read = client.tool("sw_flow", document=v_doc, action="native_read", projectName="Project 1", requireAddIn=True)
+            check(
+                "ColdC.4 求解清理后同会话再次 native_read 正常",
+                post_read["verified"] is True and "referencePressurePa" in post_read["values"],
+                post_read["values"],
+            )
+        finally:
+            close_all_and_quit_sw(pwsh, client, app_ref, opened, pid)
+            client.stop()
+        check("ColdC.5 测试 SW 进程已干净退出", pid == 0 or pid not in list_sw_pids(pwsh))
+    finally:
+        if had_reg:
+            write_flow_startup_reg(orig_val, reg_type)
+        else:
+            delete_flow_startup_reg()
+
+    report["success"] = all(c["passed"] for c in report["checks"])
+    (out_dir / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    return report
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="SOLIDWORKS Flow Simulation 原生路径专项实机回归")
+    parser.add_argument("--dll", type=Path, default=REPO_ROOT / "artifacts" / "server" / "SolidworksMcp.dll")
+    parser.add_argument("--output", type=Path, default=None, help="可选输出目录；未指定时使用隔离临时目录并在结束后清理")
+    parser.add_argument("--sw-exe", type=Path, default=None, help="可选显式指定 sldworks.exe 路径")
+    parser.add_argument("--examples-dir", type=Path, default=None, help="可选显式指定 Flow Simulation Examples 目录")
+    args = parser.parse_args()
+
+    dll = args.dll.resolve()
+    if not dll.is_file():
+        raise FileNotFoundError(f"未找到服务端 DLL：{dll}，请先运行 scripts/build.ps1。")
+    sw_exe = resolve_sw_exe(args.sw_exe)
+    examples_dir = resolve_examples_dir(sw_exe, args.examples_dir)
+
+    if args.output is not None:
+        out_dir = args.output.resolve()
+        if out_dir.exists():
+            raise FileExistsError(f"请选择不存在的输出目录，避免覆盖：{out_dir}")
+        report = run_suite(dll, sw_exe, examples_dir, out_dir)
+    else:
+        with tempfile.TemporaryDirectory(prefix="sw-flow-native-") as tmp:
+            report = run_suite(dll, sw_exe, examples_dir, Path(tmp))
+
+    passed = sum(1 for c in report["checks"] if c["passed"])
+    print(f"PASS flow_native: {passed}/{len(report['checks'])}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

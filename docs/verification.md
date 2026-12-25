@@ -1,6 +1,25 @@
 # 实机验证记录
 
-> 本文记录第一阶段 2025 基线。新分支的适用范围、构建和验证方式见 [2025 / 2026 兼容说明](compatibility.md)。
+> 本文主体记录第一阶段 2025 基线（1.0.0，44 工具，1081 项断言，对应存档 [verification.json](verification.json)）。当前分支（70 工具，SW 2025 / 2026 分版本架构）的适用范围、构建和复验命令见 [2025 / 2026 兼容说明](compatibility.md)。
+
+## 当前分支全量复验摘要（SW 2025 SP5，Issue #2 修复后）
+
+在 Windows x64、SOLIDWORKS Premium 2025 SP5.0（`33.5.0.53`）、.NET 10、Python 3.13 环境下，使用同一发布二进制 `artifacts/server/SolidworksMcp.dll`（SHA-256：`2e4baf8f72174e6e7d070ec4f85f53c6f3245f3320a4af8b8bdb905e34a4a418`）完成全量实机复验，原有几何与体积容差均未放宽：
+
+| 验证项 | 结果 | 关键指标 |
+|---|---|---|
+| 离线单测（`tests/Offline`） | 通过 | 42/42（含版本 Profile、内置 Flow 估算、不可读参数拒绝、`VT_VOID` 结果加载与 COM `-Embedding` 守卫） |
+| 发布门禁模拟（`tests/release_pipeline.py`） | 通过 | 70 工具 / 14 套件与重复/篡改拦截 |
+| 兼容与隔离套件（`tests/compatibility.py`） | 通过 | 11/11 |
+| Flow 原生专项实机（`tests/flow_native.py`） | 通过 | COM `-Embedding` 防崩溃守卫 7/7 + 常规 SW 三项冷启动（`native_read` / `native_sync` / `sw_flow_run` 返回 8 项 Goals 与全场极值）16/16 |
+| 完整 14 套件回归（`scripts/verify.ps1`） | 通过 | **1231/1231 项断言**、**70/70 工具直接成功覆盖**、11,070 次调用（56 次预期错误）、`fullAcceptancePassed=true`、`unexpectedDialogObservations=0` |
+| 独立 STEP 双版本复核（`occt_precision.py` / `occt_freeform.py`） | 通过 | `cadquery-ocp 8.0.1.1.0` 与 `cadquery-ocp-novtk 7.9.3.1.1` 双版本全绿（含 14 项自由曲面/扭转），30 项可比 STEP 体积最大差 `0.000e+00 mm³` |
+| 发布审计（`scripts/audit-release.py`） | 通过 | `passed=true`（392/392 检查，绑定源码、实测产物、文档链接与发布 DLL 哈希） |
+| CLI / Daemon 端到端（`tests/cli_e2e.py`） | 通过 | 24/24 |
+
+---
+
+## 第一阶段 1.0.0 基线记录（44 工具）
 
 **1.0.0 已通过全部发布准入条件：1081/1081 项断言，44/44 个工具直接成功调用，十一套完整回归；`fullAcceptancePassed=true`。** 样条导引、受控扭转、复杂零件和装配的原有容差没有放宽。
 

@@ -59,7 +59,7 @@ sw select api-invoke --json '{
 
 ## 3. 弹窗监控、进程状态与故障恢复
 
-- **无阻塞状态探针**：当操作耗时偏长怀疑出现 SOLIDWORKS 模态弹窗时，可独立执行 `sw doc status`（绕过 COM 队列，只读检查 `processAlive`、`comOperationRunning`、`operationElapsedMs`、`potentiallyBlocked`、窗口正文与 `allProcesses` 全实例列表）。
+- **无阻塞状态探针**：当操作耗时偏长怀疑出现 SOLIDWORKS 模态弹窗时，可独立执行 `sw doc status`（绕过 COM 队列，只读检查 `processAlive`、`comOperationRunning`、`operationElapsedMs`、`potentiallyBlocked`、`blockingDialogCount` / `nonBlockingDialogCount`、窗口正文与 `allProcesses` 全实例列表；非模态信息/介绍窗计入 `nonBlockingDialogCount` 且不误报 `potentiallyBlocked`）。
 - **多实例处理**：多 SW 进程共存时通过 `allProcesses` 识别活动实例，用 `sw doc connect` 按 `--process-id` / `--target-document` 切换，或传 `--close-empty-instances true` 清理多余空进程。检测到未知弹窗切勿自动点“是”。
 - **事件声音**：建模操作会自动临时静音 SW 事件提示音并恢复原值，不能靠有无提示音判断成败。
 

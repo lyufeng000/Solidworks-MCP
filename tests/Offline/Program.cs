@@ -1,5 +1,7 @@
-using SolidworksMcp;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json;
+using SolidworksMcp;
 
 static void Check(bool condition, string test)
 {
@@ -44,4 +46,390 @@ foreach (double power in new[] {800d, 1400d})
         result.GetProperty("stopReason").GetString() == "iteration_limit" &&
         result.GetProperty("goals").EnumerateArray().All(g => !g.GetProperty("converged").GetBoolean()),
         $"{power} W residual {residual:G6} K");
+}
+
+// =========================================================================
+// Issue #2 Defect 1: Flow native_read / native_sync unreadable parameters
+// =========================================================================
+{
+    var okParam = new FakeFlowParameter(0, 101325.0);
+    var rOk = FlowNativeComBridge.TryReadConstant(okParam);
+    Check(rOk.Success && rOk.Status == 0 && rOk.Value == 101325.0, "TryReadConstant reads valid constant");
+
+    var status4Param = new FakeFlowParameter(4, double.NaN);
+    var r4 = FlowNativeComBridge.TryReadConstant(status4Param);
+    Check(!r4.Success && r4.Status == 4 && r4.StatusName == "nikParameterManageValueErrors_InvalidValue",
+        "TryReadConstant captures status 4 (InvalidValue)");
+
+    var nanParam = new FakeFlowParameter(0, double.NaN);
+    var rNan = FlowNativeComBridge.TryReadConstant(nanParam);
+    Check(!rNan.Success && rNan.Status == 0, "TryReadConstant rejects non-finite double");
+
+    var nonFatalCom = new FakeFlowParameter(0, 0, new COMException("Parameter disabled", unchecked((int)0x80004005)));
+    var rCom = FlowNativeComBridge.TryReadConstant(nonFatalCom);
+    Check(!rCom.Success && rCom.Status is null && rCom.Reason!.Contains("0x80004005"),
+        "TryReadConstant captures non-fatal COMException");
+
+    var fatalRpc = new FakeFlowParameter(0, 0, new COMException("RPC disconnected", unchecked((int)0x800706BA)));
+    try { FlowNativeComBridge.TryReadConstant(fatalRpc); throw new Exception("Fatal RPC swallowed"); }
+    catch (COMException ex) { Check(ex.HResult == unchecked((int)0x800706BA), "TryReadConstant rethrows fatal RPC disconnect"); }
+
+    // Realistic GlobalInitialConditions: readable 9/10/11/12/13 + status-4 solidTemperatureK (94)
+    bool heatConduction = false, radiation = false, gravity = false;
+    double pressure = 101325.0, temp = 293.2, vx = 0.0, vy = 0.0, vz = 0.0;
+    int gravityWriteCount = 0;
+
+    var settings = new Dictionary<string, NativeSettings.Setting>
+    {
+        ["heatConduction"] = new(() => heatConduction, v => heatConduction = (bool)v),
+        ["radiation"] = new(() => radiation, v => radiation = (bool)v),
+        ["gravity"] = new(() => gravity, v => { gravityWriteCount++; gravity = (bool)v; }),
+    };
+    var unavailable = new Dictionary<string, FlowUnavailableParameter>(StringComparer.Ordinal);
+    var enumerated = new[]
+    {
+        new FlowInitialParameterHandle(9, () => 9, () => 1,
+            () => FlowNativeComBridge.EvaluateConstantRead(0, pressure), v => pressure = v),
+        new FlowInitialParameterHandle(10, () => 10, () => 1,
+            () => FlowNativeComBridge.EvaluateConstantRead(0, temp), v => temp = v),
+        new FlowInitialParameterHandle(11, () => 11, () => 1,
+            () => FlowNativeComBridge.EvaluateConstantRead(0, vx), v => vx = v),
+        new FlowInitialParameterHandle(12, () => 12, () => 1,
+            () => FlowNativeComBridge.EvaluateConstantRead(0, vy), v => vy = v),
+        new FlowInitialParameterHandle(13, () => 13, () => 1,
+            () => FlowNativeComBridge.EvaluateConstantRead(0, vz), v => vz = v),
+        new FlowInitialParameterHandle(94, () => 94, () => 1,
+            () => FlowNativeComBridge.EvaluateConstantRead(4, double.NaN),
+            _ => throw new InvalidOperationException("Should never write unavailable solidTemperatureK")),
+    };
+
+    FlowNativeComBridge.CollectInitialParameters(enumerated, settings, unavailable);
+    Check(!settings.ContainsKey("solidTemperatureK")
+        && unavailable.TryGetValue("solidTemperatureK", out var solidInfo)
+        && solidInfo.Type == 94 && solidInfo.Status == 4 && solidInfo.DependencyType == 1,
+        "CollectInitialParameters isolates status-4 solidTemperatureK into unavailableParameters");
+
+    var readValues = FlowNativeComBridge.ApplyOrReadNativeParameters(
+        settings, unavailable, "uuid-1", "Default", null, () => { });
+    Check(readValues.Count == 8
+        && Equals(readValues["gravity"], false)
+        && Equals(readValues["referencePressurePa"], 101325.0)
+        && !readValues.ContainsKey("solidTemperatureK"),
+        "native_read succeeds with readable fields while skipping unavailable solidTemperatureK");
+
+    // native_sync modifies gravity + referencePressurePa, verifies readback, then restores
+    using (var patchDoc = JsonDocument.Parse("""
+        {"uuid":"uuid-1","configuration":"Default","changes":{
+            "gravity":{"expected":false,"value":true},
+            "referencePressurePa":{"expected":101325.0,"value":105000.0}
+        }}
+        """))
+    {
+        var updated = FlowNativeComBridge.ApplyOrReadNativeParameters(
+            settings, unavailable, "uuid-1", "Default", patchDoc.RootElement, () => { });
+        Check(Equals(updated["gravity"], true) && Equals(updated["referencePressurePa"], 105000.0)
+            && gravity && pressure == 105000.0,
+            "native_sync writes and verifies readable fields");
+    }
+
+    using (var restoreDoc = JsonDocument.Parse("""
+        {"uuid":"uuid-1","configuration":"Default","changes":{
+            "gravity":{"expected":true,"value":false},
+            "referencePressurePa":{"expected":105000.0,"value":101325.0}
+        }}
+        """))
+    {
+        var restored = FlowNativeComBridge.ApplyOrReadNativeParameters(
+            settings, unavailable, "uuid-1", "Default", restoreDoc.RootElement, () => { });
+        Check(Equals(restored["gravity"], false) && Equals(restored["referencePressurePa"], 101325.0)
+            && !gravity && pressure == 101325.0,
+            "native_sync restores original values cleanly");
+    }
+
+    // Security red line: explicit write to unavailable solidTemperatureK MUST fail with zero writes
+    int writesBeforeReject = gravityWriteCount;
+    using (var rejectDoc = JsonDocument.Parse("""
+        {"uuid":"uuid-1","configuration":"Default","changes":{
+            "gravity":{"expected":false,"value":true},
+            "solidTemperatureK":{"expected":293.2,"value":310.0}
+        }}
+        """))
+    {
+        try
+        {
+            FlowNativeComBridge.ApplyOrReadNativeParameters(
+                settings, unavailable, "uuid-1", "Default", rejectDoc.RootElement, () => { });
+            throw new Exception("Unavailable solidTemperatureK write was silently accepted");
+        }
+        catch (InvalidOperationException ex)
+        {
+            Check(ex.Message.Contains("solidTemperatureK")
+                && ex.Message.Contains("94")
+                && ex.Message.Contains("4")
+                && gravityWriteCount == writesBeforeReject
+                && !gravity,
+                "native_sync rejects unavailable solidTemperatureK atomically with field/type/status");
+        }
+    }
+
+    // Duplicate parameter type & non-constant dependency are also excluded and rejected on write
+    var edgeSettings = new Dictionary<string, NativeSettings.Setting>();
+    var edgeUnavailable = new Dictionary<string, FlowUnavailableParameter>(StringComparer.Ordinal);
+    FlowNativeComBridge.CollectInitialParameters([
+        new FlowInitialParameterHandle(11, () => 11, () => 1, () => FlowNativeComBridge.EvaluateConstantRead(0, 1.0), _ => { }),
+        new FlowInitialParameterHandle(11, () => 11, () => 1, () => FlowNativeComBridge.EvaluateConstantRead(0, 2.0), _ => { }),
+        new FlowInitialParameterHandle(12, () => 12, () => 3, () => FlowNativeComBridge.EvaluateConstantRead(0, 0.0), _ => { }),
+    ], edgeSettings, edgeUnavailable);
+    Check(!edgeSettings.ContainsKey("velocityX") && !edgeSettings.ContainsKey("velocityY")
+        && edgeUnavailable.ContainsKey("velocityX") && edgeUnavailable["velocityY"].DependencyType == 3,
+        "CollectInitialParameters excludes duplicate type and non-constant DependencyType");
+
+    using (var rejectDup = JsonDocument.Parse("""
+        {"uuid":"u","configuration":"c","changes":{"velocityX":{"expected":1.0,"value":2.0}}}
+        """))
+    {
+        try
+        {
+            FlowNativeComBridge.ApplyOrReadNativeParameters(edgeSettings, edgeUnavailable, "u", "c", rejectDup.RootElement, () => { });
+            throw new Exception("Duplicate type write accepted");
+        }
+        catch (InvalidOperationException ex)
+        {
+            Check(ex.Message.Contains("velocityX") && ex.Message.Contains("11"),
+                "native_sync rejects duplicate-type field explicitly");
+        }
+    }
+
+    // Rollback check: if second setter fails, first setter is restored
+    bool rbFlag = false;
+    var rbSettings = new Dictionary<string, NativeSettings.Setting>
+    {
+        ["gravity"] = new(() => rbFlag, v => rbFlag = (bool)v),
+        ["referencePressurePa"] = new(() => 101325.0, _ => throw new InvalidOperationException("SetValue failed status 2")),
+    };
+    using (var rbPatch = JsonDocument.Parse("""
+        {"uuid":"u","configuration":"c","changes":{
+            "gravity":{"expected":false,"value":true},
+            "referencePressurePa":{"expected":101325.0,"value":105000.0}
+        }}
+        """))
+    {
+        try
+        {
+            FlowNativeComBridge.ApplyOrReadNativeParameters(
+                rbSettings, new Dictionary<string, FlowUnavailableParameter>(), "u", "c", rbPatch.RootElement, () => { });
+            throw new Exception("Failing setter did not throw");
+        }
+        catch (InvalidOperationException ex)
+        {
+            Check(!rbFlag && ex.Message.Contains("恢复原值"), "native_sync rolls back attempted writes on failure");
+        }
+    }
+}
+
+// =========================================================================
+// Issue #2 Defect 2: LoadLastResults VT_VOID handling & exception surfacing
+// =========================================================================
+{
+    var reader = new object();
+    var tracked = new List<object>();
+
+    // VT_VOID (returns null): uses reader itself without double-tracking
+    var hVoid = FlowNativeComBridge.LoadResultHandler(
+        reader,
+        _ => null,
+        _ => true,
+        tracked.Add);
+    Check(ReferenceEquals(hVoid, reader) && tracked.Count == 0,
+        "LoadResultHandler falls back to reader on VT_VOID (null) without duplicate tracking");
+
+    // Returns distinct COM object: uses returned object and tracks it once
+    var distinct = new object();
+    var hDistinct = FlowNativeComBridge.LoadResultHandler(
+        reader,
+        _ => distinct,
+        _ => true,
+        tracked.Add);
+    Check(ReferenceEquals(hDistinct, distinct) && tracked.Count == 1 && ReferenceEquals(tracked[0], distinct),
+        "LoadResultHandler uses distinct returned handler and tracks it once");
+
+    // Returns same reader reference: does not track twice
+    tracked.Clear();
+    var hSame = FlowNativeComBridge.LoadResultHandler(
+        reader,
+        r => r,
+        _ => true,
+        tracked.Add);
+    Check(ReferenceEquals(hSame, reader) && tracked.Count == 0,
+        "LoadResultHandler avoids duplicate tracking when returning same reader");
+
+    // COM exception wrapped in TargetInvocationException MUST propagate with real inner cause
+    var comEx = new COMException("Result file 1.fld corrupted", unchecked((int)0x80004005));
+    try
+    {
+        FlowNativeComBridge.LoadResultHandler(
+            reader,
+            _ => throw new TargetInvocationException(comEx),
+            _ => true);
+        throw new Exception("LoadLastResults COMException was swallowed");
+    }
+    catch (InvalidOperationException ex)
+    {
+        Check(ex.Message.Contains("Flow LoadLastResults 失败")
+            && ex.Message.Contains("1.fld corrupted")
+            && ReferenceEquals(ex.InnerException, comEx),
+            "LoadResultHandler preserves real COM exception instead of swallowing");
+    }
+
+    // Invalid non-COM returned object rejected
+    try
+    {
+        FlowNativeComBridge.LoadResultHandler(reader, _ => "not-a-com-object", obj => ReferenceEquals(obj, reader));
+        throw new Exception("Invalid handler return accepted");
+    }
+    catch (InvalidOperationException ex)
+    {
+        Check(ex.Message.Contains("无效的结果对象"), "LoadResultHandler rejects invalid non-COM return");
+    }
+
+    Check(FlowNativeComBridge.TryToFiniteDouble(42.5) == 42.5
+        && FlowNativeComBridge.TryToFiniteDouble(double.NaN) is null
+        && FlowNativeComBridge.TryToFiniteDouble(double.PositiveInfinity) is null
+        && FlowNativeComBridge.TryToFiniteDouble(null) is null,
+        "TryToFiniteDouble filters non-finite goal/field numbers");
+}
+
+// =========================================================================
+// Issue #2 Defect 3: Flow add-in auto-load + bounded ROT attach retry
+// =========================================================================
+{
+    var fakeApp = new object();
+    int attachCalls = 0;
+    var sleeps = new List<int>();
+
+    // Cold start: add-in freshly loaded, first 2 attach attempts miss ROT, 3rd succeeds
+    var coldRes = FlowNativeComBridge.AcquireAndAttachWithRetry(
+        () => new FlowAddInAcquireResult(new object(), FreshlyLoaded: true, LoadRejected: false, LoadSucceeded: true, Error: null),
+        () => (true, null),
+        () =>
+        {
+            attachCalls++;
+            return attachCalls < 3
+                ? new FlowAttachAttemptResult(false, Fatal: false, null, "ROT not ready")
+                : new FlowAttachAttemptResult(true, Fatal: false, fakeApp, null);
+        },
+        freshlyLoadedMaxAttempts: 5,
+        existingAddInMaxAttempts: 2,
+        retryDelayMs: 100,
+        sleep: sleeps.Add);
+    Check(coldRes.Success && ReferenceEquals(coldRes.InteractiveApp, fakeApp)
+        && coldRes.AttachAttempts == 3 && sleeps.SequenceEqual([100, 100]),
+        "AcquireAndAttachWithRetry retries ROT attach after freshly loading add-in");
+
+    // Exhausted retries preserve diagnostic and attempt count
+    sleeps.Clear();
+    var exhausted = FlowNativeComBridge.AcquireAndAttachWithRetry(
+        () => new FlowAddInAcquireResult(new object(), FreshlyLoaded: true, LoadRejected: false, LoadSucceeded: true, Error: null),
+        () => (true, null),
+        () => new FlowAttachAttemptResult(false, Fatal: false, null, "Attach2RunningObject returned null"),
+        freshlyLoadedMaxAttempts: 4,
+        existingAddInMaxAttempts: 2,
+        retryDelayMs: 50,
+        sleep: sleeps.Add);
+    Check(!exhausted.Success && exhausted.AttachAttempts == 4 && sleeps.Count == 3
+        && exhausted.Error!.Contains("共尝试附加 4 次") && exhausted.Error.Contains("Attach2RunningObject"),
+        "AcquireAndAttachWithRetry stops at bounded retry limit with clear diagnostic");
+
+    // LoadRejected (e.g. missing FW03.dll or license denied) fails fast without retrying attach
+    bool initCalled = false;
+    sleeps.Clear();
+    var rejected = FlowNativeComBridge.AcquireAndAttachWithRetry(
+        () => new FlowAddInAcquireResult(null, FreshlyLoaded: false, LoadRejected: true, LoadSucceeded: false,
+            Error: "未找到 Flow Simulation 插件文件 'FW03.dll'"),
+        () => { initCalled = true; return (true, null); },
+        () => new FlowAttachAttemptResult(false, Fatal: false, null, "should not run"),
+        sleep: sleeps.Add);
+    Check(!rejected.Success && rejected.LoadRejected && rejected.AttachAttempts == 0
+        && !initCalled && sleeps.Count == 0 && rejected.Error!.Contains("FW03.dll"),
+        "AcquireAndAttachWithRetry fails fast on missing FW03.dll / LoadRejected");
+
+    // Existing add-in uses shorter retry count and attaches on first attempt without sleeping
+    sleeps.Clear();
+    var warm = FlowNativeComBridge.AcquireAndAttachWithRetry(
+        () => new FlowAddInAcquireResult(new object(), FreshlyLoaded: false, LoadRejected: false, LoadSucceeded: true, Error: null),
+        () => (true, null),
+        () => new FlowAttachAttemptResult(true, Fatal: false, fakeApp, null),
+        freshlyLoadedMaxAttempts: 12,
+        existingAddInMaxAttempts: 3,
+        retryDelayMs: 250,
+        sleep: sleeps.Add);
+    Check(warm.Success && warm.AttachAttempts == 1 && sleeps.Count == 0,
+        "AcquireAndAttachWithRetry attaches immediately when add-in already loaded");
+
+    // COM -Embedding / /Automation crash-prevention guard
+    Check(FlowNativeComBridge.IsComAutomationCommandLine("\"C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\sldworks.exe\" -Embedding"),
+        "Detect real COM -Embedding switch");
+    Check(FlowNativeComBridge.IsComAutomationCommandLine("\"C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\sldworks.exe\"  Embedding")
+        && FlowNativeComBridge.IsComAutomationCommandLine("\"C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\sldworks.exe\"  Automation")
+        && FlowNativeComBridge.IsComAutomationCommandLine("\"C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\sldworks.exe\" \0Embedding"),
+        "Detect PEB-mutated standalone Embedding/Automation token after document open");
+    Check(FlowNativeComBridge.IsComAutomationCommandLine("\"C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\sldworks.exe\" /Automation"),
+        "Detect /Automation switch");
+    Check(FlowNativeComBridge.IsComAutomationCommandLine("sldworks.exe /automation /r \"a.sldprt\""),
+        "Detect /Automation case-insensitively");
+    Check(FlowNativeComBridge.IsComAutomationCommandLine("sldworks.exe -Automation")
+        && FlowNativeComBridge.IsComAutomationCommandLine("sldworks.exe /Embedding")
+        && FlowNativeComBridge.IsComAutomationCommandLine("sldworks.exe -embedding")
+        && FlowNativeComBridge.IsComAutomationCommandLine("C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\sldworks.exe -Embedding"),
+        "Detect -Automation, /Embedding, -embedding and unquoted path + -Embedding");
+    Check(!FlowNativeComBridge.IsComAutomationCommandLine("\"C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\sldworks.exe\" ")
+        && !FlowNativeComBridge.IsComAutomationCommandLine("\"C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\sldworks.exe\" \"D:\\Automation\\valve.sldprt\"")
+        && !FlowNativeComBridge.IsComAutomationCommandLine("\"C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\sldworks.exe\" D:\\Automation\\valve.sldprt")
+        && !FlowNativeComBridge.IsComAutomationCommandLine("\"C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\sldworks.exe\" \"C:\\foo/Automation\\valve.sldprt\"")
+        && !FlowNativeComBridge.IsComAutomationCommandLine("\"C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\sldworks.exe\" \"D:\\Embedding\\valve.sldprt\"")
+        && !FlowNativeComBridge.IsComAutomationCommandLine("\"C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\sldworks.exe\" D:\\Embedding\\valve.sldprt")
+        && !FlowNativeComBridge.IsComAutomationCommandLine("\"C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\sldworks.exe\" \"D:\\-Embedding\\valve.sldprt\"")
+        && !FlowNativeComBridge.IsComAutomationCommandLine(null)
+        && !FlowNativeComBridge.IsComAutomationCommandLine(""),
+        "No false positive on normal launch, quoted/unquoted paths containing Automation/Embedding, or null/empty cmdline");
+
+    bool automationInitCalled = false;
+    sleeps.Clear();
+    var blockedAuto = FlowNativeComBridge.EvaluateAutomationLoadGuard(
+        4242, "\"C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\sldworks.exe\" -Embedding");
+    Check(blockedAuto.HasValue && blockedAuto.Value.LoadRejected && !blockedAuto.Value.LoadSucceeded
+        && blockedAuto.Value.Error!.Contains("4242") && blockedAuto.Value.Error!.Contains("-Embedding")
+        && blockedAuto.Value.Error!.Contains("FW03.dll"),
+        "EvaluateAutomationLoadGuard blocks -Embedding with actionable diagnostic");
+    Check(FlowNativeComBridge.EvaluateAutomationLoadGuard(4242, "\"C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\sldworks.exe\"") is null
+        && FlowNativeComBridge.EvaluateAutomationLoadGuard(4242, null) is null,
+        "EvaluateAutomationLoadGuard allows normal SW and degrades gracefully on null cmdline");
+
+    var autoConnect = FlowNativeComBridge.AcquireAndAttachWithRetry(
+        () => blockedAuto!.Value,
+        () => { automationInitCalled = true; return (true, null); },
+        () => new FlowAttachAttemptResult(false, Fatal: false, null, "should not run"),
+        sleep: sleeps.Add);
+    Check(!autoConnect.Success && autoConnect.LoadRejected && autoConnect.AttachAttempts == 0
+        && !automationInitCalled && sleeps.Count == 0 && autoConnect.Error!.Contains("/Automation"),
+        "AcquireAndAttachWithRetry short-circuits safely on /Automation guard");
+
+    if (OperatingSystem.IsWindows())
+    {
+        var selfCmd = FlowNativeComBridge.TryGetProcessCommandLine(Environment.ProcessId);
+        Check(!string.IsNullOrWhiteSpace(selfCmd) && !FlowNativeComBridge.IsComAutomationCommandLine(selfCmd),
+            "TryGetProcessCommandLine reads current Windows process command line via NtQueryInformationProcess");
+        Check(FlowNativeComBridge.TryGetProcessCommandLine(-1) is null,
+            "TryGetProcessCommandLine returns null safely for invalid PID");
+    }
+}
+
+sealed class FakeFlowParameter(int status, double value, Exception? error = null)
+{
+    public int GetValue(out double val)
+    {
+        if (error is not null) throw error;
+        val = value;
+        return status;
+    }
 }

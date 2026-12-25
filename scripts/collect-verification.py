@@ -9,6 +9,49 @@ from pathlib import Path
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _is_dialog_window(window):
+    return bool(window.get('dialog') or window.get('blockedOwner') or window.get('windowClass')=='#32770')
+
+
+def _is_disabled_main_window(window):
+    return (not _is_dialog_window(window)) and window.get('enabled') is False and bool((window.get('title') or '').strip())
+
+
+def _positive_int(value):
+    return isinstance(value,int) and not isinstance(value,bool) and value>0
+
+
+def classify_monitor_event(event):
+    """区分真正阻塞主窗口/所属窗口的模态弹窗（blocking）与非阻塞信息/介绍窗（non_blocking）。"""
+    status=event.get('status') or {}
+    windows=status.get('windows')
+    window_list=[w for w in windows if isinstance(w,dict)] if isinstance(windows,list) else []
+    dialog_windows=[w for w in window_list if _is_dialog_window(w)]
+    has_blocked_owner=any(bool(w.get('blockedOwner')) for w in window_list)
+    has_explicit_blocking=any(bool(w.get('blocking')) for w in window_list)
+    has_disabled_main=any(_is_disabled_main_window(w) for w in window_list)
+    has_disabled_non_dialog=any((not _is_dialog_window(w)) and w.get('enabled') is False for w in window_list)
+    has_blocking_count=_positive_int(status.get('blockingDialogCount'))
+    potentially_blocked=bool(status.get('potentiallyBlocked'))
+
+    if (has_blocked_owner or has_explicit_blocking or has_blocking_count
+            or (dialog_windows and has_disabled_non_dialog) or has_disabled_main):
+        return 'blocking'
+
+    # 兼容旧版样本：若报告 potentiallyBlocked=True，仅当窗口清单完整证明仅存在
+    # blockedOwner=False 的非模态对话窗且无禁用窗口时降级为 non_blocking；否则按 fail-closed 视为 blocking。
+    if potentially_blocked:
+        if dialog_windows and all(w.get('blockedOwner') is False for w in dialog_windows):
+            return 'non_blocking'
+        return 'blocking'
+
+    if (dialog_windows
+            or _positive_int(status.get('nonBlockingDialogCount'))
+            or _positive_int(status.get('dialogCount'))):
+        return 'non_blocking'
+    return 'none'
+
+
 def main():
     p=argparse.ArgumentParser();p.add_argument('--results',type=Path,required=True)
     p.add_argument('--output',type=Path,required=True);args=p.parse_args()
@@ -46,7 +89,11 @@ def main():
     monitor=[]
     for path in sorted(args.results.glob('*/session-monitor.json')):
         monitor.extend(dict(suite=path.parent.name,**e) for e in json.loads(path.read_text(encoding='utf-8')))
-    blocked=[e for e in monitor if e['status'].get('potentiallyBlocked')]
+    blocked=[];non_blocking=[]
+    for e in monitor:
+        kind=classify_monitor_event(e)
+        if kind=='blocking':blocked.append(e)
+        elif kind=='non_blocking':non_blocking.append(e)
     target=json.loads((binary.parent/'sw-target.json').read_text(encoding='utf-8-sig'))
     report={'target':target,'version':'1.0.0','generatedAt':datetime.datetime.now().astimezone().isoformat(),
         'functionalSuccess':functional,'strictVolumePassed':all(x['passed'] for x in observations),
@@ -59,7 +106,9 @@ def main():
         'directSuccessfulTools':sorted(used),'missingDirectTools':sorted(discovered-used),
         'checksPassed':sum(x['checksPassed'] for x in summaries),'checksTotal':sum(x['checksTotal'] for x in summaries),
         'toolCalls':sum(x['calls'] for x in summaries),'expectedErrorCalls':sum(x['expectedErrorCalls'] for x in summaries),
-        'sessionObservation':{'samples':len(monitor),'unexpectedDialogObservations':len(blocked),'dialogs':blocked,'note':'等待三秒后才开始轮询，不是连续 UI 录制。'},
+        'sessionObservation':{'samples':len(monitor),'unexpectedDialogObservations':len(blocked),'dialogs':blocked,
+            'nonBlockingDialogObservations':len(non_blocking),'nonBlockingDialogs':non_blocking,
+            'note':'等待三秒后才开始轮询，不是连续 UI 录制；仅将阻塞主窗口或所属窗口的模态弹窗计入 unexpectedDialogObservations，非模态提示/介绍窗另行记录于 nonBlockingDialogs。'},
         'binarySha256':digest(binary),'suites':summaries,'precisionObservations':observations,'geometryObservations':geometry_observations,
         'independentStepVerification':occt,
         'independentFreeformVerification':freeform,

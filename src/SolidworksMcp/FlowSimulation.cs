@@ -1222,10 +1222,10 @@ internal static partial class FlowNativeComBridge
         try
         {
             var fwDll = ResolveFw03DllPath(app);
-            var (addInObj, loadRejected, addInErr) = TryAcquireFlowAddIn(app, fwDll, allowLoadAddIn, rcws);
-            if (addInObj is not null)
+            var addIn = TryAcquireFlowAddIn(app, swPid, fwDll, allowLoadAddIn, rcws);
+            if (addIn.AddIn is not null)
             {
-                efdApp = TryInvoke(addInObj, "GetNGPInterface", rcws);
+                efdApp = TryInvoke(addIn.AddIn, "GetNGPInterface", rcws);
                 if (efdApp is not null)
                 {
                     TryVoid(efdApp, "SetSilent");
@@ -1241,28 +1241,38 @@ internal static partial class FlowNativeComBridge
                 }
             }
 
-            if (TryAttachNikBaseApi(app, swPid, rcws, out nikBase, out nikLoaded, out var ia, out var nikErr))
+            string? nikErr = null;
+            bool skipAttach = addIn.AddIn is null && addIn.LoadRejected && !addIn.LoadSucceeded;
+            if (!skipAttach)
             {
-                return new FlowNativeProbeResult(
-                    true, addInObj is not null, true, false,
-                    SwCompatibility.Profile.Year.ToString(CultureInfo.InvariantCulture),
-                    "Flow Simulation (NIKCommonApi2.BaseApiObject) 已成功附加到当前运行中的 SOLIDWORKS 会话。");
+                int attachAttempts = addIn.FreshlyLoaded
+                    ? FreshlyLoadedAttachAttempts
+                    : (addIn.AddIn is not null || addIn.LoadSucceeded ? ExistingAddInAttachAttempts : 1);
+                if (TryAttachNikBaseApi(swPid, rcws, attachAttempts, AttachRetryDelayMs, out nikBase, out nikLoaded, out _, out nikErr))
+                {
+                    return new FlowNativeProbeResult(
+                        true, addIn.AddIn is not null, true, false,
+                        SwCompatibility.Profile.Year.ToString(CultureInfo.InvariantCulture),
+                        "Flow Simulation (NIKCommonApi2.BaseApiObject) 已成功附加到当前运行中的 SOLIDWORKS 会话。");
+                }
             }
 
+            string? automationNote = !skipAttach && IsComAutomationCommandLine(TryGetProcessCommandLine(swPid))
+                ? BuildAutomationModeDiagnostic(swPid)
+                : null;
             string? launcherNote = null;
-            if (probeLauncher)
+            if (probeLauncher && !skipAttach)
                 launcherNote = ProbeEfdLauncherStatus(rcws);
 
-            var reason = string.Join(" | ", new[]
-            {
-                addInErr,
+            var reason = CombineDiagnostics(
+                addIn.Error,
+                automationNote,
                 nikErr,
                 launcherNote,
-                File.Exists(fwDll) ? $"已检测到组件 {fwDll}" : $"未检测到 {fwDll}",
-            }.Where(x => !string.IsNullOrWhiteSpace(x)));
+                File.Exists(fwDll) ? $"已检测到组件 {fwDll}" : $"未检测到 {fwDll}");
 
             return new FlowNativeProbeResult(
-                false, addInObj is not null, false, loadRejected,
+                false, addIn.AddIn is not null, false, addIn.LoadRejected,
                 SwCompatibility.Profile.Year.ToString(CultureInfo.InvariantCulture),
                 $"Flow Simulation / FloWorks 原生加件当前不可用（{reason}）；可将 requireAddIn=false 回退至内置高精度水力-热工联立引擎 ({FlowHydraulicThermalSolver.EngineId})。");
         }
@@ -1278,17 +1288,18 @@ internal static partial class FlowNativeComBridge
         var path = doc.GetPathName();
         if (string.IsNullOrWhiteSpace(path) || doc.GetSaveFlag())
             throw new InvalidOperationException("原生 Flow 工程需要已保存且没有待保存修改的文档。");
+        int pid = app.GetProcessID();
         var rcws = new List<object>();
         object? nik = null, handler = null;
         bool loaded = false;
         try
         {
-            if (!TryAttachNikBaseApi(app, app.GetProcessID(), rcws, out nik, out loaded, out var ia, out var error) || ia == null)
+            if (!TryEnsureAndAttachNikBaseApi(app, pid, rcws, out nik, out loaded, out var ia, out var error) || ia == null)
                 throw new InvalidOperationException($"Flow Simulation 附加失败：{error}");
             var md = TryInvoke(ia, "ActiveDocument", rcws);
             var configuration = md == null ? null : TryInvoke(md, "ActiveConfiguration", rcws);
             var project = md == null ? null : TryInvoke(md, "GetActiveProject", rcws);
-            if (!Equals(TryInvoke(ia, "ProcessID", rcws), app.GetProcessID()) ||
+            if (!Equals(TryInvoke(ia, "ProcessID", rcws), pid) ||
                 md == null || project == null || configuration == null ||
                 TryInvoke(md, "GetPathName", rcws) is not string activePath ||
                 !string.Equals(Path.GetFullPath(activePath), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase) ||
@@ -1297,12 +1308,40 @@ internal static partial class FlowNativeComBridge
                 !SwWorker.Same(app.ActiveDoc, doc))
                 throw new InvalidOperationException("Flow 活动文档、配置或项目名称不匹配，未启动求解。");
             var uuid = TryInvoke(project, "UUID", rcws) as string;
-            if (TryInvoke(project, "Solve2", rcws, mesh, recalculate, true, false) is not true)
+            object? solveResult;
+            try
+            {
+                solveResult = InvokeCom(project, "Solve2", rcws, mesh, recalculate, true, false);
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException($"Flow Solve2 调用失败：{ex.Message}", ex);
+            }
+            if (solveResult is not true)
                 throw new InvalidOperationException("Flow Solve2 未确认成功，未读取历史结果或回退。");
-            var reader = TryInvoke(project, "CreateResultHandler", rcws);
-            handler = reader == null ? null : TryInvoke(reader, "LoadLastResults", rcws);
-            if (handler == null || !Marshal.IsComObject(handler))
-                throw new InvalidOperationException("Flow 未返回有效的结果对象。");
+
+            object? reader;
+            try
+            {
+                reader = InvokeCom(project, "CreateResultHandler", rcws);
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException($"Flow CreateResultHandler 调用失败：{ex.Message}", ex);
+            }
+
+            handler = LoadResultHandler(
+                reader,
+                target => target.GetType().InvokeMember(
+                    "LoadLastResults",
+                    BindingFlags.InvokeMethod,
+                    null,
+                    target,
+                    Array.Empty<object>(),
+                    CultureInfo.InvariantCulture),
+                Marshal.IsComObject,
+                obj => TrackRcw(rcws, obj));
+
             var goals = ReadNativeGoals(handler, rcws);
             var pressure = TryGetParameterMinMax(handler, FwParamPressure);
             var temperature = TryGetParameterMinMax(handler, FwParamTemperature);
@@ -1326,8 +1365,8 @@ internal static partial class FlowNativeComBridge
         finally { CleanupNativeSession(null, false, null, false, handler, nik, loaded, rcws); }
     }
 
-    private static (object? AddIn, bool LoadRejected, string? Error) TryAcquireFlowAddIn(
-        ISldWorks app, string fwDllPath, bool allowLoad, List<object> rcws)
+    private static FlowAddInAcquireResult TryAcquireFlowAddIn(
+        ISldWorks app, int swPid, string fwDllPath, bool allowLoad, List<object> rcws)
     {
         object? obj = null;
         try { obj = app.GetAddInObject(ClsidFloWorksApp.ToString("B").ToUpperInvariant()); } catch { }
@@ -1338,40 +1377,57 @@ internal static partial class FlowNativeComBridge
 
         if (obj is not null)
         {
-            if (Marshal.IsComObject(obj)) rcws.Add(obj);
-            return (obj, false, null);
+            TrackRcw(rcws, obj);
+            return new FlowAddInAcquireResult(obj, FreshlyLoaded: false, LoadRejected: false, LoadSucceeded: true, Error: null);
         }
 
         if (!allowLoad)
-            return (null, false, "FloWorks / Flow Simulation 插件未在当前 SOLIDWORKS 会话中加载");
+            return new FlowAddInAcquireResult(null, FreshlyLoaded: false, LoadRejected: false, LoadSucceeded: false,
+                Error: "FloWorks / Flow Simulation 插件未在当前 SOLIDWORKS 会话中加载");
+
+        int targetPid = swPid;
+        if (targetPid <= 0)
+        {
+            try { targetPid = app.GetProcessID(); } catch { targetPid = 0; }
+        }
+        if (EvaluateAutomationLoadGuard(targetPid, TryGetProcessCommandLine(targetPid)) is { } blocked)
+            return blocked;
 
         if (!File.Exists(fwDllPath))
-            return (null, true, $"未找到 Flow Simulation 插件文件 '{fwDllPath}'");
+            return new FlowAddInAcquireResult(null, FreshlyLoaded: false, LoadRejected: true, LoadSucceeded: false,
+                Error: $"未找到 Flow Simulation 插件文件 '{fwDllPath}'");
 
         try
         {
             // 非用户交互状态下加载，返回值 0=成功，2=已加载，其余为失败/未授权
             int rc = app.LoadAddIn(fwDllPath);
             if (rc != 0 && rc != 2)
-                return (null, true, $"app.LoadAddIn('{fwDllPath}') 返回错误码 {rc}（可能缺少 Flow Simulation 许可证）");
+                return new FlowAddInAcquireResult(null, FreshlyLoaded: false, LoadRejected: true, LoadSucceeded: false,
+                    Error: $"app.LoadAddIn('{fwDllPath}') 返回错误码 {rc}（可能缺少 Flow Simulation 许可证）");
 
-            obj = app.GetAddInObject(ClsidFloWorksApp.ToString("B").ToUpperInvariant())
-                  ?? app.GetAddInObject(ProgIdFloWorksApp);
+            bool freshlyLoaded = rc == 0;
+            try { obj = app.GetAddInObject(ClsidFloWorksApp.ToString("B").ToUpperInvariant()); } catch { }
+            if (obj is null)
+            {
+                try { obj = app.GetAddInObject(ProgIdFloWorksApp); } catch { }
+            }
             if (obj is not null)
             {
-                if (Marshal.IsComObject(obj)) rcws.Add(obj);
-                return (obj, false, null);
+                TrackRcw(rcws, obj);
+                return new FlowAddInAcquireResult(obj, FreshlyLoaded: freshlyLoaded, LoadRejected: false, LoadSucceeded: true, Error: null);
             }
 
-            return (null, true, "LoadAddIn 后 GetAddInObject(FloWorks.App) 仍返回 null");
+            return new FlowAddInAcquireResult(null, FreshlyLoaded: freshlyLoaded, LoadRejected: true, LoadSucceeded: true,
+                Error: "LoadAddIn 后 GetAddInObject(FloWorks.App) 仍返回 null");
         }
         catch (Exception ex)
         {
-            return (null, true, $"加载 Flow Simulation 插件异常：{ex.Message}");
+            return new FlowAddInAcquireResult(null, FreshlyLoaded: false, LoadRejected: true, LoadSucceeded: false,
+                Error: $"加载 Flow Simulation 插件异常：{ex.Message}");
         }
     }
 
-    private static bool TryAttachNikBaseApi(
+    private static bool TryEnsureAndAttachNikBaseApi(
         ISldWorks app,
         int swPid,
         List<object> rcws,
@@ -1380,53 +1436,101 @@ internal static partial class FlowNativeComBridge
         out object? interactiveApp,
         out string? error)
     {
+        object? localNik = null;
+        bool localLoaded = false;
+        var fwDll = ResolveFw03DllPath(app);
+        var result = AcquireAndAttachWithRetry(
+            () => TryAcquireFlowAddIn(app, swPid, fwDll, allowLoad: true, rcws),
+            () => TryInitNikBaseApi(rcws, out localNik, out localLoaded),
+            () => TryAttachRunningObjectOnce(localNik!, swPid, rcws));
+
+        nikBase = localNik;
+        loaded = localLoaded;
+        interactiveApp = result.InteractiveApp;
+        error = result.Error;
+        if (!result.Success && result.AttachAttempts > 0 && IsComAutomationCommandLine(TryGetProcessCommandLine(swPid)))
+            error = CombineDiagnostics(BuildAutomationModeDiagnostic(swPid), error);
+        return result.Success;
+    }
+
+    private static bool TryAttachNikBaseApi(
+        int swPid,
+        List<object> rcws,
+        int maxAttachAttempts,
+        int retryDelayMs,
+        out object? nikBase,
+        out bool loaded,
+        out object? interactiveApp,
+        out string? error)
+    {
+        object? localNik = null;
+        bool localLoaded = false;
+        var result = AcquireAndAttachWithRetry(
+            () => new FlowAddInAcquireResult(null, FreshlyLoaded: false, LoadRejected: false, LoadSucceeded: true, Error: null),
+            () => TryInitNikBaseApi(rcws, out localNik, out localLoaded),
+            () => TryAttachRunningObjectOnce(localNik!, swPid, rcws),
+            freshlyLoadedMaxAttempts: maxAttachAttempts,
+            existingAddInMaxAttempts: maxAttachAttempts,
+            retryDelayMs: retryDelayMs);
+
+        nikBase = localNik;
+        loaded = localLoaded;
+        interactiveApp = result.InteractiveApp;
+        error = result.Error;
+        return result.Success;
+    }
+
+    private static (bool Ready, string? Error) TryInitNikBaseApi(
+        List<object> rcws,
+        out object? nikBase,
+        out bool loaded)
+    {
         nikBase = null;
         loaded = false;
-        interactiveApp = null;
-        error = null;
-
         try
         {
             var comType = Type.GetTypeFromProgID(ProgIdNikBaseApi) ?? Type.GetTypeFromCLSID(ClsidBaseApiObject);
             if (comType is null)
-            {
-                error = "未注册 NIKCommonApi2.BaseApiObject COM 组件";
-                return false;
-            }
+                return (false, "未注册 NIKCommonApi2.BaseApiObject COM 组件");
 
             nikBase = Activator.CreateInstance(comType);
             if (nikBase is null)
-            {
-                error = "无法实例化 NIKCommonApi2.BaseApiObject";
-                return false;
-            }
-            if (Marshal.IsComObject(nikBase)) rcws.Add(nikBase);
+                return (false, "无法实例化 NIKCommonApi2.BaseApiObject");
+
+            TrackRcw(rcws, nikBase);
 
             var year = SwCompatibility.Profile.Year.ToString(CultureInfo.InvariantCulture);
-            bool apiLoaded = TryInvoke(nikBase, "LoadProductAPI2", rcws, "Flow Simulation", year) is true;
-            loaded = apiLoaded;
-            if (!apiLoaded)
-            {
-                error = $"NIKCommonApi2.LoadProductAPI2('Flow Simulation', '{year}') 返回 false";
-                return false;
-            }
+            var apiLoadedObj = InvokeCom(nikBase, "LoadProductAPI2", rcws, "Flow Simulation", year);
+            loaded = apiLoadedObj is true;
+            if (!loaded)
+                return (false, $"NIKCommonApi2.LoadProductAPI2('Flow Simulation', '{year}') 返回 {apiLoadedObj ?? "false"}");
 
-            interactiveApp = swPid > 0
-                ? TryInvoke(nikBase, "Attach2RunningObject2", rcws, swPid)
-                : null;
-
-            if (interactiveApp is null)
-            {
-                error = "NIKCommonApi2.Attach2RunningObject 未能附加到正在运行的 Flow Simulation 会话";
-                return false;
-            }
-
-            return true;
+            return (true, null);
         }
         catch (Exception ex)
         {
-            error = $"NIKCommonApi2 调用失败：{ex.Message}";
-            return false;
+            return (false, $"NIKCommonApi2 调用失败：{ex.Message}");
+        }
+    }
+
+    private static FlowAttachAttemptResult TryAttachRunningObjectOnce(object nikBase, int swPid, List<object> rcws)
+    {
+        if (swPid <= 0)
+            return new FlowAttachAttemptResult(false, Fatal: true, null, $"无效的 SOLIDWORKS 进程号 {swPid}");
+
+        try
+        {
+            var interactiveApp = InvokeCom(nikBase, "Attach2RunningObject2", rcws, swPid);
+            if (interactiveApp is not null)
+                return new FlowAttachAttemptResult(true, Fatal: false, interactiveApp, null);
+
+            return new FlowAttachAttemptResult(false, Fatal: false, null,
+                "NIKCommonApi2.Attach2RunningObject 未能附加到正在运行的 Flow Simulation 会话");
+        }
+        catch (Exception ex)
+        {
+            return new FlowAttachAttemptResult(false, Fatal: false, null,
+                $"NIKCommonApi2.Attach2RunningObject2({swPid}) 异常：{ex.Message}");
         }
     }
 
@@ -1438,7 +1542,7 @@ internal static partial class FlowNativeComBridge
             if (launcherType is null) return "未注册 EFDLauncher";
             var launcher = Activator.CreateInstance(launcherType);
             if (launcher is null) return "EFDLauncher 实例化失败";
-            if (Marshal.IsComObject(launcher)) rcws.Add(launcher);
+            TrackRcw(rcws, launcher);
             return "EFDLauncher COM 类已响应（但缺少活动 Flow Simulation 会话）";
         }
         catch (Exception ex)
@@ -1452,17 +1556,18 @@ internal static partial class FlowNativeComBridge
         var list = new List<object>();
         var goalsColl = TryInvoke(resultHandler, "GetGoalsCalculationResults2", rcws);
         var goalsEnum = goalsColl is null ? null : TryInvoke(goalsColl, "GetGoalsEnum", rcws);
+        goalsEnum ??= TryInvoke(resultHandler, "GetGoalsCalculationResults", rcws);
         if (goalsEnum is null) return list.ToArray();
 
         TryVoid(goalsEnum, "Reset");
-        while (true)
+        for (int i = 0; i < 4096; i++)
         {
             var g = TryInvoke(goalsEnum, "Next", rcws);
             if (g is null) break;
 
             var name = TryInvoke(g, "GetGoalName", rcws) as string ?? "Goal";
             var valObj = TryInvoke(g, "GetLastCalculatedValue", rcws);
-            double? val = valObj is IConvertible c ? c.ToDouble(CultureInfo.InvariantCulture) : null;
+            double? val = TryToFiniteDouble(valObj);
             list.Add(new { name, value = val, converged = (bool?)null });
         }
 
@@ -1471,14 +1576,29 @@ internal static partial class FlowNativeComBridge
 
     private static (double Min, double Max)? TryGetParameterMinMax(object resultHandler, int paramId)
     {
+        if (TryInvokeOutMinMax(resultHandler, "GetParameterMinMax", paramId, double.NaN) is { } direct)
+            return direct;
+        if (TryInvokeOutMinMax(resultHandler, "GetParameterMinMax3", paramId, null) is { } variant)
+            return variant;
+
+        var minVal = TryToFiniteDouble(TryInvokeScalar(resultHandler, "GetParameterMin", paramId));
+        var maxVal = TryToFiniteDouble(TryInvokeScalar(resultHandler, "GetParameterMax", paramId));
+        return minVal.HasValue && maxVal.HasValue && minVal.Value <= maxVal.Value
+            ? (minVal.Value, maxVal.Value)
+            : null;
+    }
+
+    private static (double Min, double Max)? TryInvokeOutMinMax(
+        object resultHandler, string method, int paramId, object? initialValue)
+    {
         try
         {
-            var args = new object[] { paramId, 0.0, 0.0 };
+            var args = new object?[] { paramId, initialValue, initialValue };
             var mod = new ParameterModifier(3);
             mod[1] = true;
             mod[2] = true;
             var res = resultHandler.GetType().InvokeMember(
-                "GetParameterMinMax",
+                method,
                 BindingFlags.InvokeMethod,
                 null,
                 resultHandler,
@@ -1488,9 +1608,9 @@ internal static partial class FlowNativeComBridge
                 null);
 
             if (res is bool b && !b) return null;
-            double minV = Convert.ToDouble(args[1], CultureInfo.InvariantCulture);
-            double maxV = Convert.ToDouble(args[2], CultureInfo.InvariantCulture);
-            return double.IsFinite(minV) && double.IsFinite(maxV) && minV <= maxV ? (minV, maxV) : null;
+            var minV = TryToFiniteDouble(args[1]);
+            var maxV = TryToFiniteDouble(args[2]);
+            return minV.HasValue && maxV.HasValue && minV.Value <= maxV.Value ? (minV.Value, maxV.Value) : null;
         }
         catch
         {
@@ -1498,19 +1618,65 @@ internal static partial class FlowNativeComBridge
         }
     }
 
-    private static object? TryInvoke(object target, string method, List<object> rcws, params object[] args)
+    private static object? TryInvokeScalar(object target, string method, params object[] args)
     {
         try
         {
-            var res = target.GetType().InvokeMember(
+            return target.GetType().InvokeMember(
                 method,
                 BindingFlags.InvokeMethod | BindingFlags.GetProperty,
                 null,
                 target,
                 args,
                 CultureInfo.InvariantCulture);
-            if (res is not null && Marshal.IsComObject(res) && !rcws.Contains(res))
-                rcws.Add(res);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void TrackRcw(List<object> rcws, object? obj)
+    {
+        if (obj is null || !Marshal.IsComObject(obj))
+            return;
+        for (int i = 0; i < rcws.Count; i++)
+        {
+            if (ReferenceEquals(rcws[i], obj))
+                return;
+        }
+        rcws.Add(obj);
+    }
+
+    private static object? InvokeComRaw(object target, string method, params object[] args) =>
+        target.GetType().InvokeMember(
+            method,
+            BindingFlags.InvokeMethod | BindingFlags.GetProperty,
+            null,
+            target,
+            args,
+            CultureInfo.InvariantCulture);
+
+    private static object? InvokeCom(object target, string method, List<object> rcws, params object[] args)
+    {
+        try
+        {
+            var res = InvokeComRaw(target, method, args);
+            TrackRcw(rcws, res);
+            return res;
+        }
+        catch (TargetInvocationException ex) when (ex.InnerException is not null)
+        {
+            throw ex.InnerException;
+        }
+    }
+
+    private static object? TryInvoke(object target, string method, List<object> rcws, params object[] args)
+    {
+        try
+        {
+            var res = InvokeComRaw(target, method, args);
+            TrackRcw(rcws, res);
             return res;
         }
         catch
@@ -1572,18 +1738,37 @@ internal static partial class FlowNativeComBridge
             TryVoid(efdApp, "ResetSilent");
         if (resultHandler is not null)
             TryVoid(resultHandler, "UnloadResults");
-        if (nikBase is not null && nikLoaded)
-            TryVoid(nikBase, "UnloadProductAPI");
 
         bool releasedAny = false;
         for (var i = rcws.Count - 1; i >= 0; i--)
         {
             var obj = rcws[i];
+            if (nikBase is not null && ReferenceEquals(obj, nikBase))
+                continue;
             try
             {
                 if (Marshal.IsComObject(obj))
                 {
                     Marshal.ReleaseComObject(obj);
+                    releasedAny = true;
+                }
+            }
+            catch
+            {
+                // 忽略已断开或跨线程 RCW 释放错误
+            }
+        }
+
+        if (nikBase is not null && nikLoaded)
+            TryVoid(nikBase, "UnloadProductAPI");
+
+        if (nikBase is not null)
+        {
+            try
+            {
+                if (Marshal.IsComObject(nikBase))
+                {
+                    Marshal.ReleaseComObject(nikBase);
                     releasedAny = true;
                 }
             }

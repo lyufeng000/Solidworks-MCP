@@ -58,6 +58,7 @@ sw inspect undercut --document <doc> --evaluate-candidate-directions true
 ### 2.3 Flow Simulation CFD（全 SI 单位！）
 
 > **单位与路径隔离注意**：`flow` / `flow-setup` / `flow-run` 全程采用 **SI 单位**（`m`、`Pa`、`K`、`kg/s`、`m/s`、`W/(m²·K)`），并严格隔离**内置会话估算**与**原生工程操作**；会话配置不会同步到原生工程。
+> **原生 Flow 运行前提**：原生路径（`native_read` / `native_sync` / `--native-existing-project true`）在常规启动的 `SLDWORKS.exe` 下会自动加载 `FW03.dll`；若连接到 COM 嵌入模式（`-Embedding` / `/Automation`）启动的实例且未加载插件，服务会主动拦截动态加载以防 `FW03.dll` 崩溃，请改连常规启动的 SW。`native_read` 中不可读的初始条件会披露在 `unavailableParameters`，`native_sync` 显式写入不可用字段时会原子报错拒绝。
 
 | 命令 | 作用 | 引擎与边界 |
 |---|---|---|

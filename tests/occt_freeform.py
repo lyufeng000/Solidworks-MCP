@@ -1,10 +1,9 @@
 """独立 STEP 验证；保留原始 BRepBndLib 包围盒，另由真实低次曲线求极值。"""
 import argparse,json,math
 from pathlib import Path
-from occt_precision import inspect,STEPControl_Reader
+from occt_precision import inspect,STEPControl_Reader,ocp_face,ocp_edge
 from OCP.TopAbs import TopAbs_EDGE,TopAbs_FACE
 from OCP.TopExp import TopExp_Explorer
-from OCP.TopoDS import TopoDS
 from OCP.BRepAdaptor import BRepAdaptor_Curve,BRepAdaptor_Surface
 from OCP.GeomAbs import GeomAbs_Line,GeomAbs_Circle,GeomAbs_Plane,GeomAbs_Cylinder,GeomAbs_BSplineCurve,GeomAbs_BSplineSurface
 from OCP.GeomConvert import GeomConvert_BSplineCurveToBezierCurve
@@ -12,7 +11,7 @@ from OCP.GeomConvert import GeomConvert_BSplineCurveToBezierCurve
 def polynomial_box(shape):
     faces=TopExp_Explorer(shape,TopAbs_FACE)
     while faces.More():
-        face=TopoDS.Face_s(faces.Current());sf=BRepAdaptor_Surface(face);faces.Next()
+        face=ocp_face(faces.Current());sf=BRepAdaptor_Surface(face);faces.Next()
         if sf.GetType()==GeomAbs_BSplineSurface:
             b=sf.BSpline()
             if b.IsURational() or b.IsVRational() or max(b.UDegree(),b.VDegree())>3:return None
@@ -25,7 +24,7 @@ def polynomial_box(shape):
         elif sf.GetType()==GeomAbs_Cylinder:
             around=[];es=TopExp_Explorer(face,TopAbs_EDGE)
             while es.More():
-                edge=BRepAdaptor_Curve(TopoDS.Edge_s(es.Current()));es.Next()
+                edge=BRepAdaptor_Curve(ocp_edge(es.Current()));es.Next()
                 if edge.GetType()==GeomAbs_Circle:around.append(edge.Circle().Location())
                 elif edge.GetType()!=GeomAbs_Line or abs(abs(edge.Line().Direction().Dot(sf.Cylinder().Axis().Direction()))-1)>1e-12:return None
             if not any(a.Distance(b)>1e-10 for a in around for b in around):return None
@@ -35,7 +34,7 @@ def polynomial_box(shape):
         for k in range(3):values[k].append(p.Coord(k+1))
     edges=TopExp_Explorer(shape,TopAbs_EDGE)
     while edges.More():
-        curve=BRepAdaptor_Curve(TopoDS.Edge_s(edges.Current()));edges.Next();lo,hi=curve.FirstParameter(),curve.LastParameter()
+        curve=BRepAdaptor_Curve(ocp_edge(edges.Current()));edges.Next();lo,hi=curve.FirstParameter(),curve.LastParameter()
         add(curve.Value(lo));add(curve.Value(hi))
         if curve.GetType()==GeomAbs_Line:continue
         if curve.GetType()==GeomAbs_Circle:
@@ -73,7 +72,7 @@ def boundary(shape,p):
     if p['kind'] not in ['spline','twist']:return None
     faces=TopExp_Explorer(shape,TopAbs_FACE);maximum=0.;samples=0;count=0
     while faces.More():
-        sf=BRepAdaptor_Surface(TopoDS.Face_s(faces.Current()));faces.Next()
+        sf=BRepAdaptor_Surface(ocp_face(faces.Current()));faces.Next()
         if sf.GetType()!=GeomAbs_BSplineSurface:continue
         count+=1
         u0,u1,v0,v1=sf.FirstUParameter(),sf.LastUParameter(),sf.FirstVParameter(),sf.LastVParameter()

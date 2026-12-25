@@ -24,6 +24,8 @@
 | 零干涉但 complete=false | 存在未解析的有效组件，应解析模型后重测；同时核对抑制范围 |
 | 视图为空或输出失败 | SW 图形窗口应可用，检查图形驱动/远程会话；数值建模成功并不保证图形截图可用 |
 | 操作超时/应用忙 | 检查是否有对话框、长重建或许可证等待；操作结果未知时先查询，不重复写入 |
+| Flow 原生路径提示 COM `-Embedding` / `/Automation` 拦截 | COM 激活拉起的 SW 实例（含打开文档后原地改写的 `  Embedding`）不支持 `FW03.dll` 注册原生 ROT 且动态加载可能触发 `0xC0000005` 崩溃；以常规方式启动 `SLDWORKS.exe` 后重新连接即可 |
+| `sw_flow` 的 `native_read` / `native_sync` 出现 `unavailableParameters` | 个别全局初始条件（如 `solidTemperatureK`，`type=94` / `status=4`）在当前工程下不可读，会自动披露于 `unavailableParameters`；其余可读字段正常同步，显式写入不可用字段会被原子拒绝 |
 
 ## 版本与部署
 
@@ -60,4 +62,4 @@ SW 设置、模板和插件可能影响建模行为。服务暂时关闭“创�
 
 ## 切换装配时等待重建提示
 
-1.0.0 已移除激活时的 `swUserDecision`，改为明确延后重建。其他调用等待时可用独立 `sw_session_status` 检查对话框，实际处理交给 UI 工具。详见 [弹窗实测与查询策略](session-monitoring.md)。
+1.0.0 已移除激活时的 `swUserDecision`，改为明确延后重建。其他调用等待时可用独立 `sw_session_status` 检查对话框，实际处理交给 UI 工具。`sw_session_status` 会区分真正阻塞主窗口/所属窗口的模态弹窗（`blockingDialogCount`、`potentiallyBlocked=true`）与非模态信息/介绍窗（`nonBlockingDialogCount`，如 Sustainability 首次加载时的 `blockedOwner=false` 介绍窗）。详见 [弹窗实测与查询策略](session-monitoring.md)。

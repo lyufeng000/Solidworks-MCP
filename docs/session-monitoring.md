@@ -6,13 +6,18 @@
 |---|---|
 | `processAlive` | 已连接的进程当前是否存在 |
 | `comOperationRunning` / `operationElapsedMs` | 本服务是否正在执行 COM 操作，以及已用时间 |
-| `potentiallyBlocked` / `dialogCount` | 检测到可见对话框或禁用其所属窗口的弹出窗口；这是阻塞迹象，不等同于进程崩溃 |
-| `windows` | 窗口标题、类别、启用状态和可读取的标准提示文字/按钮 |
+| `potentiallyBlocked` | 检测到真正阻塞主窗口或所属窗口的模态弹窗（`blockedOwner=true`、无主对话窗伴随主窗口被禁用、或顶层带标题主窗口被禁用）；非模态信息/介绍窗不会触发此标记，不等同于进程崩溃 |
+| `dialogCount` / `blockingDialogCount` / `nonBlockingDialogCount` | 可见对话窗总数，以及拆分的阻塞模态弹窗数与非阻塞非模态窗数（`dialogCount == blockingDialogCount + nonBlockingDialogCount`） |
+| `isHung` | 窗口是否暂未响应消息循环（长时间重型计算或 FEA 求解期间可能短暂为 `true`，不等同于弹窗阻塞） |
+| `windows` | 窗口句柄、标题、类别、启用状态、`dialog`、`blockedOwner`、`blocking` 标记和可读取的标准提示文字/按钮 |
+| `allProcesses` | 本机所有运行中 SW 实例列表，含主窗口标题、前台标记、Z-order 及各实例弹窗计数 |
 | `textTruncated` | 达到文字数量或读取时间预算 |
 
 不读取编辑框或密码框。自定义绘制的提示正文可能无法提取；Agent 应用 UI 工具确认实际内容。没有发现窗口也不能证明操作一定正常，例如进程挂起而未显示对话框。
 
-验收客户端 `tests/mcp_client.py` 在调用等待三秒后开始独立查询，每三秒轮询一次，检测到弹窗时输出 `modalDetected`，并把记录写入当前套件的 `session-monitor.json`。查询不延长原请求的绝对超时，也不发起第二次写操作。其他 MCP 客户端需自行采用同样的查询策略；服务本身不会未经请求持续监控桌面。
+验收客户端 `tests/mcp_client.py` 在调用等待三秒后开始独立查询，每三秒轮询一次，检测到阻塞弹窗（`potentiallyBlocked=true`）时输出 `modalDetected`，并把每次采样记录写入当前套件的 `session-monitor.json`。查询不延长原请求的绝对超时，也不发起第二次写操作。其他 MCP 客户端需自行采用同样的查询策略；服务本身不会未经请求持续监控桌面。
+
+汇总脚本 `scripts/collect-verification.py` 按窗口阻塞证据对 `session-monitor.json` 分类：仅将真正阻塞主窗口或所属窗口的模态弹窗计入 `sessionObservation.unexpectedDialogObservations` 与 `dialogs` 并阻断 `fullAcceptancePassed`；非模态提示/介绍窗（例如首次调用 `sw_sustainability` 时短暂出现的 `blockedOwner=false` 且主窗口仍启用的介绍窗）透明记录于 `sessionObservation.nonBlockingDialogObservations` 与 `nonBlockingDialogs`，不触发发布审计误报。对缺少窗口清单或无法证明非阻塞的旧版 `potentiallyBlocked=true` 样本，脚本按 fail-closed 原则继续判为阻塞，避免漏报真实模态弹窗。
 
 ## 装配体重建询问的修复
 

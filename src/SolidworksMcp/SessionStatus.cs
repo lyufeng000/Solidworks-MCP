@@ -6,11 +6,23 @@ namespace SolidworksMcp;
 
 public sealed partial class SwWorker
 {
+    internal sealed record ObservedWindow(
+        nint Handle,
+        string Title,
+        string WindowClass,
+        bool Enabled,
+        bool Dialog,
+        bool BlockedOwner,
+        nint Owner,
+        IReadOnlyList<string> Text);
+
     internal sealed record SwProcessWindowInfo(
         int ProcessId,
         string MainWindowTitle,
         int VisibleWindowCount,
         int DialogCount,
+        int BlockingDialogCount,
+        int NonBlockingDialogCount,
         bool PotentiallyBlocked,
         bool IsHung,
         bool TextTruncated,
@@ -22,12 +34,64 @@ public sealed partial class SwWorker
     {
         public string MainWindowTitle = "";
         public int VisibleWindowCount;
-        public int DialogCount;
         public bool IsHung;
         public bool TextTruncated;
         public int BestZOrder = int.MaxValue;
         public bool IsForeground;
-        public readonly List<object> Windows = new();
+        public readonly List<ObservedWindow> ObservedWindows = new();
+    }
+
+    internal static SwProcessWindowInfo SummarizeProcessWindows(
+        int processId,
+        string mainWindowTitle,
+        int visibleWindowCount,
+        bool isHung,
+        bool textTruncated,
+        int bestZOrder,
+        bool isForeground,
+        IReadOnlyList<ObservedWindow> observed)
+    {
+        bool hasDisabledMainWindow = observed.Any(w =>
+            !(w.Dialog || w.BlockedOwner) && !w.Enabled && w.Owner == 0 && !string.IsNullOrWhiteSpace(w.Title));
+
+        int dialogCount = 0;
+        int blockingDialogCount = 0;
+        var windows = new List<object>(observed.Count);
+        foreach (var w in observed)
+        {
+            bool isDialog = w.Dialog || w.BlockedOwner;
+            bool blocking = w.BlockedOwner || (isDialog && w.Owner == 0 && hasDisabledMainWindow);
+            if (isDialog) dialogCount++;
+            if (blocking) blockingDialogCount++;
+            windows.Add(new
+            {
+                handle = $"0x{w.Handle:X}",
+                title = w.Title,
+                windowClass = w.WindowClass,
+                enabled = w.Enabled,
+                dialog = isDialog,
+                blockedOwner = w.BlockedOwner,
+                blocking,
+                text = w.Text
+            });
+        }
+
+        int nonBlockingDialogCount = dialogCount - blockingDialogCount;
+        bool potentiallyBlocked = blockingDialogCount > 0 || hasDisabledMainWindow;
+
+        return new SwProcessWindowInfo(
+            processId,
+            mainWindowTitle,
+            visibleWindowCount,
+            dialogCount,
+            blockingDialogCount,
+            nonBlockingDialogCount,
+            potentiallyBlocked,
+            isHung,
+            textTruncated,
+            bestZOrder,
+            isForeground,
+            windows);
     }
 
     internal static Dictionary<int, SwProcessWindowInfo> InspectSwProcesses(int connectedPid)
@@ -70,15 +134,15 @@ public sealed partial class SwWorker
 
             var cls = new StringBuilder(256); GetClassName(h, cls, cls.Capacity);
             var title = new StringBuilder(1024); GetWindowText(h, title, title.Capacity);
+            string clsStr = cls.ToString();
             string titleStr = title.ToString();
             nint owner = GetWindow(h, 4);
             bool blockedOwner = owner != 0 && !IsWindowEnabled(owner);
-            bool dialog = cls.ToString() == "#32770" || blockedOwner;
+            bool dialog = clsStr == "#32770" || blockedOwner;
 
             var text = new List<string>();
             if (dialog)
             {
-                bucket.DialogCount++;
                 EnumChildWindows(h, (child, unusedChild) =>
                 {
                     if (budget.ElapsedMilliseconds >= 500 || text.Count >= 32) { bucket.TextTruncated = true; return false; }
@@ -100,23 +164,29 @@ public sealed partial class SwWorker
             if (!dialog && !string.IsNullOrWhiteSpace(titleStr) && titleStr.Length > bucket.MainWindowTitle.Length)
                 bucket.MainWindowTitle = titleStr;
 
-            bucket.Windows.Add(new { handle = $"0x{h:X}", title = titleStr, windowClass = cls.ToString(), enabled = IsWindowEnabled(h), dialog, blockedOwner, text });
+            bucket.ObservedWindows.Add(new ObservedWindow(
+                h,
+                titleStr,
+                clsStr,
+                IsWindowEnabled(h),
+                dialog,
+                blockedOwner,
+                owner,
+                text));
             return true;
         }, 0);
 
         return buckets.ToDictionary(
             kv => kv.Key,
-            kv => new SwProcessWindowInfo(
+            kv => SummarizeProcessWindows(
                 kv.Key,
                 kv.Value.MainWindowTitle,
                 kv.Value.VisibleWindowCount,
-                kv.Value.DialogCount,
-                kv.Value.DialogCount > 0,
                 kv.Value.IsHung,
                 kv.Value.TextTruncated,
                 kv.Value.BestZOrder,
                 kv.Value.IsForeground,
-                kv.Value.Windows));
+                kv.Value.ObservedWindows));
     }
 
     // 此观察通道不能访问任何 COM 对象；模态窗口可能正阻塞 STA。
@@ -139,6 +209,8 @@ public sealed partial class SwWorker
                 mainWindowTitle = p.MainWindowTitle,
                 visibleWindowCount = p.VisibleWindowCount,
                 dialogCount = p.DialogCount,
+                blockingDialogCount = p.BlockingDialogCount,
+                nonBlockingDialogCount = p.NonBlockingDialogCount,
                 potentiallyBlocked = p.PotentiallyBlocked,
                 isHung = p.IsHung,
                 isForeground = p.IsForeground,
@@ -157,6 +229,8 @@ public sealed partial class SwWorker
             potentiallyBlocked = current?.PotentiallyBlocked ?? false,
             isHung = current?.IsHung ?? false,
             dialogCount = current?.DialogCount ?? 0,
+            blockingDialogCount = current?.BlockingDialogCount ?? 0,
+            nonBlockingDialogCount = current?.NonBlockingDialogCount ?? 0,
             textTruncated = current?.TextTruncated ?? false,
             windows = current?.Windows ?? Array.Empty<object>(),
             allProcesses,

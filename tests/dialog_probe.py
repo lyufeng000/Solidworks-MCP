@@ -18,11 +18,12 @@ def main():
             s.api(s.connection['application']['ref'],'ISldWorks','ActivateDoc3','session',Name=title,UseUserPreferences=False,Option=0)
             events=[e for e in s.c.monitor_events if e['status'].get('potentiallyBlocked')]
             s.check('COM 阻塞期间捕获真实重建提示',bool(events),events)
+            s.check('真实重建提示表现为阻塞模态弹窗',any(e['status'].get('blockingDialogCount',0)>0 or any(w.get('blockedOwner') for w in e['status'].get('windows',[])) for e in events),events)
             s.check('状态查询与被阻塞调用并行',any(e['status']['comOperationRunning'] for e in events))
         s.active(d);s.c.tool('sw_dimension_set',document=d,name=dim['localName'],value=23.98)
         start=time.monotonic();activated=s.active(a);elapsed=time.monotonic()-start
         status=s.c.tool('sw_session_status')
-        s.check('新激活策略不询问用户',activated['rebuildPolicy']=='deferred_to_validation' and not status['potentiallyBlocked'],dict(elapsedSeconds=elapsed,activation=activated,status=status))
+        s.check('新激活策略不询问用户',activated['rebuildPolicy']=='deferred_to_validation' and not status['potentiallyBlocked'] and status.get('blockingDialogCount',0)==0,dict(elapsedSeconds=elapsed,activation=activated,status=status))
         v=s.c.tool('sw_validate',document=a)
         s.check('延后重建后装配仍完整约束',v['rebuild'] and v['assembly']['allActiveComponentsConstrained'])
         s.close(a);s.close(d)

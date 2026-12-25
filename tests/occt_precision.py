@@ -14,24 +14,77 @@ from OCP.TopExp import TopExp_Explorer
 from OCP.TopAbs import TopAbs_SOLID
 from OCP.Bnd import Bnd_Box
 from OCP.BRepBndLib import BRepBndLib
+from OCP.TopoDS import TopoDS
+
+
+def _ocp_static(cls,name):
+    """兼容 OCP 7.9.x (*_s 静态方法) 与 OCP 8.x (移除部分 *_s 后缀)。"""
+    fn=getattr(cls,name+'_s',None)
+    return fn if fn is not None else getattr(cls,name)
+
+
+def ocp_face(shape):
+    return _ocp_static(TopoDS,'Face')(shape)
+
+
+def ocp_edge(shape):
+    return _ocp_static(TopoDS,'Edge')(shape)
+
+
+def ocp_box_bounds(box):
+    """兼容 OCP 7.9.x (Bnd_Box.Get) 与 OCP 8.0.x (Get 重载 Bnd_Box::Limits 未注册)。"""
+    try:
+        return list(box.Get())
+    except TypeError:
+        lo,hi=box.CornerMin(),box.CornerMax()
+        return [lo.X(),lo.Y(),lo.Z(),hi.X(),hi.Y(),hi.Z()]
+
+
+def ocp_indexed_data_map_shape_list():
+    try:
+        from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+        return TopTools_IndexedDataMapOfShapeListOfShape()
+    except ImportError:
+        from OCP.collections import IndexedDataMap_TopoDS_Shape_List_TopoDS_Shape_TopTools_ShapeMapHasher
+        return IndexedDataMap_TopoDS_Shape_List_TopoDS_Shape_TopTools_ShapeMapHasher()
+
+
+def ocp_indexed_map_shape():
+    try:
+        from OCP.TopTools import TopTools_IndexedMapOfShape
+        return TopTools_IndexedMapOfShape()
+    except ImportError:
+        from OCP.collections import IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher
+        return IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher()
+
+
+def detect_ocp_distribution():
+    for dist_name in ('cadquery-ocp-novtk','cadquery-ocp','OCP'):
+        try:return dist_name,importlib.metadata.version(dist_name)
+        except importlib.metadata.PackageNotFoundError:continue
+    for dist in importlib.metadata.distributions():
+        name=(dist.metadata.get('Name') or '') if dist.metadata else ''
+        if 'ocp' in name.lower():return name,dist.version
+    import OCP
+    return 'OCP',getattr(OCP,'__version__','unknown')
 
 
 def analytic_boundary_box(shape):
     """受限平面/圆柱边界的凸包上界与真实点下界，不改变验收容差。"""
     import math
     from OCP.TopAbs import TopAbs_FACE,TopAbs_EDGE
-    from OCP.TopoDS import TopoDS
     from OCP.BRepAdaptor import BRepAdaptor_Surface,BRepAdaptor_Curve
     from OCP.GeomAbs import GeomAbs_Plane,GeomAbs_Cylinder,GeomAbs_Line,GeomAbs_Circle,GeomAbs_Ellipse,GeomAbs_BSplineCurve
     from OCP.BndLib import BndLib_Add3dCurve
+    add_3d_curve=_ocp_static(BndLib_Add3dCurve,'Add')
     faces=TopExp_Explorer(shape,TopAbs_FACE)
     while faces.More():
-        face=TopoDS.Face_s(faces.Current());surface=BRepAdaptor_Surface(face)
+        face=ocp_face(faces.Current());surface=BRepAdaptor_Surface(face)
         if surface.GetType()==GeomAbs_Cylinder:
             # 圆弧端边与平行轴线的直边限定柱面；包含周期面细分后的矩形片。
             circles=[];edges=TopExp_Explorer(face,TopAbs_EDGE)
             while edges.More():
-                curve=BRepAdaptor_Curve(TopoDS.Edge_s(edges.Current()))
+                curve=BRepAdaptor_Curve(ocp_edge(edges.Current()))
                 if curve.GetType()==GeomAbs_Circle:
                     circles.append(curve.Circle().Location())
                 elif curve.GetType()==GeomAbs_Line:
@@ -43,10 +96,10 @@ def analytic_boundary_box(shape):
         faces.Next()
     result=Bnd_Box();witness=Bnd_Box();edges=TopExp_Explorer(shape,TopAbs_EDGE)
     while edges.More():
-        curve=BRepAdaptor_Curve(TopoDS.Edge_s(edges.Current()))
+        curve=BRepAdaptor_Curve(ocp_edge(edges.Current()))
         kind=curve.GetType()
         if kind not in (GeomAbs_Line,GeomAbs_Circle,GeomAbs_Ellipse,GeomAbs_BSplineCurve):return None
-        BndLib_Add3dCurve.Add_s(curve,0.,result)
+        add_3d_curve(curve,0.,result)
         lo,hi=curve.FirstParameter(),curve.LastParameter();params=[lo,hi]
         if kind in (GeomAbs_Circle,GeomAbs_Ellipse):
             conic=curve.Circle() if kind==GeomAbs_Circle else curve.Ellipse()
@@ -62,7 +115,7 @@ def analytic_boundary_box(shape):
         for t in params:witness.Add(curve.Value(t))
         edges.Next()
     # 控制凸包给上界、真实曲线点给下界，夹逼不到 1e-10 mm 就不用此通道。
-    bound=list(result.Get());seen=list(witness.Get())
+    bound=ocp_box_bounds(result);seen=ocp_box_bounds(witness)
     return {'bound':bound,'witness':seen} if all(abs(a-b)<=1e-10 for a,b in zip(bound,seen)) else None
 
 
@@ -83,7 +136,7 @@ def independent_reference(expected):
     shape=Cut(shape,Box(gp_Pnt(8,-2,70),4,4,30).Shape()).Shape()
     shape=Cut(shape,Cylinder(gp_Ax2(gp_Pnt(-13,0,50),gp_Dir(1,0,0)),2,26).Shape()).Shape()
     props=GProp_GProps()
-    estimated=BRepGProp.VolumePropertiesGK_s(shape,props,1e-12,True,True)
+    estimated=_ocp_static(BRepGProp,'VolumePropertiesGK')(shape,props,1e-12,True,True)
     return {'volumeMm3':props.Mass(),'expectedMm3':expected,'absoluteErrorMm3':abs(props.Mass()-expected),
         'estimatedRelativeIntegrationError':estimated,
         'passed':BRepCheck_Analyzer(shape).IsValid() and abs(props.Mass()-expected)<=1e-4}
@@ -91,7 +144,7 @@ def independent_reference(expected):
 
 def inspect(path,expected):
     reader=STEPControl_Reader()
-    Interface_Static.SetCVal_s('xstep.cascade.unit','MM')
+    _ocp_static(Interface_Static,'SetCVal')('xstep.cascade.unit','MM')
     assert reader.ReadFile(str(path))==IFSelect_RetDone
     assert reader.TransferRoots()>0
     shape=reader.OneShape()
@@ -99,15 +152,16 @@ def inspect(path,expected):
     while exp.More(): solids+=1;exp.Next()
     valid=BRepCheck_Analyzer(shape).IsValid()
     gauss=GProp_GProps(); kronrod=GProp_GProps()
-    e1=BRepGProp.VolumeProperties_s(shape,gauss,1e-12,True,False)
-    e2=BRepGProp.VolumePropertiesGK_s(shape,kronrod,1e-12,True,True)
-    box=Bnd_Box();BRepBndLib.AddOptimal_s(shape,box,False,False)
+    e1=_ocp_static(BRepGProp,'VolumeProperties')(shape,gauss,1e-12,True,False)
+    e2=_ocp_static(BRepGProp,'VolumePropertiesGK')(shape,kronrod,1e-12,True,True)
+    box=Bnd_Box();_ocp_static(BRepBndLib,'AddOptimal')(shape,box,False,False)
+    conservative_box=ocp_box_bounds(box)
     exact_box=analytic_boundary_box(shape)
     error=abs(kronrod.Mass()-expected)
     return {'file':path.name,'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),
-        'valid':valid,'solids':solids,'boxMm':exact_box['bound'] if exact_box else list(box.Get()),
+        'valid':valid,'solids':solids,'boxMm':exact_box['bound'] if exact_box else conservative_box,
         'boxWitnessMm':exact_box['witness'] if exact_box else None,
-        'conservativeBoxMm':list(box.Get()),'boxMethod':'analytic_boundary' if exact_box else 'BRepBndLib.AddOptimal',
+        'conservativeBoxMm':conservative_box,'boxMethod':'analytic_boundary' if exact_box else 'BRepBndLib.AddOptimal',
         'expectedMm3':expected,
         'gaussMm3':gauss.Mass(),'gaussKronrodMm3':kronrod.Mass(),
         'estimatedRelativeIntegrationErrors':[e1,e2],
@@ -120,28 +174,26 @@ def inspect(path,expected):
 def cross_edge_residuals(path,radius,z):
     # 以相邻圆柱面识别真正交线，排除周期缝线与其他 B-spline 边。
     from OCP.TopExp import TopExp
-    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
     from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
-    from OCP.TopoDS import TopoDS
     from OCP.BRepAdaptor import BRepAdaptor_Surface, BRepAdaptor_Curve
     from OCP.GeomAbs import GeomAbs_Cylinder
     import math
-    reader=STEPControl_Reader(); Interface_Static.SetCVal_s('xstep.cascade.unit','MM')
+    reader=STEPControl_Reader(); _ocp_static(Interface_Static,'SetCVal')('xstep.cascade.unit','MM')
     assert reader.ReadFile(str(path))==IFSelect_RetDone; reader.TransferRoots()
-    mapping=TopTools_IndexedDataMapOfShapeListOfShape()
-    TopExp.MapShapesAndAncestors_s(reader.OneShape(),TopAbs_EDGE,TopAbs_FACE,mapping)
+    mapping=ocp_indexed_data_map_shape_list()
+    _ocp_static(TopExp,'MapShapesAndAncestors')(reader.OneShape(),TopAbs_EDGE,TopAbs_FACE,mapping)
     rows=[]
     for i in range(1,mapping.Extent()+1):
         main=None; cross=False
         for face in mapping.FindFromIndex(i):
-            surface=BRepAdaptor_Surface(TopoDS.Face_s(face))
+            surface=BRepAdaptor_Surface(ocp_face(face))
             if surface.GetType()!=GeomAbs_Cylinder: continue
             cylinder=surface.Cylinder(); axis=cylinder.Axis().Direction()
             if abs(abs(axis.Z())-1)<1e-8 and min(abs(cylinder.Radius()-r) for r in [3,9.99])<1e-6:
                 main=cylinder.Radius()
             if abs(abs(axis.X())-1)<1e-8 and abs(cylinder.Radius()-radius)<1e-6: cross=True
         if main is None or not cross: continue
-        curve=BRepAdaptor_Curve(TopoDS.Edge_s(mapping.FindKey(i)))
+        curve=BRepAdaptor_Curve(ocp_edge(mapping.FindKey(i)))
         u,v=curve.FirstParameter(),curve.LastParameter(); residuals=[]
         for j in range(65):
             p=curve.Value(u+(v-u)*j/64)
@@ -156,9 +208,7 @@ def guided_boundary_residuals(path,name,scale=1.,parameters=None):
     """仅用于本套件明确给定的设计方程；从实际 STEP 读面和边，不修补几何。"""
     import math
     from OCP.TopExp import TopExp
-    from OCP.TopTools import TopTools_IndexedMapOfShape
     from OCP.TopAbs import TopAbs_FACE,TopAbs_EDGE
-    from OCP.TopoDS import TopoDS
     from OCP.BRepAdaptor import BRepAdaptor_Surface,BRepAdaptor_Curve
     from OCP.BRepTools import BRepTools
     from OCP.GeomAbs import GeomAbs_Cone,GeomAbs_Plane
@@ -168,16 +218,17 @@ def guided_boundary_residuals(path,name,scale=1.,parameters=None):
     ring_radii=[parameters.get('innerRadiusMm',27.),parameters.get('outerRadiusMm',33.)]
     def normalized(p):return gp_Pnt(p.X()/scale,p.Y()/scale,p.Z()/scale)
     if name not in ['双导引精密喷口','四导引冷却分流块','圆弧导引放样检验件','圆弧导引扫描检验件','闭合导引放样检验环']:return None
-    reader=STEPControl_Reader();Interface_Static.SetCVal_s('xstep.cascade.unit','MM')
+    reader=STEPControl_Reader();_ocp_static(Interface_Static,'SetCVal')('xstep.cascade.unit','MM')
     assert reader.ReadFile(str(path))==IFSelect_RetDone;assert reader.TransferRoots()>0
     shape=reader.OneShape();residuals=[];entities=0;cone_sides=set()
+    uv_bounds=_ocp_static(BRepTools,'UVBounds')
     if name in ['双导引精密喷口','圆弧导引扫描检验件']:
         faces=TopExp_Explorer(shape,TopAbs_FACE)
         while faces.More():
-            face=TopoDS.Face_s(faces.Current());surface=BRepAdaptor_Surface(face);kind=surface.GetType()
+            face=ocp_face(faces.Current());surface=BRepAdaptor_Surface(face);kind=surface.GetType()
             wanted=kind==GeomAbs_Cone if name=='双导引精密喷口' else kind!=GeomAbs_Plane
             if wanted:
-                entities+=1;u0,u1,v0,v1=BRepTools.UVBounds_s(face)
+                entities+=1;u0,u1,v0,v1=uv_bounds(face)
                 middle=normalized(surface.Value((u0+u1)/2,(v0+v1)/2));outer=math.hypot(middle.X(),middle.Y())>4
                 cone_sides.add(outer)
                 for i in range(17):
@@ -189,9 +240,9 @@ def guided_boundary_residuals(path,name,scale=1.,parameters=None):
             faces.Next()
         assert entities>=2 and cone_sides=={True,False} if name=='双导引精密喷口' else entities>=1
     else:
-        mapping=TopTools_IndexedMapOfShape();TopExp.MapShapes_s(shape,TopAbs_EDGE,mapping)
+        mapping=ocp_indexed_map_shape();_ocp_static(TopExp,'MapShapes')(shape,TopAbs_EDGE,mapping)
         for index in range(1,mapping.Extent()+1):
-            curve=BRepAdaptor_Curve(TopoDS.Edge_s(mapping.FindKey(index)));lo,hi=curve.FirstParameter(),curve.LastParameter()
+            curve=BRepAdaptor_Curve(ocp_edge(mapping.FindKey(index)));lo,hi=curve.FirstParameter(),curve.LastParameter()
             points=[normalized(curve.Value(lo+(hi-lo)*i/64)) for i in range(65)]
             if name=='闭合导引放样检验环':
                 if not all(abs(abs(p.Z())-3)<1e-6 for p in points):continue
@@ -265,8 +316,9 @@ def main():
             row['designBoundary']=guided_boundary_residuals(args.analytic/case['step'],case['name'],case['scale'],case.get('parameters'))
             analytic.append(row)
         assert len(analytic)==9,'需要三个解析模型各两组尺寸及一组独立形状参数变体'
-    report={'engine':'Open CASCADE / cadquery-ocp-novtk',
-        'version':importlib.metadata.version('cadquery-ocp-novtk'),
+    dist_name,dist_version=detect_ocp_distribution()
+    report={'engine':f'Open CASCADE / {dist_name}',
+        'version':dist_version,
         'lengthUnit':'mm','integrationToleranceRelative':1e-12,
         'independentReference':reference,
         'geometryChecksPassed':reference['passed'] and all(r['geometryChecksPassed'] for r in rows)

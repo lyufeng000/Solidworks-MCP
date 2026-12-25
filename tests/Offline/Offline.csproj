@@ -4,9 +4,12 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);OFFLINE_TESTS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/SolidworksMcp/FlowEngine.cs" />
+    <Compile Include="../../src/SolidworksMcp/NativeSettings.cs" />
+    <Compile Include="../../src/SolidworksMcp/FlowNativeParameters.cs" />
     <Compile Include="../../src/SolidworksMcp/Compatibility/SwProfile.cs" />
   </ItemGroup>
 </Project>
