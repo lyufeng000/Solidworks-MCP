@@ -14,7 +14,7 @@ class Client:
     def __init__(self, dll: Path, log: Path):
         log.parent.mkdir(parents=True, exist_ok=True)
         self.log = log.open("w", encoding="utf-8")
-        self.process = subprocess.Popen(["dotnet", str(dll)], stdin=subprocess.PIPE,
+        self.process = subprocess.Popen(["dotnet", str(dll), "mcp"], stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=self.log, text=True, encoding="utf-8", bufsize=1)
         self.responses = queue.Queue()
         self.seq = 0

@@ -6,6 +6,7 @@ try {
     $context=Get-DeploymentContext $SwInstallDir $DotnetPath
     $start=[Diagnostics.ProcessStartInfo]::new($context.runtime.path)
     $start.ArgumentList.Add($context.server)
+    $start.ArgumentList.Add('mcp')
     $start.UseShellExecute=$false; $start.CreateNoWindow=$true
     $start.RedirectStandardInput=$true; $start.RedirectStandardOutput=$true; $start.RedirectStandardError=$true
     foreach ($key in $context.environment.Keys) { $start.Environment[$key]=[string]$context.environment[$key] }

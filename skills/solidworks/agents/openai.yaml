@@ -1,0 +1,4 @@
+interface:
+  display_name: "SOLIDWORKS CLI 建模与分析"
+  short_description: "通过本机 sw CLI 完成 SOLIDWORKS 机械建模、3D 打印设计与 DFM、装配配合干涉检查及工程仿真"
+  default_prompt: "请使用 $solidworks，通过 sw CLI 按我的设计意图完成 SOLIDWORKS 建模、数值与截图核验，并按协同/离线模式规范交付。"

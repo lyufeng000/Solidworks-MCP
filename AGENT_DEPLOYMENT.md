@@ -44,7 +44,7 @@
 
 ## 配套建模 Skill
 
-源码项目另提供 `skills/solidworks-modeling/`，包含可独立复制的 `SKILL.md`、五份按需参考和宿主显示元数据。将整个文件夹放入接收方 Agent 的 Skill 搜索目录，确认已发现后用 `$solidworks-modeling` 或客户端支持的方式调用。Skill 依赖上述 MCP 已成功接入。
+源码项目另提供 `skills/solidworks/`（配合全局 `sw` CLI 使用），包含可独立复制的 `SKILL.md`、五份按需参考和宿主显示元数据。将整个文件夹放入接收方 Agent 的 Skill 搜索目录，确认已发现后用 `$solidworks` 或客户端支持的方式调用；MCP 兼容模式下 `configure.ps1` 会生成带 `mcp` 子命令参数的 stdio 配置。
 
 已生成的 `1.0.0-deploy.2` 分发目录不包含 Skill，现有导出脚本也不会自动收集它；分发方需将完整 Skill 文件夹一并提供。详情见源码项目的 [Skill 使用说明](docs/modeling-skill.md)。
 

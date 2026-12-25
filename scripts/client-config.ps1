@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$SwInstallDir = $env:SW_INSTALL_DIR
 )
 $ErrorActionPreference = 'Stop'
@@ -10,7 +10,7 @@ if (-not (Test-Path -LiteralPath $server)) { throw '请先运行 scripts\build.p
     mcpServers = @{
         solidworks = @{
             command = $runtime
-            args = @($server)
+            args = @($server, 'mcp')
             env = $(if ($SwInstallDir) { @{ SW_INSTALL_DIR = $SwInstallDir } } else { @{} })
         }
     }

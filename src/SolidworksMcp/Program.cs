@@ -1,20 +1,23 @@
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
-using ModelContextProtocol.Server;
+using System.Text;
+using SolidworksMcp.Cli;
 
 namespace SolidworksMcp;
 
 internal static class Program
 {
-    static async Task Main(string[] args)
+    static async Task<int> Main(string[] args)
     {
+        try
+        {
+            var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+            Console.OutputEncoding = utf8NoBom;
+            Console.InputEncoding = utf8NoBom;
+        }
+        catch { }
+
         var install = SwCompatibility.InstallDir;
-        var mainInterop = Path.Combine(install, "api", "redist", "SolidWorks.Interop.sldworks.dll");
-        SwCompatibility.Verify(AssemblyName.GetAssemblyName(mainInterop).Version!.ToString());
         AssemblyLoadContext.Default.Resolving += (_, name) =>
         {
             if (name.Name?.StartsWith("SolidWorks.Interop.", StringComparison.Ordinal) != true) return null;
@@ -23,23 +26,7 @@ internal static class Program
             SwCompatibility.Verify(AssemblyName.GetAssemblyName(path).Version!.ToString());
             return AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
         };
-        await Run(args);
-    }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    static async Task Run(string[] args)
-    {
-        if (args.Contains("--catalog-stats"))
-        {
-            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new ApiCatalog().Statistics()));
-            return;
-        }
-        var builder = Host.CreateApplicationBuilder(args);
-        builder.Logging.ClearProviders();
-        builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
-        builder.Services.AddSingleton<ApiCatalog>();
-        builder.Services.AddSingleton<SwWorker>();
-        builder.Services.AddMcpServer().WithStdioServerTransport().WithTools<SwTools>();
-        await builder.Build().RunAsync();
+        return await CliApp.RunAsync(args);
     }
 }

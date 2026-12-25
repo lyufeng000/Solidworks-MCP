@@ -15,6 +15,14 @@ internal static class SwCompatibility
             throw new InvalidOperationException($"服务端目标 SW {Profile.Year}，实际版本 {revision}。请改用匹配的构建和 SW_INSTALL_DIR。");
     }
 
+    internal static void VerifyInstalledInterop()
+    {
+        var mainInterop = Path.Combine(InstallDir, "api", "redist", "SolidWorks.Interop.sldworks.dll");
+        if (!File.Exists(mainInterop))
+            throw new FileNotFoundException($"未找到 SOLIDWORKS 主接口库：{mainInterop}。请检查 SW_INSTALL_DIR。", mainInterop);
+        Verify(AssemblyName.GetAssemblyName(mainInterop).Version!.ToString());
+    }
+
     public static string? RegisteredClass(string progId)
     {
         using var key = Registry.ClassesRoot.OpenSubKey(progId + @"\CLSID");

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **CLI + Skill 架构升级（`sw`）**：
+  - 新增极速薄 CLI + 热命名管道守护进程（`src/SolidworksMcp/Cli/*`），提供 10 个一级命令组、三层渐进式 `--help` / `sw schema` / `sw search`、`sw batch` 声明式批处理（支持 `$stepId.field` / `$prev.field` 插值）、落盘 PNG 截图（零 Base64 污染），同时 100% 保留 70 项底层能力及 `sw mcp` / `sw call <sw_*>` 兼容入口。
+  - 新增一键安装脚本 `scripts/install-cli.ps1`（编译部署独立运行体、生成原生 `sw.exe` 转发器并镜像同步全局 Skill），升级配套 Skill 至 `skills/solidworks/`，新增端到端验收套件 `tests/cli_e2e.py`。
+  - 同步更新 `tests/mcp_client.py`、`deployment/probe.ps1`、`deployment/configure.ps1` 与 `scripts/client-config.ps1` 使用显式 `mcp` 启动参数，保持 MCP 协议回归与分发脚本兼容。
+- **SOLIDWORKS 2025 / 2026 分版本支持与分析同步增强（PR #1）**：
+  - 新增 `Compatibility/SwCompatibility.cs` 与 `SwProfile.cs`，按实际安装主版本分版本构建（33 -> 2025 基线，34 -> 2026 实验支持），校验 9 个 Interop 主版本、输出 `sw-target.json` 并在启动与连接时强制拦截跨版本混用；详见 [docs/compatibility.md](docs/compatibility.md)。
+  - 明确区分 Flow / Plastics 内置工程估算与原生路径：`sw_flow` 新增 `native_read` / `native_sync` 受控参数读写与回读恢复，`sw_flow_run` 新增 `nativeExistingProject` 原生活动工程求解隔离；`sw_plastics` 新增 `prc_read` / `prc_sync` 工艺文件副本读写；`sw_sketch_entities` 新增 `inferRelations=false` 自动推理开关；收紧进程释放边界（仅尝试退出本会话启动的空闲 SW 实例）。
+  - 新增 `tests/Offline`、`tests/compatibility.py`、`tests/native_prc.py`、`tests/release_pipeline.py` 与 `scripts/suites.json`。
 - 工具规模由 44 个扩展至 **70 个**：
   - Simulation 有限元（4 -> 5）：在 `sw_simulation`、`sw_simulation_setup`、`sw_simulation_run`、`sw_simulation_results` 基础上新增 `sw_simulation_advanced`，支持跌落测试（`droptest`）、非线性（`nonlinear`）、线性动力学（`dynamic`）、疲劳（`fatigue`）、压力容器组合（`pressure_vessel`）、拓扑优化（`topology`）与设计参数优化（`optimization`）共 11 类算例。
   - Motion 机构与多体动力学（3）：新增 `sw_motion`、`sw_motion_setup`、`sw_motion_run`，接入 `SolidWorks.Interop.swmotionstudy` 与 `cmotionsw.dll`。

@@ -1,0 +1,184 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace SolidworksMcp.Cli;
+
+internal static class CliHelp
+{
+    public static void PrintTopLevel()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("sw — SOLIDWORKS 极速 CLI + 热驻留守护进程 + 批处理引擎");
+        sb.AppendLine();
+        sb.AppendLine("用法: sw <group> <action> [flags | --json '{...}' | --json-file <path> | --stdin]");
+        sb.AppendLine();
+        sb.AppendLine("命令分组 (10):");
+        foreach (var g in ToolRegistry.Groups)
+        {
+            sb.AppendLine($"  {g.Name,-10} {g.Description}");
+        }
+        sb.AppendLine();
+        sb.AppendLine("发现与兼容:");
+        sb.AppendLine("  schema     输出指定命令的完整参数 Schema JSON（sw schema <group> <action>）");
+        sb.AppendLine("  search     本地关键词检索全部 70 项建模/分析/仿真能力（sw search <keyword>）");
+        sb.AppendLine("  call       按旧 sw_* 工具名直通调用（sw call <sw_name> [flags | --json ...]）");
+        sb.AppendLine();
+        sb.AppendLine("全局选项: --json <str> | --json-file <path> | --stdin | --pretty | --help (-h) | --version (-v)");
+        sb.AppendLine("退出码:   0 成功 | 1 执行错误 | 2 参数错误 | 3 守护进程/连接错误");
+        sb.AppendLine("示例:     sw doc --help  |  sw feature extrude --help  |  sw search fillet");
+        Console.Out.Write(sb.ToString());
+    }
+
+    public static void PrintGroupHelp(string group)
+    {
+        var info = ToolRegistry.GetGroup(group);
+        if (info == null)
+        {
+            CliJson.WriteErrorJson($"未知命令组 \"{group}\"。", CliExitCodes.ArgumentError, "unknown_group", "运行 sw --help 查看全部 10 个命令组。");
+            return;
+        }
+
+        if (group.Equals("daemon", StringComparison.OrdinalIgnoreCase))
+        {
+            PrintDaemonHelp();
+            return;
+        }
+        if (group.Equals("batch", StringComparison.OrdinalIgnoreCase))
+        {
+            PrintBatchHelp();
+            return;
+        }
+
+        var tools = ToolRegistry.GetToolsInGroup(group);
+        var sb = new StringBuilder();
+        sb.AppendLine($"sw {info.Name} — {info.Title}（共 {tools.Length} 项命令）");
+        sb.AppendLine(info.Description);
+        sb.AppendLine();
+        sb.AppendLine("子命令:");
+        foreach (var t in tools)
+        {
+            string tag = t.ReadOnly ? "[RO]" : "[RW]";
+            sb.AppendLine($"  {t.Action,-18} {tag} {t.ShortSummary}  ({t.LegacyName})");
+        }
+        sb.AppendLine();
+        if (group.Equals("select", StringComparison.OrdinalIgnoreCase))
+            sb.AppendLine("快捷写法: sw select --document <doc> --read-only true  等同于 sw select select ...");
+        sb.AppendLine($"详细参数: sw {info.Name} <action> --help  或  sw schema {info.Name} <action>");
+        Console.Out.Write(sb.ToString());
+    }
+
+    public static void PrintDaemonHelp()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("sw daemon — 命名管道热守护进程管理");
+        sb.AppendLine($"当前用户管道: \\\\.\\pipe\\{IpcProtocol.GetPipeName()}");
+        sb.AppendLine();
+        sb.AppendLine("子命令:");
+        sb.AppendLine("  status                          查询守护进程运行状态、PID、空闲时长与 SW 会话（不自动启动）");
+        sb.AppendLine("  start   [--idle-minutes <N>]    启动后台常驻守护进程（默认空闲 30 分钟自动优雅退出）");
+        sb.AppendLine("  stop                            优雅停止守护进程（不强杀已打开的 SOLIDWORKS 进程）");
+        sb.AppendLine("  restart [--idle-minutes <N>]    重启守护进程");
+        sb.AppendLine("  serve   [--idle-minutes <N>]    前台运行守护进程（供自动拉起或调试使用）");
+        Console.Out.Write(sb.ToString());
+    }
+
+    public static void PrintBatchHelp()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("sw batch — 声明式批处理引擎（单次管道往返连续执行多步操作）");
+        sb.AppendLine();
+        sb.AppendLine("用法:");
+        sb.AppendLine("  sw batch --file <steps.json> [--pretty]");
+        sb.AppendLine("  sw batch --stdin [--pretty]");
+        sb.AppendLine("  sw batch --json '<json>' [--pretty]");
+        sb.AppendLine();
+        sb.AppendLine("输入格式（支持纯数组 [...] 或对象）:");
+        sb.AppendLine("""
+  {
+    "stopOnError": true,
+    "steps": [
+      { "id": "doc",  "cmd": "doc new",             "args": { "kind": "part" } },
+      { "id": "sk",   "cmd": "sketch begin",        "args": { "document": "$doc.document", "planeIndex": 1 } },
+      { "id": "rect", "cmd": "sketch entities",     "args": { "document": "$doc.document", "entities": [{"kind":"rectangle","start":[-20,-15],"end":[20,15]}] } },
+      { "id": "def",  "cmd": "sketch fully-define", "args": { "document": "$doc.document" } },
+      { "id": "end",  "cmd": "sketch end",          "args": { "document": "$doc.document" } },
+      { "id": "boss", "cmd": "feature extrude",     "args": { "document": "$doc.document", "sketch": "$prev.feature.ref", "depthMm": 10 } }
+    ]
+  }
+""");
+        sb.AppendLine("插值语法:");
+        sb.AppendLine("  \"$s1.document\"             整值引用前面步骤的 data 字段（保留原始数字/布尔/对象/数组类型）");
+        sb.AppendLine("  \"$prev.feature.ref\"        引用上一步返回结果；支持数组下标如 \"$rect.entities[0].objects[0].ref\"");
+        sb.AppendLine("  \"D:\\out\\${doc.title}.sldprt\" 字符串模板内嵌插值");
+        Console.Out.Write(sb.ToString());
+    }
+
+    public static void PrintActionHelp(ToolDescriptor tool)
+    {
+        var schema = ToolRegistry.BuildSchemaJson(tool);
+        var sb = new StringBuilder();
+        string mode = tool.ReadOnly ? "只读" : "读写";
+        sb.AppendLine($"sw {tool.FullCommand}  (兼容别名: {tool.LegacyName})  [{mode}]");
+        sb.AppendLine();
+        sb.AppendLine(tool.Description);
+        sb.AppendLine();
+        if (tool.Parameters.Length == 0)
+        {
+            sb.AppendLine("参数: 无");
+        }
+        else
+        {
+            sb.AppendLine("参数:");
+            foreach (var p in tool.Parameters)
+            {
+                string req = p.Required ? "必填" : $"默认={FormatDefault(p.DefaultValue)}";
+                string aliasInfo = p.Aliases.Length > 0 ? $" (别名: {string.Join(", ", p.Aliases)})" : "";
+                sb.AppendLine($"  {p.Flag,-28} {p.TypeDisplay,-12} [{req}]  JSON键: {p.Name}{aliasInfo}");
+                if (!string.IsNullOrWhiteSpace(p.Description))
+                    sb.AppendLine($"      {p.Description}");
+            }
+        }
+        sb.AppendLine();
+        sb.AppendLine($"CLI 示例:  {schema["cliExample"]?.GetValue<string>()}");
+        sb.AppendLine($"JSON 示例: sw {tool.FullCommand} --json '{schema["jsonExample"]?.ToJsonString(CliJson.Compact)}'");
+        sb.AppendLine($"完整 Schema: sw schema {tool.FullCommand}");
+        Console.Out.Write(sb.ToString());
+    }
+
+    public static void PrintSearchJson(string keyword, bool pretty)
+    {
+        var matches = ToolRegistry.Search(keyword);
+        var arr = new JsonArray();
+        foreach (var t in matches)
+        {
+            arr.Add(new JsonObject
+            {
+                ["cmd"] = t.FullCommand,
+                ["group"] = t.Group,
+                ["action"] = t.Action,
+                ["legacy"] = t.LegacyName,
+                ["summary"] = t.ShortSummary,
+                ["readOnly"] = t.ReadOnly,
+                ["destructive"] = t.Destructive
+            });
+        }
+        var root = new JsonObject
+        {
+            ["ok"] = true,
+            ["query"] = keyword,
+            ["count"] = matches.Count,
+            ["matches"] = arr
+        };
+        CliJson.WriteStdout(root, pretty);
+    }
+
+    static string FormatDefault(object? val)
+    {
+        if (val == null) return "null";
+        if (val is bool b) return b ? "true" : "false";
+        if (val is string s) return $"\"{s}\"";
+        if (val is JsonNode n) return n.ToJsonString(CliJson.Compact);
+        return Convert.ToString(val, System.Globalization.CultureInfo.InvariantCulture) ?? "null";
+    }
+}
