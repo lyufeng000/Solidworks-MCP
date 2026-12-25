@@ -54,8 +54,18 @@ public sealed partial class SwWorker
         double? velocityY = null,
         double? velocityZ = null,
         string? document = null,
-        bool requireAddIn = false)
+        bool requireAddIn = false,
+        System.Text.Json.JsonElement? nativeParameters = null)
     {
+        var operation = action?.Trim().ToLowerInvariant();
+        if (operation is "native_read" or "native_sync")
+        {
+            Need(requireAddIn && !string.IsNullOrWhiteSpace(document) && document != "session",
+                "原生参数操作需要 requireAddIn=true 和明确的文档句柄。");
+            Need((operation == "native_sync") == nativeParameters.HasValue, "仅 native_sync 必须提供 nativeParameters。");
+            return FlowNativeComBridge.Parameters(App, Document(document!), projectName, nativeParameters);
+        }
+        Need(!nativeParameters.HasValue, "nativeParameters 只能用于 native_sync。");
         var act = FlowParseHelper.NormalizeFlowAction(action);
         if (act == "fluids")
         {
@@ -1187,7 +1197,7 @@ file static class FlowGeometryInspector
 
 #region Isolated Late-Bound Native Flow Simulation COM Bridge
 
-file static class FlowNativeComBridge
+internal static partial class FlowNativeComBridge
 {
     private static readonly Guid ClsidFloWorksApp = new("D08D09B9-5944-48DF-9269-936C312A2FEE");
     private static readonly Guid ClsidBaseApiObject = new("B6A3B81B-D40F-42DD-9FD6-6BC7646C5171");
@@ -1278,8 +1288,9 @@ file static class FlowNativeComBridge
             var md = TryInvoke(ia, "ActiveDocument", rcws);
             var configuration = md == null ? null : TryInvoke(md, "ActiveConfiguration", rcws);
             var project = md == null ? null : TryInvoke(md, "GetActiveProject", rcws);
-            if (md == null || project == null || configuration == null ||
-                TryInvoke(md, "Path", rcws) is not string activePath ||
+            if (!Equals(TryInvoke(ia, "ProcessID", rcws), app.GetProcessID()) ||
+                md == null || project == null || configuration == null ||
+                TryInvoke(md, "GetPathName", rcws) is not string activePath ||
                 !string.Equals(Path.GetFullPath(activePath), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase) ||
                 !Equals(TryInvoke(configuration, "Name", rcws), doc.ConfigurationManager.ActiveConfiguration.Name) ||
                 !Equals(TryInvoke(project, "Name", rcws), name) ||

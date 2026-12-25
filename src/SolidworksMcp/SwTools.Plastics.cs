@@ -31,8 +31,12 @@ public sealed partial class SwTools
         [Description("指定多实体零件中参与分析的目标实体句柄（可选）。")] string? bodyHandle = null,
         [Description("materials 查询最大返回条数（默认 20）。")] int limit = 20,
         [Description("是否强制要求原生 SOLIDWORKS Plastics (SimpoePlastics / SimpoeWrapper) 求解；默认 false。")] bool requireAddIn = false,
+        [Description("仅原生工艺文件操作。prc_read 传 {source}，prc_sync 传 {source,output,sha256,section,changes:{编号:{expected,value}}}。绝对 .PRC 路径、从 0 开始的工艺段、原始单位。仅创建新副本并回读，不加载算例。")] System.Text.Json.JsonElement? nativeParameters = null,
         CancellationToken ct = default)
     {
+        var op = action.Trim().ToLowerInvariant();
+        if (op is "prc_read" or "prc_sync" || nativeParameters.HasValue)
+            return Do(_ => PlasticsProcessFile.Execute(op, nativeParameters, requireAddIn), ct, outsideComQueue: true);
         bool quiet = !action.Equals("probe", StringComparison.OrdinalIgnoreCase)
                   && !action.Equals("materials", StringComparison.OrdinalIgnoreCase);
         return Do(

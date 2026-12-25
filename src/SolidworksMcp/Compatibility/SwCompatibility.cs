@@ -50,12 +50,14 @@ internal static class SwCompatibility
             registered = RegisteredClass(Profile.PlasticsProgId) != null,
             wrapper = Profile.WrapperProgId,
             wrapperRegistered = RegisteredClass(Profile.WrapperProgId) != null,
-            nativeInputSync = false
+            nativeInputSync = false,
+            nativeProcessFile = new { actions = new[] { "prc_read", "prc_sync" }, copyOnly = true }
         },
         flow = new
         {
             nativeApiRegistered = RegisteredClass("NIKCommonApi2.BaseApiObject") != null,
-            nativeInputSync = false,
+            nativeInputSync = true,
+            nativeParameters = new[] { "native_read", "native_sync" },
             nativeExistingProject = true
         },
         note = "注册与接口库状态不代表授权、原生求解或实机验收通过。"

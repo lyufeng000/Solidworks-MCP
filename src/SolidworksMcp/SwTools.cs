@@ -80,8 +80,8 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
     [McpServerTool(Name = "sw_sketch_begin"), Description("在基准面或平面面句柄 support 上新建草图；未指定 support 时使用前三个基准面之一 planeIndex=0/1/2。")]
     public Task<CallToolResult> SketchBegin(string document, string? support = null, int planeIndex = 0, CancellationToken ct = default) => Do(w => w.SketchBegin(document, support, planeIndex), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_sketch_entities"), Description("按草图局部坐标创建几何，单位 mm。entities: [{kind:'rectangle'|'line'|'centerline',start:[x,y],end:[x,y]},{kind:'circle',center:[x,y],radiusMm:5},{kind:'arc',center:[x,y],start:[x,y],end:[x,y],clockwise:false}]。返回每个实体句柄；错误可能留下已创建元素。")]
-    public Task<CallToolResult> SketchEntities(string document, JsonElement entities, CancellationToken ct = default) => Do(w => w.SketchEntities(document, entities), ct, quietEvents: true);
+    [McpServerTool(Name = "sw_sketch_entities"), Description("按草图局部坐标创建几何，单位 mm。entities: [{kind:'rectangle'|'line'|'centerline',start:[x,y],end:[x,y]},{kind:'circle',center:[x,y],radiusMm:5},{kind:'arc',center:[x,y],start:[x,y],end:[x,y],clockwise:false}]。精确批量绘制可用 inferRelations=false 关闭自动捕捉和推理。返回每个实体句柄；错误可能留下已创建元素。")]
+    public Task<CallToolResult> SketchEntities(string document, JsonElement entities, bool inferRelations = true, CancellationToken ct = default) => Do(w => w.SketchEntities(document, entities, inferRelations), ct, quietEvents: true);
 
     [McpServerTool(Name = "sw_sketch_spline"), Description("在活动二维草图创建三次非有理 B-spline；controlPointsMm 是局部 [x,y] 控制点，knots 可省略以生成夹持均匀节点。逐点读回核对形状。fixedShape 默认 false；true 显式固定控制多边形定义的曲线，其他几何仍需设计约束。")]
     public Task<CallToolResult> SketchSpline(string document, double[][] controlPointsMm, double[]? knots = null, bool fixedShape = false, CancellationToken ct = default) => Do(w => w.SketchSpline(document, controlPointsMm, knots, fixedShape), ct, quietEvents: true);

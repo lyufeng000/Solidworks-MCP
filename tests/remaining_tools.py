@@ -45,7 +45,7 @@ def main():
         s.active(b)
         sk=c.tool('sw_sketch_begin',document=b)['sketch']['ref']
         # 257 条不同位置的线迫使真实 COM SAFEARRAY 走分页返回路径。
-        segments=c.tool('sw_sketch_entities',document=b,entities=[{'kind':'line','start':[i*2,0],'end':[i*2+0.7,1.1]} for i in range(257)])
+        segments=c.tool('sw_sketch_entities',document=b,inferRelations=False,entities=[{'kind':'line','start':[i*2,0],'end':[i*2+0.7,1.1]} for i in range(257)])
         expected={x['objects']['ref'] for x in segments['entities']}
         array=s.api(sk,'ISketch','GetSketchSegments',b)
         s.check('真实 COM 数组超过单页上限',array['truncated'] and array['count']==257 and len(array['items'])==200)

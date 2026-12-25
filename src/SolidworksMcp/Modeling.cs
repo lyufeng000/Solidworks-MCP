@@ -338,7 +338,7 @@ public sealed partial class SwWorker
         return new { sketch = Pack(s, document), feature = Pack(Required<IFeature>(s, "草图特征"), document), coordinates = "草图局部坐标，输入单位 mm；非默认平面需查询 ModelToSketchTransform。" };
     }
 
-    public object SketchEntities(string document, JsonElement entities)
+    public object SketchEntities(string document, JsonElement entities, bool inferRelations = true)
     {
         var d = Document(document); var sm = d.SketchManager;
         Need(sm.ActiveSketch != null, "请先进入草图。");
@@ -360,7 +360,7 @@ public sealed partial class SwWorker
                 _ => throw new ArgumentException("kind 支持 line/centerline/rectangle/circle/arc；样条等通过 API 调用。")
             };
         }).ToArray();
-        var result = new List<object>(); bool old = sm.AddToDB; sm.AddToDB = false;
+        var result = new List<object>(); bool old = sm.AddToDB; sm.AddToDB = !inferRelations;
         try
         {
             foreach (var (kind, a, b, c, r) in parsed)
@@ -374,7 +374,7 @@ public sealed partial class SwWorker
                     "arc" => sm.CreateArc(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], (short)r),
                     _ => null
                 };
-                Need(value != null, $"{kind} 创建失败。之前成功的元素仍保留，请读取草图后处理。");
+                Need(value != null, $"第 {result.Count + 1} 个元素 {kind} 创建失败。之前成功的元素仍保留，请读取草图后处理。");
                 result.Add(new { kind, objects = Pack(value, document) });
             }
         }

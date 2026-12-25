@@ -549,14 +549,18 @@
     },
     {
       "name": "sw_sketch_entities",
-      "description": "按草图局部坐标创建几何，单位 mm。entities: [{kind:'rectangle'|'line'|'centerline',start:[x,y],end:[x,y]},{kind:'circle',center:[x,y],radiusMm:5},{kind:'arc',center:[x,y],start:[x,y],end:[x,y],clockwise:false}]。返回每个实体句柄；错误可能留下已创建元素。",
+      "description": "按草图局部坐标创建几何，单位 mm。entities: [{kind:'rectangle'|'line'|'centerline',start:[x,y],end:[x,y]},{kind:'circle',center:[x,y],radiusMm:5},{kind:'arc',center:[x,y],start:[x,y],end:[x,y],clockwise:false}]。精确批量绘制可用 inferRelations=false 关闭自动捕捉和推理。返回每个实体句柄；错误可能留下已创建元素。",
       "inputSchema": {
         "type": "object",
         "properties": {
           "document": {
             "type": "string"
           },
-          "entities": true
+          "entities": true,
+          "inferRelations": {
+            "type": "boolean",
+            "default": true
+          }
         },
         "required": [
           "document",
@@ -2302,7 +2306,7 @@
     },
     {
       "name": "sw_flow",
-      "description": "管理并配置 SOLIDWORKS Flow Simulation（CFD）算例与向导参数。支持 action='status'|'list'|'create'|'configure'|'create_or_configure'|'activate'|'delete'|'fluids'；可设置流动类型 analysisType='internal'|'external'（内部流/外部流）、流体介质 fluid（Air/Water/Nitrogen/Oxygen/CO2/Helium/Hydrogen/Steam/Water-Glycol 50%/Engine Oil 等）、流态 flowType='laminar'|'turbulent'|'both'、固体热传导 heatConduction（可选 defaultSolid）、辐射 radiation、重力 gravity 与 gravityVector（m/s²）、旋转参考系 rotation 与 angularVelocityRadS（rad/s）、壁面粗糙度 wallRoughnessUm（μm，内部自动换算 SI m）、参考压力 referencePressurePa（Pa）与参考温度 referenceTemperatureK（K）、初始/来流速度 velocityX/velocityY/velocityZ（m/s）。会话配置只供内置估算，未写入原生工程。requireAddIn=true 仅允许状态探测。",
+      "description": "管理并配置 SOLIDWORKS Flow Simulation（CFD）算例与向导参数。支持 action='status'|'list'|'create'|'configure'|'create_or_configure'|'activate'|'delete'|'fluids'；可设置流动类型 analysisType='internal'|'external'（内部流/外部流）、流体介质 fluid（Air/Water/Nitrogen/Oxygen/CO2/Helium/Hydrogen/Steam/Water-Glycol 50%/Engine Oil 等）、流态 flowType='laminar'|'turbulent'|'both'、固体热传导 heatConduction（可选 defaultSolid）、辐射 radiation、重力 gravity 与 gravityVector（m/s²）、旋转参考系 rotation 与 angularVelocityRadS（rad/s）、壁面粗糙度 wallRoughnessUm（μm，内部自动换算 SI m）、参考压力 referencePressurePa（Pa）与参考温度 referenceTemperatureK（K）、初始/来流速度 velocityX/velocityY/velocityZ（m/s）。会话配置只供内置估算。原生操作需 requireAddIn=true 与明确的 document。native_read 读取活动工程，native_sync 仅修改 nativeParameters 指定的字段并回读，不保存或求解。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2409,6 +2413,10 @@
           "requireAddIn": {
             "type": "boolean",
             "default": false
+          },
+          "nativeParameters": {
+            "description": "仅 native_sync。传 {uuid,configuration,changes:{字段:{expected,value}}}，使用 native_read 的原值和字段名。需 projectName，温度 K、绝压 Pa、速度 m/s。",
+            "default": null
           }
         }
       }
@@ -3235,6 +3243,10 @@
             "description": "是否强制要求原生 SOLIDWORKS Plastics (SimpoePlastics / SimpoeWrapper) 求解；默认 false。",
             "type": "boolean",
             "default": false
+          },
+          "nativeParameters": {
+            "description": "仅原生工艺文件操作。prc_read 传 {source}，prc_sync 传 {source,output,sha256,section,changes:{编号:{expected,value}}}。绝对 .PRC 路径、从 0 开始的工艺段、原始单位。仅创建新副本并回读，不加载算例。",
+            "default": null
           }
         }
       }

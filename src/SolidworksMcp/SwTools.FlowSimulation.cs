@@ -13,7 +13,7 @@ public sealed partial class SwTools
         "流态 flowType='laminar'|'turbulent'|'both'、固体热传导 heatConduction（可选 defaultSolid）、辐射 radiation、" +
         "重力 gravity 与 gravityVector（m/s²）、旋转参考系 rotation 与 angularVelocityRadS（rad/s）、壁面粗糙度 wallRoughnessUm（μm，内部自动换算 SI m）、" +
         "参考压力 referencePressurePa（Pa）与参考温度 referenceTemperatureK（K）、初始/来流速度 velocityX/velocityY/velocityZ（m/s）。" +
-        "会话配置只供内置估算，未写入原生工程。requireAddIn=true 仅允许状态探测。")]
+        "会话配置只供内置估算。原生操作需 requireAddIn=true 与明确的 document。native_read 读取活动工程，native_sync 仅修改 nativeParameters 指定的字段并回读，不保存或求解。")]
     public Task<CallToolResult> Flow(
         string action = "status",
         string? projectName = null,
@@ -35,6 +35,7 @@ public sealed partial class SwTools
         double? velocityZ = null,
         string? document = null,
         bool requireAddIn = false,
+        [Description("仅 native_sync。传 {uuid,configuration,changes:{字段:{expected,value}}}，使用 native_read 的原值和字段名。需 projectName，温度 K、绝压 Pa、速度 m/s。")] System.Text.Json.JsonElement? nativeParameters = null,
         CancellationToken ct = default)
         => Do(w => w.Flow(
             action,
@@ -56,7 +57,7 @@ public sealed partial class SwTools
             velocityY,
             velocityZ,
             document,
-            requireAddIn), ct, quietEvents: true);
+            requireAddIn, nativeParameters), ct, quietEvents: true);
 
     [McpServerTool(Name = "sw_flow_setup"), Description(
         "配置 Flow Simulation 算例的边界条件、工程目标（Goals）与计算网格（全 SI 单位）。" +
