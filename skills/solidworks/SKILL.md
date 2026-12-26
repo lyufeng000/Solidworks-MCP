@@ -7,6 +7,17 @@ description: 使用本机 `sw` CLI（极速薄客户端 + 热命名管道守护�
 
 通过全局 `sw` 命令驱动本机 SOLIDWORKS。所有业务命令自动通过 Windows 命名管道连接并按需拉起后台热守护进程（Daemon），stdout 仅输出干净 JSON，诊断日志走 stderr；退出码：`0` 成功、`1` 执行/COM 错误、`2` 参数/用法错误、`3` 守护进程/管道连接错误。**绝不把 `ok: true` 当作模型正确**，必须基于实际读回数值与视觉截图交付。
 
+## 0. 环境前置检查（未装 `sw` 时先引导安装）
+
+若首次在本机使用或怀疑环境/版本异常，先运行只读自检（不启动 Daemon 也不打开 SOLIDWORKS）：
+
+```powershell
+sw doctor
+```
+
+- 如果终端提示找不到 `sw` 命令：本 Skill 依赖配套 `sw` CLI（Windows x64，按 SW 2025 / 2026 主版本匹配）。引导用户运行一键安装脚本，或从 GitHub Releases（`lyufeng000/Solidworks-MCP`）下载对应年份发行包解压后双击 `install.cmd`（独立版自带私有 .NET 10 运行时，零外部依赖）。
+- 如果 `sw doctor` 提示 Skill 版本漂移，可运行 `sw skill sync --target auto` 同步本机全部已检测的 Agent 宿主目录。
+
 ## 1. 三层渐进式命令探索（零 Daemon 冷开销）
 
 严禁臆造子命令、flag 或枚举值；所有帮助与检索在本地毫秒级返回，不启动 Daemon 也不加载 SOLIDWORKS：
@@ -17,6 +28,8 @@ sw <group> --help                # 第 2 层：查看该分组全部子命令
 sw <group> <action> --help       # 第 3 层：查看具体命令完整参数、类型、默认值与示例
 sw schema <group> <action>       # 获取机器可读 JSON Schema（兼容 sw schema <legacy_sw_name>）
 sw search <keyword>              # 按关键词跨全部 70 项能力检索对应命令
+sw doctor                        # 只读检查本机 SW、Interop、运行时与 Skill 同步状态
+sw skill status                  # 检查内置 Skill 与各 Agent 宿主目录同步状态
 ```
 
 一级命令组总览（覆盖全部 70 项底层能力 + 守护进程与批处理）：
@@ -79,7 +92,7 @@ sw doc list
 - **单位制**：所有文档统一 **MMGS**（`mm / g / s`）；CLI 高层命令用 `mm / deg`；`sw sim flow*`、`sw sim plastics` 与底层 `sw select api-invoke` 原生 COM API 使用 **SI**（`m / rad / kg / Pa / K`），严禁混用。
 - **建模硬标准**：默认以**上视基准面（Top Plane）**为第一基准面/热床底面、原点对称；草图必须**完全定义**（`constrainedStatus=3`，不用全体 `sgFIXED` 掩盖欠约束）；先做主体骨架与孔槽，**圆角/倒角一律放到主体完成后再加**；改已有模型前先查特征树（`sw feature list`）与包围盒。
 - **数值核验**：零件必跑 `sw view validate`（`needsRebuild=true` 时由此触发重建）与 `sw view geometry`；装配必跑 `sw asm interference`（核对 `complete=true`）。
-- **视觉截图必看**：关键节点与收尾必跑 `sw view capture --document <doc>`（默认落盘 `D:\Data\.temp\sw-captures\` PNG，可 `--out` 指定路径；stdout 仅返回精简 JSON `{path,format,width,height,view,bytes}` 不输出 base64），**必须用 `read_file` 打开 PNG 肉眼确认**后再交付。
+- **视觉截图必看**：关键节点与收尾必跑 `sw view capture --document <doc>`（默认落盘 `%TEMP%\sw-captures\` PNG，可用 `--out` 或环境变量 `SW_CAPTURE_DIR` 覆盖；stdout 仅返回精简 JSON `{path,format,width,height,view,bytes}` 不输出 base64），**必须用 `read_file` 打开 PNG 肉眼确认**后再交付。
 
 ## 5. 按需加载参考文档
 

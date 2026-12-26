@@ -542,22 +542,28 @@ internal sealed class SwDaemonServer : IDisposable
         return candidate;
     }
 
+    internal static string ResolveDefaultCaptureDirPath(
+        string? captureDirEnv = null,
+        string? tempDirEnv = null,
+        string? systemTempPath = null)
+    {
+        string? explicitCapture = captureDirEnv ?? Environment.GetEnvironmentVariable("SW_CAPTURE_DIR");
+        if (!string.IsNullOrWhiteSpace(explicitCapture))
+            return Path.GetFullPath(Environment.ExpandEnvironmentVariables(explicitCapture.Trim()));
+
+        string? explicitTemp = tempDirEnv ?? Environment.GetEnvironmentVariable("SW_TEMP_DIR");
+        if (!string.IsNullOrWhiteSpace(explicitTemp))
+            return Path.Combine(Path.GetFullPath(Environment.ExpandEnvironmentVariables(explicitTemp.Trim())), "sw-captures");
+
+        string baseTemp = string.IsNullOrWhiteSpace(systemTempPath) ? Path.GetTempPath() : systemTempPath;
+        return Path.Combine(baseTemp, "sw-captures");
+    }
+
     static string ResolveDefaultCaptureDir()
     {
-        try
-        {
-            if (Directory.Exists(@"D:\Data"))
-            {
-                const string preferred = @"D:\Data\.temp\sw-captures";
-                Directory.CreateDirectory(preferred);
-                return preferred;
-            }
-        }
-        catch { }
-
-        string fallback = Path.Combine(Path.GetTempPath(), "sw-captures");
-        Directory.CreateDirectory(fallback);
-        return fallback;
+        string dir = ResolveDefaultCaptureDirPath();
+        Directory.CreateDirectory(dir);
+        return dir;
     }
 
     static IpcResponse ErrorResponse(int exitCode, string message, string? hint = null)

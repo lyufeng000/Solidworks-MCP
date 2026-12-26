@@ -165,18 +165,21 @@ internal static class IpcProtocol
     {
         var baseDir = AppContext.BaseDirectory;
         var appHostExe = Path.Combine(baseDir, "SolidworksMcp.exe");
+        var currentProcess = Environment.ProcessPath;
+        bool launchedViaDotnet = !string.IsNullOrEmpty(currentProcess)
+            && Path.GetFileName(currentProcess).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase);
         string exePath;
         string cmdLine;
         string daemonArgs = $"daemon serve --pipe {QuoteArg(pipeName)} --idle-minutes {idleMinutes}";
 
-        if (File.Exists(appHostExe))
+        if (!launchedViaDotnet && File.Exists(appHostExe))
         {
             exePath = appHostExe;
             cmdLine = $"{QuoteArg(exePath)} {daemonArgs}";
         }
         else
         {
-            exePath = Environment.ProcessPath ?? "dotnet";
+            exePath = currentProcess ?? "dotnet";
             var dllPath = Path.Combine(baseDir, "SolidworksMcp.dll");
             cmdLine = $"{QuoteArg(exePath)} {QuoteArg(dllPath)} {daemonArgs}";
         }

@@ -22,15 +22,17 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Any
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
-MCP_CONFIG_PATH = pathlib.Path(r"C:\Users\lyufeng\.gemini\config\mcp_config.json")
-GLOBAL_SKILL_DIR = pathlib.Path(r"C:\Users\lyufeng\.gemini\config\skills\solidworks")
+USER_HOME = pathlib.Path.home()
+MCP_CONFIG_PATH = USER_HOME / ".gemini" / "config" / "mcp_config.json"
+GLOBAL_SKILL_DIR = USER_HOME / ".gemini" / "config" / "skills" / "solidworks"
 REPO_SKILL_DIR = REPO_ROOT / "skills" / "solidworks"
-DEFAULT_TEMP_DIR = pathlib.Path(r"D:\Data\.temp\sw-cli-test")
-NON_PROJECT_CWD = pathlib.Path(r"C:\Users\lyufeng")
+DEFAULT_TEMP_DIR = pathlib.Path(tempfile.gettempdir()) / "sw-cli-test"
+NON_PROJECT_CWD = USER_HOME
 
 
 class CheckRunner:
@@ -127,12 +129,19 @@ def parse_png_header(png_path: pathlib.Path) -> tuple[int, int, int]:
 
 
 def verify_mcp_removed(runner: CheckRunner) -> None:
+    if not MCP_CONFIG_PATH.exists():
+        runner.check(
+            "1.1 MCP配置状态检查（无旧MCP配置文件）",
+            True,
+            {"path": str(MCP_CONFIG_PATH), "exists": False},
+        )
+        return
     raw = MCP_CONFIG_PATH.read_text(encoding="utf-8")
     data = json.loads(raw)
     servers = list(data.get("mcpServers", {}).keys())
     runner.check(
-        "1.1 MCP配置已移除solidworks与magpie-artifacts并保留其余服务",
-        "solidworks" not in servers and "magpie-artifacts" not in servers and "alibabacloud" in servers,
+        "1.1 MCP配置未重复注册solidworks且JSON有效",
+        "solidworks" not in servers,
         {"mcpServers": servers},
     )
 
@@ -220,6 +229,28 @@ def verify_cli_progressive_disclosure(runner: CheckRunner) -> dict[str, set[str]
         if not ok_case:
             runner.check("2.6 参数错误退出码与提示", False, {"argv": argv, "rc": rc_e, "stdout": out_e, "stderr": err_e})
     runner.check("2.6 参数错误退出码(2)与可读JSON错误提示", True, err_summary)
+
+    # Built-in doctor & skill status (zero daemon, zero SW start)
+    doc_payload, doc_ms, _ = sw_json(["doctor"])
+    doc_data = doc_payload.get("data", {})
+    runner.check(
+        "2.7 sw doctor 只读自检通过且不启动SW",
+        doc_data.get("passed") is True
+        and doc_data.get("startsSolidworks") is False
+        and doc_data.get("cli", {}).get("toolCount") == 70
+        and doc_data.get("solidworks", {}).get("coreInteropsPassed") is True,
+        {"ms": round(doc_ms, 1), "targetYear": doc_data.get("cli", {}).get("targetYear")},
+    )
+
+    sk_payload, sk_ms, _ = sw_json(["skill", "status"])
+    sk_data = sk_payload.get("data", {})
+    runner.check(
+        "2.8 sw skill status 检测到内置Skill且全部已装宿主同步一致",
+        sk_data.get("bundledAvailable") is True
+        and sk_data.get("installedHostCount", 0) >= 1
+        and sk_data.get("outOfSyncHostCount") == 0,
+        {"ms": round(sk_ms, 1), "installedHostCount": sk_data.get("installedHostCount")},
+    )
     return valid_cmds
 
 
@@ -550,13 +581,13 @@ def verify_solidworks_e2e(runner: CheckRunner, temp_dir: pathlib.Path, keep_temp
             {"defaultPath": str(def_png), "width": dw, "height": dh, "bytes": dbytes},
         )
 
-        # 4.8 Save temporary .sldprt to D:\Data\.temp\sw-cli-test\
+        # 4.8 Save temporary .sldprt to temp_dir
         part_path = temp_dir / "cli_e2e_part.SLDPRT"
         save_res, save_ms, _ = sw_json(
             ["doc", "save", "--document", created_doc, "--path", str(part_path), "--overwrite", "true"]
         )
         runner.check(
-            "4.8 保存临时 .sldprt 到 D:\\Data\\.temp\\sw-cli-test\\",
+            "4.8 保存临时 .sldprt 到临时目录",
             save_res["ok"] is True and part_path.exists() and part_path.stat().st_size > 1024,
             {"saveMs": round(save_ms, 1), "path": str(part_path), "sizeBytes": part_path.stat().st_size},
         )
@@ -661,6 +692,11 @@ def verify_skill_consistency(runner: CheckRunner, valid_cmds: dict[str, set[str]
         "daemon stop": {"--pretty", "--help", "-h"},
         "daemon restart": {"--idle-minutes", "--pretty", "--help", "-h"},
         "daemon serve": {"--idle-minutes", "--pretty", "--help", "-h"},
+        "doctor": {"--sw-install-dir", "--pretty", "--help", "-h"},
+        "skill status": {"--source", "--pretty", "--help", "-h"},
+        "skill install": {"--target", "--source", "--pretty", "--help", "-h"},
+        "skill sync": {"--target", "--source", "--pretty", "--help", "-h"},
+        "skill uninstall": {"--target", "--pretty", "--help", "-h"},
         "batch": {"--file", "--stdin", "--json", "--pretty", "--help", "-h"},
         "schema": {"--pretty", "--help", "-h"},
         "search": {"--pretty", "--help", "-h"},
@@ -668,7 +704,7 @@ def verify_skill_consistency(runner: CheckRunner, valid_cmds: dict[str, set[str]
         "select": valid_cmds["select select"],
     }
     docs = [GLOBAL_SKILL_DIR / "SKILL.md", *sorted((GLOBAL_SKILL_DIR / "references").glob("*.md")), REPO_ROOT / "README.md"]
-    groups = {"daemon", "doc", "sketch", "feature", "asm", "view", "select", "inspect", "sim", "batch", "schema", "search", "call"}
+    groups = {"daemon", "doctor", "skill", "doc", "sketch", "feature", "asm", "view", "select", "inspect", "sim", "batch", "schema", "search", "call"}
     issues: list[str] = []
     checked = 0
 
@@ -693,13 +729,13 @@ def verify_skill_consistency(runner: CheckRunner, valid_cmds: dict[str, set[str]
                 continue
             if g == "select" and (len(tokens) == 2 or tokens[2].startswith("-")):
                 cmd_key, rest = "select", tokens[2:]
-            elif g in ("batch", "schema", "search", "call"):
+            elif g in ("doctor", "batch", "schema", "search", "call"):
                 cmd_key, rest = g, tokens[2:]
             else:
                 if len(tokens) < 3 or tokens[2].startswith("<") or tokens[2].startswith("-") or "*" in tokens[2]:
                     continue
                 a = tokens[2].rstrip(".,;:)）")
-                if "/" in a:
+                if "/" in a or "|" in a:
                     continue
                 cmd_key, rest = f"{g} {a}", tokens[3:]
             checked += 1
@@ -732,7 +768,7 @@ def verify_skill_consistency(runner: CheckRunner, valid_cmds: dict[str, set[str]
         ("完全定义", "完全定义"),
         ("双模式交付-协同", "人机实时协同模式"),
         ("双模式交付-离线释放", "--release-process true"),
-        ("项目保存路径", r"D:\Data\3D打印模型\AI建模\<项目名>"),
+        ("项目保存路径", "./outputs/<项目名>/"),
     ]
     missing_3d = [label for label, needle in required_3d if needle not in p3d]
     runner.check(

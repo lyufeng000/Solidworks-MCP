@@ -37,10 +37,22 @@ internal static class CliApp
                     ["ok"] = true,
                     ["name"] = "sw",
                     ["version"] = ver,
+                    ["targetYear"] = SwCompatibility.Profile.Year,
+                    ["support"] = SwCompatibility.Profile.Support,
                     ["groups"] = ToolRegistry.Groups.Length,
                     ["pipe"] = IpcProtocol.GetPipeName()
                 });
                 return CliExitCodes.Ok;
+            }
+
+            if (first.Equals("doctor", StringComparison.OrdinalIgnoreCase))
+            {
+                return await CliDoctor.HandleCommandAsync(args[1..]);
+            }
+
+            if (first.Equals("skill", StringComparison.OrdinalIgnoreCase))
+            {
+                return CliSkillManager.HandleCommand(args[1..]);
             }
 
             if (first.Equals("help", StringComparison.OrdinalIgnoreCase))
@@ -148,6 +160,16 @@ internal static class CliApp
         }
         if (rest.Length == 1)
         {
+            if (rest[0].Equals("doctor", StringComparison.OrdinalIgnoreCase))
+            {
+                CliHelp.PrintDoctorHelp();
+                return CliExitCodes.Ok;
+            }
+            if (rest[0].Equals("skill", StringComparison.OrdinalIgnoreCase))
+            {
+                CliHelp.PrintSkillHelp();
+                return CliExitCodes.Ok;
+            }
             if (ToolRegistry.GetGroup(rest[0]) != null)
             {
                 CliHelp.PrintGroupHelp(rest[0]);

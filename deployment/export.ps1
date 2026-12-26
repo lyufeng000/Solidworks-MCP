@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [ValidateSet('private-runtime','framework-dependent')][string]$Mode='private-runtime',
     [string]$DotnetRoot,
-    [string]$BundleVersion='1.0.0-deploy.2',
+    [string]$BundleVersion='1.1.0',
     [string]$ServerVersion='1.0.0',
     [int]$ExpectedToolCount=0,
     [switch]$VerifyStage1Baseline
@@ -48,10 +48,38 @@ $assets=Get-Content -LiteralPath (Join-Path $projectRoot 'src\SolidworksMcp\obj\
 $cache=($assets.packageFolders.Keys | Select-Object -First 1)
 if (-not (Test-Path -LiteralPath $cache)) { throw '分发机缺少构建时的 NuGet 缓存，无法收集依赖来源与声明。' }
 [void][IO.Directory]::CreateDirectory($output)
-foreach ($name in @('server','deployment','docs','licenses','evidence')) { [void][IO.Directory]::CreateDirectory((Join-Path $output $name)) }
+foreach ($name in @('server','bin','skills','deployment','docs','licenses','evidence')) { [void][IO.Directory]::CreateDirectory((Join-Path $output $name)) }
 Get-ChildItem -LiteralPath (Join-Path $projectRoot 'artifacts\server') -File |
     Where-Object { $_.Extension -in '.dll','.json' -and $_.Name -notlike 'SolidWorks.Interop.*' } |
     Copy-Item -Destination (Join-Path $output 'server')
+
+# Compile/reuse static native sw.exe launcher and include skills/solidworks + PS5.1/7 installers
+$launcherScript=Join-Path $projectRoot 'scripts\build-launcher.ps1'
+$launcherExe=Join-Path $projectRoot 'artifacts\launcher\sw.exe'
+if (Test-Path -LiteralPath $launcherScript -PathType Leaf) {
+    $null = & $launcherScript -OutputPath $launcherExe
+    if (((Test-Path variable:LASTEXITCODE) -and $LASTEXITCODE -ne 0) -or -not (Test-Path -LiteralPath $launcherExe -PathType Leaf)) {
+        throw "构建原生 sw.exe 启动器失败：$launcherExe"
+    }
+    Copy-Item -LiteralPath $launcherExe -Destination (Join-Path $output 'bin\sw.exe') -Force
+}
+$sourceSkillDir=Join-Path $projectRoot 'skills\solidworks'
+if (Test-Path -LiteralPath (Join-Path $sourceSkillDir 'SKILL.md') -PathType Leaf) {
+    $destSkillDir=Join-Path $output 'skills\solidworks'
+    [void][IO.Directory]::CreateDirectory($destSkillDir)
+    Copy-Item -Path (Join-Path $sourceSkillDir '*') -Destination $destSkillDir -Recurse -Force
+}
+foreach ($pair in @(
+    @('bundle-install.ps1','install.ps1'),
+    @('bundle-install.cmd','install.cmd'),
+    @('bundle-uninstall.ps1','uninstall.ps1'),
+    @('bundle-uninstall.cmd','uninstall.cmd')
+)) {
+    $tplPath=Join-Path $PSScriptRoot $pair[0]
+    if (Test-Path -LiteralPath $tplPath -PathType Leaf) {
+        Copy-Item -LiteralPath $tplPath -Destination (Join-Path $output $pair[1]) -Force
+    }
+}
 foreach ($name in @('common.ps1','configure.ps1','doctor.ps1','probe.ps1','stage1-manifest.json')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $output 'deployment')
 }
@@ -107,7 +135,7 @@ $files=[ordered]@{}
 foreach ($file in Get-ChildItem -LiteralPath $output -File -Recurse | Sort-Object FullName) {
     $files[[IO.Path]::GetRelativePath($output,$file.FullName).Replace('\','/')]=Get-Sha256 $file.FullName
 }
-$manifest=[ordered]@{formatVersion=1;targetYear=$buildTarget.year;toolNames=$toolNames;bundleVersion=$BundleVersion;serverVersion=$ServerVersion;expectedToolCount=$ExpectedToolCount;mode=$Mode;platform='win-x64';binarySha256=$serverDllSha256;stage1SummarySha256=$stage1SummarySha256;runtimeVersion=$(if ($Mode -eq 'private-runtime') {$runtimeVersion} else {$null});builtAt=[DateTimeOffset]::Now.ToString('o');files=$files}
+$manifest=[ordered]@{formatVersion=1;targetYear=$buildTarget.year;toolNames=$toolNames;bundleVersion=$BundleVersion;serverVersion=$ServerVersion;expectedToolCount=$ExpectedToolCount;mode=$Mode;platform='win-x64';includesCliLauncher=(Test-Path -LiteralPath (Join-Path $output 'bin\sw.exe') -PathType Leaf);includesSkill=(Test-Path -LiteralPath (Join-Path $output 'skills\solidworks\SKILL.md') -PathType Leaf);binarySha256=$serverDllSha256;stage1SummarySha256=$stage1SummarySha256;runtimeVersion=$(if ($Mode -eq 'private-runtime') {$runtimeVersion} else {$null});builtAt=[DateTimeOffset]::Now.ToString('o');files=$files}
 $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $output 'distribution-manifest.json') -Encoding utf8NoBOM
 $size=(Get-ChildItem -LiteralPath $output -File -Recurse | Measure-Object Length -Sum).Sum
 @{outputDirectory=$output;bundleVersion=$manifest.bundleVersion;mode=$Mode;files=$files.Count;bytes=$size;manifestSha256=(Get-Sha256 (Join-Path $output 'distribution-manifest.json'));binarySha256=$manifest.binarySha256} | ConvertTo-Json -Compress

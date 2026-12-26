@@ -355,7 +355,7 @@ internal static class ToolRegistry
                 LegacyName: legacyName,
                 ShortSummary: mapped.Summary,
                 Description: isCapture
-                    ? "通过 SW API 输出模型标准视图并自动将 PNG 落盘到 --out（默认 D:\\Data\\.temp\\sw-captures\\），stdout 仅返回精简 JSON（含 path、宽高、视图号与字节数），不输出 base64。view=1前/2后/3左/4右/5上/6下/7等轴测。"
+                    ? "通过 SW API 输出模型标准视图并自动将 PNG 落盘到 --out（默认 %TEMP%\\sw-captures\\，可用 SW_CAPTURE_DIR 覆盖），stdout 仅返回精简 JSON（含 path、宽高、视图号与字节数），不输出 base64。view=1前/2后/3左/4右/5上/6下/7等轴测。"
                     : desc,
                 ReadOnly: toolAttr.ReadOnly,
                 Destructive: toolAttr.Destructive,
@@ -391,7 +391,7 @@ internal static class ToolRegistry
     static ParamDescriptor[] BuildCaptureParameters() =>
     [
         new("document", "--document", NormalizeKey("document"), typeof(string), "string", true, false, null, "目标已激活文档句柄（如 sw:1）", []),
-        new("out", "--out", NormalizeKey("out"), typeof(string), "string?", false, true, null, "输出 PNG 绝对/相对路径或目录；省略时自动保存到 D:\\Data\\.temp\\sw-captures\\（退回 %TEMP%\\sw-captures\\）", ["--path"]),
+        new("out", "--out", NormalizeKey("out"), typeof(string), "string?", false, true, null, "输出 PNG 绝对/相对路径或目录；省略时自动保存到 %TEMP%\\sw-captures\\（可用 SW_CAPTURE_DIR 或 SW_TEMP_DIR 覆盖）", ["--path"]),
         new("view", "--view", NormalizeKey("view"), typeof(int), "int", false, true, 7, "标准视图编号：1前/2后/3左/4右/5上/6下/7等轴测（默认 7）", []),
         new("width", "--width", NormalizeKey("width"), typeof(int), "int", false, true, 1280, "输出图像宽度像素 256..2048（默认 1280）", []),
         new("height", "--height", NormalizeKey("height"), typeof(int), "int", false, true, 960, "输出图像高度像素 256..2048（默认 960）", [])

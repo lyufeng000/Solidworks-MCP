@@ -11,5 +11,6 @@
     <Compile Include="../../src/SolidworksMcp/NativeSettings.cs" />
     <Compile Include="../../src/SolidworksMcp/FlowNativeParameters.cs" />
     <Compile Include="../../src/SolidworksMcp/Compatibility/SwProfile.cs" />
+    <Compile Include="../../src/SolidworksMcp/Cli/CliSkillManager.cs" />
   </ItemGroup>
 </Project>

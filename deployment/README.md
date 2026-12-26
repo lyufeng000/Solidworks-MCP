@@ -4,12 +4,20 @@
 
 本目录为服务 **1.0.0**（含 **70 个 MCP 工具**）提供独立部署层（当前默认版本 **`1.0.0-deploy.2`**）。`stage1-manifest.json` 仍保留作为第一阶段 266 个基线文件的归档校验清单；如须验证未改动的第一阶段原始目录，可在导出时显式传入 `-VerifyStage1Baseline`。
 
-## 生成可分发目录
+## 生成可分发目录与 GitHub Release 压缩包
 
-在完整项目根目录使用 PowerShell 7：
+推荐使用统一发版脚本（在 SW 2025 与 SW 2026 两台构建机上各自执行同一命令，再把产物汇总到同一个 GitHub Release）：
 
 ```powershell
-.\deployment\export.ps1 -OutputDirectory (Join-Path $PWD 'dist\SolidworksMcp-1.0.0-deploy.2-win-x64')
+.\scripts\pack-release.ps1 -Version v1.1.0
+```
+
+脚本会在 `dist\releases\v1.1.0\` 下生成对应年份的 `standalone`（自带私有 .NET 10 Desktop Runtime）、`lite`（依赖系统 .NET 10）、纯 Skill 包 `solidworks-skill-v1.1.0.zip` 及 `SHA256SUMS.txt`，所有发行包均内置预编译原生 `bin\sw.exe`、`skills\solidworks\`、双击安装/卸载器（`install.cmd` / `install.ps1` / `uninstall.cmd` / `uninstall.ps1`，兼容 PowerShell 5.1 与 7）与旧版 stdio MCP 部署脚本。
+
+若仅导出未压缩目录（如用于 `deployment/test_portability.py`），可继续直接运行：
+
+```powershell
+.\deployment\export.ps1 -OutputDirectory (Join-Path $PWD 'dist\SolidworksCli-1.1.0-win-x64')
 ```
 
 默认 `private-runtime` 模式：从分发机已安装的 .NET 10 x64 中收集版本一致的 `dotnet.exe`、`host/fxr`、NETCore、WindowsDesktop 和原始声明文件，并连同 `artifacts\server` 下当前构建的 **70 工具**服务端构建产物一并导出。**不重新编译服务**，不携带 SDK、ASP.NET、SW DLL、许可证、用户模板或模型，也不生成压缩包。需要输出目录不存在；失败会保留现场，不自动删除或覆盖文件。
@@ -26,14 +34,18 @@
 
 | 路径 | 用途 |
 |---|---|
+| `install.cmd` / `install.ps1` | 双击/命令行一键安装器（兼容 PS 5.1/7）：校验哈希、部署 CLI、同步多宿主 Skill 并运行 `sw doctor` |
+| `uninstall.cmd` / `uninstall.ps1` | 清理守护进程、全局 `sw` 入口与 Skill（不触碰 SOLIDWORKS 及模型文件） |
+| `bin/sw.exe` | 零外部依赖预编译原生 Win32 启动器（支持 `sw.cfg` 与便携免安装模式） |
+| `skills/solidworks/` | 内置完整 Agent Skill（离线供 `sw skill sync` 与跨宿主同步） |
 | `AGENT_DEPLOYMENT.md` | 接收方 Agent 的独立操作入口 |
-| `server/` | 第一阶段原样 DLL、依赖和运行配置，不含 PDB/本机配置 |
-| `runtime/` | 可选的目录私有 .NET；不安装到系统、不改变系统 PATH |
-| `deployment/` | 自检、配置生成、只读协议探测及基线标识 |
+| `server/` | 目标 SW 主版本服务端 DLL、依赖和运行配置，不含 `SolidWorks.Interop.*`、PDB 或本机配置 |
+| `runtime/` | 可选的目录私有 .NET 10 Desktop Runtime；不安装到系统、不改变系统 PATH |
+| `deployment/` | 传统 MCP 自检、配置生成、只读协议探测及基线标识 |
 | `docs/` | 工具和使用指南；完整项目中未随附的原始记录标为来源说明 |
 | `evidence/` | 第一阶段汇总和当时审计，保留原始哈希；不是本分发目录的审计结果 |
 | `licenses/` | 第三方声明和依赖元数据 |
-| `distribution-manifest.json` | 本分发目录逐文件哈希、版本、运行时版本 |
+| `distribution-manifest.json` | 本分发目录逐文件哈希、目标 SW 年份、版本、运行时版本 |
 
 `doctor.ps1` 会检查所有清单文件，也拒绝 `server/`、`runtime/` 中额外的文件。哈希用于识别复制损坏或变更，不是数字签名；分发方可另外向接收方提供清单 SHA-256。第一阶段基线服务 DLL 哈希记录在 `stage1-manifest.json`（`a060cbf374b7148a5459345207cda6e5f3b0381056a352269424eba8abb05017`）；最新 **70 工具**服务端 DLL 哈希以导出生成的 `distribution-manifest.json` 为准。
 

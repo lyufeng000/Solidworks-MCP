@@ -1,0 +1,132 @@
+﻿#requires -Version 7.0
+param(
+    [string]$Version = 'v1.1.0',
+    [string]$OutputRoot = '',
+    [string]$SwInstallDir = $env:SW_INSTALL_DIR,
+    [ValidateSet('2025','2026')][string]$TargetYear,
+    [string]$DotnetRoot = '',
+    [string]$PackageSource = '',
+    [ValidateSet('standalone','lite')][string[]]$Modes = @('standalone','lite'),
+    [switch]$SkipBuild,
+    [switch]$SkipSkillArchive
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$projectRoot = Split-Path -Parent $PSScriptRoot
+$cleanVersion = $Version.Trim()
+$bundleVer = $cleanVersion.TrimStart('v', 'V')
+if (-not $OutputRoot) {
+    $OutputRoot = Join-Path $projectRoot ("dist\releases\$cleanVersion")
+}
+$OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
+New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
+
+# 1. Build server + native sw.exe launcher
+if (-not $SkipBuild) {
+    $buildArgs = @{}
+    if ($SwInstallDir) { $buildArgs['SwInstallDir'] = $SwInstallDir }
+    if ($TargetYear) { $buildArgs['TargetYear'] = $TargetYear }
+    if ($PackageSource) { $buildArgs['PackageSource'] = $PackageSource }
+    & (Join-Path $PSScriptRoot 'build.ps1') @buildArgs
+    if ((Test-Path variable:LASTEXITCODE) -and $LASTEXITCODE -ne 0) { throw 'scripts\build.ps1 执行失败。' }
+}
+
+$launcherExe = Join-Path $projectRoot 'artifacts\launcher\sw.exe'
+$launcherInfo = & (Join-Path $PSScriptRoot 'build-launcher.ps1') -OutputPath $launcherExe -Force | ConvertFrom-Json
+if ((Test-Path variable:LASTEXITCODE) -and $LASTEXITCODE -ne 0) { throw 'scripts\build-launcher.ps1 执行失败。' }
+
+$targetMetaPath = Join-Path $projectRoot 'artifacts\server\sw-target.json'
+if (-not (Test-Path -LiteralPath $targetMetaPath -PathType Leaf)) {
+    throw "缺少 $targetMetaPath，请先运行 scripts\build.ps1。"
+}
+$targetMeta = Get-Content -LiteralPath $targetMetaPath -Raw | ConvertFrom-Json
+$year = [int]$targetMeta.year
+if ($TargetYear -and $year -ne [int]$TargetYear) {
+    throw "当前构建目标 SW $year 与 -TargetYear $TargetYear 不一致。"
+}
+
+function Write-Sha256Sidecar([string]$ZipPath) {
+    $hash = (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $name = [IO.Path]::GetFileName($ZipPath)
+    [IO.File]::WriteAllText("$ZipPath.sha256", "$hash  $name`n", [Text.UTF8Encoding]::new($false))
+    return $hash
+}
+
+$stagingRoot = Join-Path $OutputRoot ("staging-sw$year")
+if (Test-Path -LiteralPath $stagingRoot) {
+    Remove-Item -LiteralPath $stagingRoot -Recurse -Force
+}
+New-Item -ItemType Directory -Path $stagingRoot -Force | Out-Null
+
+$artifacts = [Collections.Generic.List[object]]::new()
+$exportScript = Join-Path $projectRoot 'deployment\export.ps1'
+
+foreach ($m in $Modes) {
+    $exportMode = if ($m -eq 'standalone') { 'private-runtime' } else { 'framework-dependent' }
+    $bundleName = "SolidworksCli-$cleanVersion-sw$year-win-x64-$m"
+    $stageDir = Join-Path $stagingRoot $bundleName
+    $exportArgs = @{
+        OutputDirectory = $stageDir
+        Mode = $exportMode
+        BundleVersion = $bundleVer
+    }
+    if ($DotnetRoot) { $exportArgs['DotnetRoot'] = $DotnetRoot }
+    $exportJson = & $exportScript @exportArgs
+    if ((Test-Path variable:LASTEXITCODE) -and $LASTEXITCODE -ne 0) { throw "导出 $m 发行目录失败。" }
+
+    $zipPath = Join-Path $OutputRoot "$bundleName.zip"
+    if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
+    Compress-Archive -Path (Join-Path $stageDir '*') -DestinationPath $zipPath -CompressionLevel Optimal
+    $zipHash = Write-Sha256Sidecar $zipPath
+    $artifacts.Add([ordered]@{
+        kind = $m
+        targetYear = $year
+        file = [IO.Path]::GetFileName($zipPath)
+        path = $zipPath
+        bytes = (Get-Item -LiteralPath $zipPath).Length
+        sha256 = $zipHash
+        stagingDir = $stageDir
+    })
+}
+
+# Standalone Skill-only archive (for Skill marketplaces or manual Agent install)
+if (-not $SkipSkillArchive) {
+    $skillZip = Join-Path $OutputRoot "solidworks-skill-$cleanVersion.zip"
+    if (Test-Path -LiteralPath $skillZip) { Remove-Item -LiteralPath $skillZip -Force }
+    Compress-Archive -Path (Join-Path $projectRoot 'skills\solidworks') -DestinationPath $skillZip -CompressionLevel Optimal
+    $skillHash = Write-Sha256Sidecar $skillZip
+    $artifacts.Add([ordered]@{
+        kind = 'skill-only'
+        targetYear = $null
+        file = [IO.Path]::GetFileName($skillZip)
+        path = $skillZip
+        bytes = (Get-Item -LiteralPath $skillZip).Length
+        sha256 = $skillHash
+        stagingDir = (Join-Path $projectRoot 'skills\solidworks')
+    })
+}
+
+# Copy one-line remote installer into release folder as well
+$remoteInstaller = Join-Path $PSScriptRoot 'install-remote.ps1'
+if (Test-Path -LiteralPath $remoteInstaller -PathType Leaf) {
+    Copy-Item -LiteralPath $remoteInstaller -Destination (Join-Path $OutputRoot 'install-remote.ps1') -Force
+}
+
+# Rebuild combined SHA256SUMS.txt covering all .zip artifacts in OutputRoot (supports merging sw2025 + sw2026)
+$sumLines = @(Get-ChildItem -LiteralPath $OutputRoot -Filter '*.zip' -File | Sort-Object Name | ForEach-Object {
+    $h = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$h  $($_.Name)"
+})
+[IO.File]::WriteAllText((Join-Path $OutputRoot 'SHA256SUMS.txt'), ($sumLines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+
+[ordered]@{
+    version = $cleanVersion
+    targetYear = $year
+    interopVersion = $targetMeta.interopVersion
+    launcher = $launcherInfo
+    outputRoot = $OutputRoot
+    artifacts = @($artifacts.ToArray())
+    checksumFile = (Join-Path $OutputRoot 'SHA256SUMS.txt')
+} | ConvertTo-Json -Depth 6

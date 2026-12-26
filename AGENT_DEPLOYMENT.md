@@ -42,11 +42,12 @@
 
 5. 调用 `sw_documents`，保留已有文档及未保存修改。用本机有效模板新建独立测试零件；完成尺寸、草图约束、实体数量、体积、保存重开验证后，再接收正式建模任务。装配任务还须检查自由度和干涉。协议连通不等于几何精度验收。
 
-## 配套建模 Skill
+## 配套建模 Skill 与 CLI 一体化分发
 
-源码项目另提供 `skills/solidworks/`（配合全局 `sw` CLI 使用），包含可独立复制的 `SKILL.md`、五份按需参考和宿主显示元数据。将整个文件夹放入接收方 Agent 的 Skill 搜索目录，确认已发现后用 `$solidworks` 或客户端支持的方式调用；MCP 兼容模式下 `configure.ps1` 会生成带 `mcp` 子命令参数的 stdio 配置。
+当前由 `deployment/export.ps1` / `scripts/pack-release.ps1` 导出的发行包已完整内置 `bin/sw.exe`、`skills/solidworks/` 及双击安装器（`install.cmd` / `install.ps1` / `uninstall.cmd` / `uninstall.ps1`）：
 
-已生成的 `1.0.0-deploy.2` 分发目录不包含 Skill，现有导出脚本也不会自动收集它；分发方需将完整 Skill 文件夹一并提供。详情见源码项目的 [Skill 使用说明](docs/modeling-skill.md)。
+- **推荐使用 CLI + Skill 模式**：双击 `install.cmd` 或运行 `.\install.ps1` 即可完成 `sw` 全局注册、多宿主 Skill 自动同步（支持 Antigravity / Claude Code / Codex / Cursor / `.agents`）与 `sw doctor` 只读自检；后续可用 `sw skill sync --target auto` 随时保持 Skill 与 CLI 版本一致。
+- **传统 stdio MCP 模式**：仍可按上方步骤通过 `deployment/configure.ps1` 生成带 `mcp` 参数的配置；如仅手动分发 Skill 文件夹，放入目标 Agent 的 Skill 搜索目录即可（详情见 [Skill 使用说明](docs/modeling-skill.md)）。
 
 ## 非默认安装位置与多个版本
 

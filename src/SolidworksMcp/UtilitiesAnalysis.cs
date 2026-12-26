@@ -520,7 +520,8 @@ public sealed partial class SwWorker
         }
         else
         {
-            string baseTemp = Directory.Exists(@"D:\Data\.temp") ? @"D:\Data\.temp" : Path.GetTempPath();
+            string? envTemp = System.Environment.GetEnvironmentVariable("SW_TEMP_DIR");
+            string baseTemp = !string.IsNullOrWhiteSpace(envTemp) ? Path.GetFullPath(envTemp.Trim()) : Path.GetTempPath();
             outDir = Path.Combine(baseTemp, "swmcp-compare", Guid.NewGuid().ToString("N")[..10]);
             Directory.CreateDirectory(outDir);
         }

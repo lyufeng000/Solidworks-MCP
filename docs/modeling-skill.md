@@ -18,19 +18,21 @@
 
 ## 分发与安装
 
-运行 `.\scripts\install-cli.ps1` 会自动镜像同步 `skills/solidworks/` 到本机全局 Skill 目录；手动分发时复制整个 `skills/solidworks/` 并保留内部相对路径。它不依赖开发者的用户名、盘符、Python 环境或外部项目文档；示例中的模型路径、句柄需要按目标电脑实际返回替换。
+发行包与源码安装均已内置 `skills/solidworks/` 并提供统一管理入口：
+
+- **发行包安装（推荐）**：解压 GitHub Release 发行包后双击 `install.cmd`（或运行 `.\install.ps1`），或使用一行脚本 `irm https://raw.githubusercontent.com/lyufeng000/Solidworks-MCP/main/scripts/install-remote.ps1 | iex`，自动完成 `sw` CLI 安装与多宿主 Skill 同步；
+- **源码安装**：运行 `.\scripts\install-cli.ps1`，内置调用 `sw skill sync --target auto` 将 Skill 同步到本机已检测的 Agent 宿主目录（支持 Antigravity / Claude Code / Codex / Cursor / `.agents`，自动识别软链并去重）；
+- **日常同步与状态核查**：任何时候可执行 `sw skill status`、`sw skill sync --target auto` 或 `sw doctor` 核对版本一致性；
+- **纯 Skill 分发**：也可单独分发 `solidworks-skill-<version>.zip` 或复制整个 `skills/solidworks/` 文件夹（保留内部相对路径），`SKILL.md` 开头会在检测到未安装 `sw` 时自动引导用户安装配套 CLI。
 
 | 接收方情况 | 操作 |
 |---|---|
-| Agent 支持 `SKILL.md` 目录发现 | 将整个 `solidworks` 文件夹放入该客户端配置的 Skill 搜索目录，按客户端规则刷新或新开会话 |
-| Agent 支持读取文件，但没有 Skill 自动发现 | 明确要求先读取 `solidworks/SKILL.md`，再按入口读取相对引用 |
-| 尚未安装 CLI 或部署 MCP | 先按 [README.md](../README.md) 运行 `scripts/install-cli.ps1`，或按 [部署说明](../AGENT_DEPLOYMENT.md) 部署 MCP 兼容模式 |
+| 希望开箱即用（含 CLI + Skill） | 下载对应 SW 年份的 `standalone` 发行包解压双击 `install.cmd`，或运行 `install-remote.ps1` |
+| 已有 `sw` CLI，需装到新 Agent 客户端 | 运行 `sw skill install --target claude`（或 `auto` / `all` / 自定义目录） |
+| 仅拿到纯 `solidworks` Skill 目录 | 放入客户端 Skill 搜索目录；首次对话按 `SKILL.md` 第 0 节运行 `sw doctor` 按需补装 CLI |
+| 需部署传统 stdio MCP 兼容模式 | 按 [部署说明](../AGENT_DEPLOYMENT.md) 运行 `deployment/configure.ps1` |
 
-支持 `$skill-name` 的客户端可用 `$solidworks` 显式调用；同时保留默认自动选择，不限制为只能显式调用。`agents/openai.yaml` 是可选的宿主元数据，其他客户端可忽略它并直接读取 `SKILL.md`。
-
-安装后确认客户端实际发现的是此 Skill，并能读取五个参考文件。MCP 工具名可能带宿主前缀，以实时发现的工具名及 Schema 为准。Skill 不包含 SW、模板、许可证或 .NET 运行时；MCP 和 SW 的目标电脑要求仍按部署说明执行。
-
-**现有分发目录**：已保存的两个 `dist/SolidworksMcp-1.0.0-deploy.1-*` 保持原样，其中不包含本 Skill。现有 `deployment/export.ps1` 也没有自动收集 `skills/`。分发时将完整 Skill 文件夹与 MCP 目录一起提供，作为独立配套内容；不要直接改动已生成目录及其清单。
+支持 `$skill-name` 的客户端可用 `$solidworks` 显式调用；同时保留默认自动选择，不限制为只能显式调用。`agents/openai.yaml` 是可选的宿主元数据，其他客户端可忽略它并直接读取 `SKILL.md`。Skill 不包含任何开发者私有盘符、用户名或达索 `SolidWorks.Interop.*` 二进制。
 
 ## 调用示例
 

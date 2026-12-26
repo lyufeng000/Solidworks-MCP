@@ -4,7 +4,7 @@
 
 ## 1. 组件插入与装配上下文实体
 
-1. **同目录先行保存**：所有子零件先保存到统一的项目目录（3D 打印项目放 `D:\Data\3D打印模型\AI建模\<项目名>\`），再用 `sw asm add` 插入装配体。
+1. **同目录先行保存**：所有子零件先保存到统一的项目目录（用户指定目录，或默认 `./outputs/<项目名>/`），再用 `sw asm add` 插入装配体。
 2. **明确初始定位**：首个基准组件通常设 `fixedComponent=true`，其余组件给出明确初始 `translationMm`（`mm`），随后用 `sw asm list` 读回真实变换矩阵核实位姿。
 3. **跨实例必须映射上下文**：
    - 先在源零件中为配合面/边创建持久引用（`sw select ref-create`）；
@@ -13,7 +13,7 @@
 
 ```powershell
 # 插入固定基准件（数组支持逗号分隔或 JSON）
-sw asm add --document <asmHandle> --path "D:\Data\3D打印模型\AI建模\MyProj\base.SLDPRT" --translation-mm 0,0,0 --fixed-component true
+sw asm add --document <asmHandle> --path "<项目目录>\base.SLDPRT" --translation-mm 0,0,0 --fixed-component true
 
 # 将零件面映射到具体组件实例上下文
 sw asm entity --document <asmHandle> --component <compHandle> --source-entity <partFaceHandle>

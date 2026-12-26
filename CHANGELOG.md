@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **CLI + Skill 一体化分发体系与内置运维命令**：
+  - **新增 `sw doctor` 与 `sw skill` 内置命令（`CliDoctor.cs`、`CliSkillManager.cs`）**：`sw doctor` 纯本地只读检查 CLI 目标年份、.NET 运行时、本机 SOLIDWORKS 安装与 9 个 Interop 主版本、Daemon 状态及全部 Agent 宿主 Skill 同步状态（绝不启动 Daemon 或 SOLIDWORKS）；`sw skill status|install|sync|uninstall` 支持自动探测并镜像同步 Antigravity / Claude Code / Codex / Cursor / `.agents` 及自定义目录，自动识别软链/目录联接并去重。
+  - **配置驱动原生 Win32 启动器（`src/SwLauncher/sw_launcher.c`、`scripts/build-launcher.ps1`）**：预编译 ~27 KB 零外部依赖 `sw.exe`，支持已安装模式（UTF-8 `sw.cfg`）与解压即用的便携相对路径模式，消除接收方电脑对 `gcc` / `csc.exe` 编译器的依赖；同步修复 `IpcProtocol.cs` 在私有 `runtime\dotnet.exe` 下自动拉起后台 Daemon 的运行时继承逻辑。
+  - **双受众分发打包与一键安装器（`deployment/export.ps1`、`scripts/pack-release.ps1`、`scripts/install-remote.ps1`、`deployment/bundle-install.*`）**：导出包现完整内置 `bin/sw.exe`、`skills/solidworks/` 与兼容 Windows PowerShell 5.1 / PowerShell 7 的 `install.cmd` / `install.ps1` / `uninstall.cmd` / `uninstall.ps1`；`pack-release.ps1` 按 SW 主版本（2025/2026）输出 `standalone`、`lite`、纯 Skill 包与 `SHA256SUMS.txt`；`install-remote.ps1` 支持在线一行安装与离线 `-FromZip` 安装并强制校验 SHA-256。
+  - **清理个人硬编码路径**：移除 `SwDaemonServer.cs`、`DesignChecker.cs`、`UtilitiesAnalysis.cs`、`ToolRegistry.cs`、`skills/solidworks/`、`tests/cli_e2e.py` 与 `README.md` 中的开发者私有盘符/用户名路径，统一改用 `%TEMP%`（支持 `SW_CAPTURE_DIR` / `SW_TEMP_DIR` 覆盖）与工作区/用户文档默认目录；并在 `SKILL.md` 新增第 0 节环境前置自检与安装引导。
 - **Issue #2 全量修复与 SW 2025 SP5 实机验收通过**：
   - **Flow 原生参数读取/同步隔离不可读字段（`FlowNativeParameters.cs`）**：枚举 `GlobalInitialConditions` 前先试读 `GetValue`，跳过不可读/无效状态参数（如 `solidTemperatureK`，`type=94` / `status=4` `nikParameterManageValueErrors_InvalidValue`）并披露在 `unavailableParameters`；`native_sync` 显式写入不可用字段时原子报错拒绝、零部分写入。
   - **Flow 原生求解 `VT_VOID` 结果加载与 COM/RCW 加固（`FlowSimulation.cs`）**：修复 `RunExisting` 误将 `IFDAResultHandler.LoadLastResults()` 的 `VT_VOID` 返回值判空导致失败的问题，保留真实 COM 异常并直接从 `reader` 读取全部 Goals 与压力/速度/温度极值；同步加固 `ReadNativeGoals`、`TryGetParameterMinMax` 及逆序去重 RCW 释放。

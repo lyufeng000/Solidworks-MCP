@@ -34,11 +34,7 @@ sw doc list
 
 ## 3. 文件保存与目录规范
 
-- **统一存放路径**：所有新建或另存的 3D 打印模型统一存入：
-  ```text
-  D:\Data\3D打印模型\AI建模\<项目名>\
-  ```
-  同一项目的全部关联零件与装配体必须放在同一项目目录下，保证装配引用清晰不丢失（保存前确保父目录已存在）。
+- **统一存放路径**：优先保存到用户指定的项目目录；若用户未指定路径，按项目归档到当前工作区 `./outputs/<项目名>/`（无活动工作区时默认存入 `%USERPROFILE%\Documents\SOLIDWORKS-AI\<项目名>\`）。同一项目的全部关联零件与装配体必须放在同一项目目录下，保证装配引用清晰不丢失（保存前确保父目录已存在）。
 - **默认交付格式**：
   - 单零件默认保存原生 `.sldprt`；
   - 多零件默认保存原生 `.sldasm` + 全部关联 `.sldprt`。
@@ -92,4 +88,4 @@ sw doc list
    - 实体数量、体积与设计相符；
    - 精确包围盒（`exactBoxesMm`）严格未超 **`280 × 280 × 280 mm`**。
 3. **装配必检**：调用 `sw asm interference` 做全装配干涉检查，同时核对 `complete=true`（避免因未解析/抑制组件造成假阴性）及组件位姿变换。
-4. **视觉截图肉眼核验**：在关键成型节点与最终收尾前，必须执行 `sw view capture --document <doc>`（支持 `--out <path>`、`--view 1..7`、`--width`、`--height`，未指定 `--out` 时默认落盘至 `D:\Data\.temp\sw-captures\` PNG）截取**等轴测**及必要多角度（正视/俯视/局部）视图；命令 stdout 只返回精简 JSON `{path,format,width,height,view,bytes}`（不吐 base64），**必须使用 `read_file` 打开图片肉眼确认**无破面、无倒挂、无错位、比例协调后再交付。
+4. **视觉截图肉眼核验**：在关键成型节点与最终收尾前，必须执行 `sw view capture --document <doc>`（支持 `--out <path>`、`--view 1..7`、`--width`、`--height`，未指定 `--out` 时默认落盘至 `%TEMP%\sw-captures\` PNG，可用 `SW_CAPTURE_DIR` 覆盖）截取**等轴测**及必要多角度（正视/俯视/局部）视图；命令 stdout 只返回精简 JSON `{path,format,width,height,view,bytes}`（不吐 base64），**必须使用 `read_file` 打开图片肉眼确认**无破面、无倒挂、无错位、比例协调后再交付。

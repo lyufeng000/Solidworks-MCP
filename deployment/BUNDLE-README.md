@@ -1,8 +1,26 @@
-# Solidworks MCP 1.0.0 可分发目录
+# Solidworks CLI + Skill 可分发发行包
 
-**接收方 Agent 请先阅读 [AGENT_DEPLOYMENT.md](AGENT_DEPLOYMENT.md)。** 该目录携带第一阶段已验收的原样服务及部署工具，分发目录版本为 `1.0.0-deploy.1`。
+本目录包含预编译的 `sw` CLI、热驻留守护进程、配套 `skills/solidworks/` Agent Skill 及旧版 stdio MCP 兼容部署工具。运行要求 Windows x64 与已正常授权的对应主版本 SOLIDWORKS；包含 `runtime/` 目录的独立版（`standalone`）无需安装 .NET 10、SDK、Python、Git 或编译器。
 
-在本目录用 PowerShell 7 x64 执行：
+## 快速安装（推荐：CLI + Skill）
+
+- **机械工程师 / 双击安装**：直接双击本目录的 `install.cmd`（兼容 Windows 自带 PowerShell 5.1 与 PowerShell 7）。
+- **命令行安装**：
+  ```powershell
+  .\install.ps1
+  ```
+  安装器会校验二进制哈希、部署运行本体到 `%USERPROFILE%\.local\apps\solidworks`、安装全局 `sw.exe` 到 `%USERPROFILE%\.local\bin` 并写入用户 `PATH`、自动同步 Skill 到本机已检测的 Agent 目录（Antigravity / Claude Code / Codex / Cursor / `.agents`），最后运行只读自检 `sw doctor`（不启动 SOLIDWORKS）。
+
+- **便携只读检查（不安装也可直接运行）**：
+  ```powershell
+  .\bin\sw.exe doctor --pretty
+  .\bin\sw.exe --help
+  ```
+- **卸载**：双击 `uninstall.cmd` 或运行 `.\uninstall.ps1`（默认同步卸载 Skill，保留 Skill 请加 `-KeepSkill`）。
+
+## 传统 stdio MCP 兼容模式（可选）
+
+如果客户端仍需通过 stdio MCP 接入，请在 PowerShell 7 x64 下运行：
 
 ```powershell
 .\deployment\doctor.ps1
@@ -10,10 +28,6 @@
 .\deployment\configure.ps1
 ```
 
-将最后生成的配置片段合并到你的 MCP 客户端。SW 已运行时可额外执行 `deployment/probe.ps1 -Connect`，确认当前交互会话连接。所有命令都不修改客户端的全局配置。
+详细接入规则见 [AGENT_DEPLOYMENT.md](AGENT_DEPLOYMENT.md)、[工具索引](docs/tools.md)、[使用准入](docs/production-readiness.md)、[移植性说明](docs/portability.md) 与 [第三方声明](licenses/README.md)。
 
-必须安装并能正常使用 SOLIDWORKS。`runtime/` 存在时无需另装 .NET；没有该目录时需要 .NET 10 Desktop Runtime x64。启动服务不需要 Python、SDK 或 NuGet。
-
-完整工具说明见 [工具索引](docs/tools.md)，精度与支持范围见 [使用准入](docs/production-readiness.md)，迁移边界见 [移植性说明](docs/portability.md)。第一阶段汇总见 [stage1-summary.json](evidence/stage1-summary.json)，第三方声明见 [licenses/README.md](licenses/README.md)。
-
-移动目录或换电脑后重新生成 MCP 配置。不要单独复制 DLL，不要携带上一台电脑的 SW 接口库、模板路径和客户端绝对路径。
+不要单独复制 `SolidworksMcp.dll`，也不要携带开发机的 `SolidWorks.Interop.*`、模板路径或绝对配置路径。

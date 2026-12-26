@@ -424,6 +424,82 @@ foreach (double power in new[] {800d, 1400d})
     }
 }
 
+RunCliSkillManagerTests();
+
+void RunCliSkillManagerTests()
+{
+    var tempRoot = Path.Combine(Path.GetTempPath(), "sw-offline-skill-" + Guid.NewGuid().ToString("N")[..10]);
+    try
+    {
+        var srcDir = Path.Combine(tempRoot, "src-skill");
+        var fakeHome = Path.Combine(tempRoot, "home");
+        Directory.CreateDirectory(Path.Combine(srcDir, "references"));
+        Directory.CreateDirectory(Path.Combine(srcDir, "agents"));
+        File.WriteAllText(Path.Combine(srcDir, "SKILL.md"), "---\nname: solidworks\n---\n# Test Skill\n");
+        File.WriteAllText(Path.Combine(srcDir, "agents", "openai.yaml"), "display_name: SOLIDWORKS\n");
+        File.WriteAllText(Path.Combine(srcDir, "references", "a.md"), "ref a\n");
+
+        // Fresh home without any host directories falls back to antigravity + agents
+        Directory.CreateDirectory(fakeHome);
+        var freshTargets = SolidworksMcp.Cli.CliSkillManager.ResolveTargetDirectories(fakeHome, "auto", forUninstall: false);
+        Check(freshTargets.Count == 2 && freshTargets.Any(t => t.Host == "antigravity") && freshTargets.Any(t => t.Host == "agents"),
+            "ResolveTargetDirectories auto falls back to antigravity + agents on clean home");
+
+        // Home with .claude and .codex detects them automatically
+        Directory.CreateDirectory(Path.Combine(fakeHome, ".claude", "skills"));
+        Directory.CreateDirectory(Path.Combine(fakeHome, ".codex"));
+        var detectedTargets = SolidworksMcp.Cli.CliSkillManager.ResolveTargetDirectories(fakeHome, "auto", forUninstall: false);
+        Check(detectedTargets.Any(t => t.Host == "claude") && detectedTargets.Any(t => t.Host == "codex")
+            && !detectedTargets.Any(t => t.Host == "cursor"),
+            "ResolveTargetDirectories auto detects existing host directories accurately");
+
+        var allTargets = SolidworksMcp.Cli.CliSkillManager.ResolveTargetDirectories(fakeHome, "all", forUninstall: false);
+        Check(allTargets.Count == SolidworksMcp.Cli.CliSkillManager.KnownHosts.Length,
+            "ResolveTargetDirectories all covers every known Agent host");
+
+        var customSkillsDir = Path.Combine(tempRoot, "custom-host", "skills");
+        var customTargets = SolidworksMcp.Cli.CliSkillManager.ResolveTargetDirectories(fakeHome, customSkillsDir, forUninstall: false);
+        Check(customTargets.Count == 1 && customTargets[0].Host == "custom"
+            && customTargets[0].Path.EndsWith(Path.Combine("skills", "solidworks"), StringComparison.OrdinalIgnoreCase),
+            "ResolveTargetDirectories appends solidworks when custom target ends with skills");
+
+        // Mirror copy + stale file removal + deterministic digest
+        var claudeDst = Path.Combine(fakeHome, ".claude", "skills", "solidworks");
+        Directory.CreateDirectory(Path.Combine(claudeDst, "old-sub"));
+        File.WriteAllText(Path.Combine(claudeDst, "old-sub", "stale.md"), "stale");
+        int copied = SolidworksMcp.Cli.CliSkillManager.MirrorSkillDirectory(srcDir, claudeDst);
+        Check(copied == 3 && !File.Exists(Path.Combine(claudeDst, "old-sub", "stale.md"))
+            && !Directory.Exists(Path.Combine(claudeDst, "old-sub")),
+            "MirrorSkillDirectory mirrors files and cleans stale files and empty directories");
+
+        var srcDigest = SolidworksMcp.Cli.CliSkillManager.ComputeDirectoryDigest(srcDir);
+        var dstDigest = SolidworksMcp.Cli.CliSkillManager.ComputeDirectoryDigest(claudeDst);
+        Check(!string.IsNullOrEmpty(srcDigest) && srcDigest == dstDigest,
+            "ComputeDirectoryDigest matches identically after mirror");
+
+        var statusOk = SolidworksMcp.Cli.CliSkillManager.BuildStatusJson(fakeHome, srcDir);
+        Check(statusOk["installedHostCount"]!.GetValue<int>() == 1 && statusOk["outOfSyncHostCount"]!.GetValue<int>() == 0,
+            "BuildStatusJson reports 1 installed host and 0 out-of-sync hosts");
+
+        File.AppendAllText(Path.Combine(claudeDst, "SKILL.md"), "\n# local drift\n");
+        var statusDrift = SolidworksMcp.Cli.CliSkillManager.BuildStatusJson(fakeHome, srcDir);
+        Check(statusDrift["outOfSyncHostCount"]!.GetValue<int>() == 1,
+            "BuildStatusJson detects drift when installed skill differs from bundled source");
+
+        // Invalid source without SKILL.md is rejected
+        var invalidSrc = Path.Combine(tempRoot, "not-a-skill");
+        Directory.CreateDirectory(invalidSrc);
+        bool rejectedInvalid = false;
+        try { SolidworksMcp.Cli.CliSkillManager.MirrorSkillDirectory(invalidSrc, claudeDst); }
+        catch (InvalidOperationException) { rejectedInvalid = true; }
+        Check(rejectedInvalid, "MirrorSkillDirectory rejects source missing SKILL.md");
+    }
+    finally
+    {
+        try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true); } catch { }
+    }
+}
+
 sealed class FakeFlowParameter(int status, double value, Exception? error = null)
 {
     public int GetValue(out double val)

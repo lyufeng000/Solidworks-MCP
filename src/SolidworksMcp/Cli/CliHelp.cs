@@ -19,14 +19,16 @@ internal static class CliHelp
             sb.AppendLine($"  {g.Name,-10} {g.Description}");
         }
         sb.AppendLine();
-        sb.AppendLine("发现与兼容:");
+        sb.AppendLine("发现、运维与兼容:");
         sb.AppendLine("  schema     输出指定命令的完整参数 Schema JSON（sw schema <group> <action>）");
         sb.AppendLine("  search     本地关键词检索全部 70 项建模/分析/仿真能力（sw search <keyword>）");
+        sb.AppendLine("  doctor     只读检查本机 SOLIDWORKS、Interop、运行时与 Skill 同步状态（不启动 SW）");
+        sb.AppendLine("  skill      管理多宿主 Agent 全局 Skill（sw skill status|install|sync|uninstall）");
         sb.AppendLine("  call       按旧 sw_* 工具名直通调用（sw call <sw_name> [flags | --json ...]）");
         sb.AppendLine();
         sb.AppendLine("全局选项: --json <str> | --json-file <path> | --stdin | --pretty | --help (-h) | --version (-v)");
         sb.AppendLine("退出码:   0 成功 | 1 执行错误 | 2 参数错误 | 3 守护进程/连接错误");
-        sb.AppendLine("示例:     sw doc --help  |  sw feature extrude --help  |  sw search fillet");
+        sb.AppendLine("示例:     sw doctor  |  sw skill status  |  sw doc --help  |  sw search fillet");
         Console.Out.Write(sb.ToString());
     }
 
@@ -65,6 +67,45 @@ internal static class CliHelp
         if (group.Equals("select", StringComparison.OrdinalIgnoreCase))
             sb.AppendLine("快捷写法: sw select --document <doc> --read-only true  等同于 sw select select ...");
         sb.AppendLine($"详细参数: sw {info.Name} <action> --help  或  sw schema {info.Name} <action>");
+        Console.Out.Write(sb.ToString());
+    }
+
+    public static void PrintDoctorHelp()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("sw doctor — 只读环境自检（绝不启动 Daemon 或 SOLIDWORKS）");
+        sb.AppendLine();
+        sb.AppendLine("用法:");
+        sb.AppendLine("  sw doctor [--sw-install-dir <dir>] [--pretty]");
+        sb.AppendLine();
+        sb.AppendLine("检查项:");
+        sb.AppendLine("  - CLI 目标 SW 年份、运行时路径（私有运行时/系统 .NET 10）与默认截图目录");
+        sb.AppendLine("  - 本机 SOLIDWORKS 安装目录、COM 注册及 9 个 SolidWorks.Interop.* 版本匹配情况");
+        sb.AppendLine("  - 命名管道 Daemon 状态（只读探测，不自动拉起）");
+        sb.AppendLine("  - 内置 Skill 源与各 Agent 宿主全局 Skill 目录的同步一致性");
+        Console.Out.Write(sb.ToString());
+    }
+
+    public static void PrintSkillHelp()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("sw skill — 管理多宿主 Agent 的 solidworks 全局 Skill");
+        sb.AppendLine();
+        sb.AppendLine("用法:");
+        sb.AppendLine("  sw skill status    [--source <dir>] [--pretty]");
+        sb.AppendLine("  sw skill install   [--target <spec>] [--source <dir>] [--pretty]");
+        sb.AppendLine("  sw skill sync      [--target <spec>] [--source <dir>] [--pretty]");
+        sb.AppendLine("  sw skill uninstall [--target <spec>] [--pretty]");
+        sb.AppendLine();
+        sb.AppendLine("目标宿主 (--target，支持逗号分隔):");
+        sb.AppendLine("  auto         自动探测本机已存在的 Agent 宿主目录（默认）");
+        sb.AppendLine("  all          全部已知宿主（antigravity / claude / codex / agents / cursor）");
+        sb.AppendLine("  antigravity  ~/.gemini/config/skills/solidworks");
+        sb.AppendLine("  claude       ~/.claude/skills/solidworks");
+        sb.AppendLine("  codex        ~/.codex/skills/solidworks");
+        sb.AppendLine("  agents       ~/.agents/skills/solidworks");
+        sb.AppendLine("  cursor       ~/.cursor/skills/solidworks");
+        sb.AppendLine("  <path>       自定义目标目录路径（自动处理软链/目录联接并去重）");
         Console.Out.Write(sb.ToString());
     }
 
