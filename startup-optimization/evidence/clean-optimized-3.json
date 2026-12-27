@@ -1,0 +1,1445 @@
+{
+  "pid": 47624,
+  "process_created_utc": "2026-11-14T08:45:10.3069628Z",
+  "main_window_ms": 4219.0,
+  "responding": true,
+  "final_title": "",
+  "final_modules": [
+    "ACTIVEDS.dll",
+    "AddMembersDialog.dll",
+    "adsldpc.dll",
+    "ADVAPI32.dll",
+    "amsi.dll",
+    "annotationcplu.dll",
+    "annotationcplu.ni.dll",
+    "annotationoperation.dll",
+    "AnnotationOperation.ni.dll",
+    "annotationui.dll",
+    "AnnotationUI.ni.dll",
+    "annotationwpf.dll",
+    "AnnotationWPF.ni.dll",
+    "apc71.dll",
+    "apphelp.dll",
+    "asmfeaturecplu.dll",
+    "asmfeaturecplu.ni.dll",
+    "asmfeatureoperation.dll",
+    "AsmFeatureOperation.ni.dll",
+    "asmfeatureui.dll",
+    "asmfeatureui.ni.dll",
+    "asmfeaturewpf.ni.dll",
+    "AviPlugin.dll",
+    "bcrypt.dll",
+    "bcryptPrimitives.dll",
+    "BomSource.dll",
+    "BomView.dll",
+    "BranchDetailsDialog.dll",
+    "CardView.dll",
+    "CardViewSource.dll",
+    "cfgmgr32.dll",
+    "ChangeStateCmd.dll",
+    "clbcatq.dll",
+    "clr.dll",
+    "clrjit.dll",
+    "clrloadu.dll",
+    "clrloadu.ni.dll",
+    "CmdInterface.dll",
+    "CmdInterface.ni.dll",
+    "combase.dll",
+    "COMCTL32.dll",
+    "COMDLG32.dll",
+    "coml2.dll",
+    "comsvcs.dll",
+    "CONCRT140.dll",
+    "ConditionTreeCtrl.dll",
+    "ConisioCAD.dll",
+    "contentcplu.dll",
+    "contentcplu.ni.dll",
+    "ContentOperation.dll",
+    "ContentOperation.ni.dll",
+    "ContentUI.dll",
+    "ContentUI.ni.dll",
+    "Controls.dll",
+    "Controls.ni.dll",
+    "CopyTree.dll",
+    "coreinterface.dll",
+    "CoreInterface.ni.dll",
+    "CoreMessaging.dll",
+    "CoreUIComponents.dll",
+    "CouplingBase.dll",
+    "couplingBase.ni.dll",
+    "CrdPlugin.dll",
+    "CRYPT32.dll",
+    "CRYPTBASE.DLL",
+    "cryptnet.dll",
+    "CRYPTSP.dll",
+    "cscapi.dll",
+    "d2d1.dll",
+    "d3d10warp.dll",
+    "d3d11.dll",
+    "Database.dll",
+    "DatabaseSettings.dll",
+    "dataexchange.dll",
+    "dbgcore.DLL",
+    "dbghelp.dll",
+    "dcu2d77.dll",
+    "dcu3d62.dll",
+    "dcuaem62.dll",
+    "dcucdm62.dll",
+    "dcud3e62.dll",
+    "dcupgm77.dll",
+    "DebugControls.dll",
+    "DEVOBJ.dll",
+    "DFSCLI.DLL",
+    "dhcpcsvc.DLL",
+    "dhcpcsvc6.DLL",
+    "directxdatabasehelper.dll",
+    "DNSAPI.dll",
+    "DockingPaneHelperU.dll",
+    "DPAPI.DLL",
+    "drvstore.dll",
+    "DSPARSE.dll",
+    "DveSupport.dll",
+    "DveSupport.ni.dll",
+    "dwmapi.dll",
+    "DWrite.dll",
+    "dxcore.dll",
+    "dxgi.dll",
+    "EdmInterface.dll",
+    "EdmRes.dll",
+    "EdmWebRes.dll",
+    "EnvironmentCore.dll",
+    "environmentcplu.dll",
+    "EnvironmentOperation.dll",
+    "EnvironmentUI.dll",
+    "EnvironmentWPF.dll",
+    "ExcelClrInterface.dll",
+    "explorerframe.dll",
+    "fastprox.dll",
+    "featurecplu.dll",
+    "featurecplu.ni.dll",
+    "FeatureOperation.dll",
+    "FeatureOperation.ni.dll",
+    "FeatureUI.dll",
+    "FeatureUI.ni.dll",
+    "FeatureWPF.dll",
+    "FeatureWPF.ni.dll",
+    "FileFmtMgr.dll",
+    "FileTemplateMgr.dll",
+    "FileTemplateMgrInterface.dll",
+    "FileVaultClientModule.dll",
+    "fwpuclnt.dll",
+    "GDI32.dll",
+    "gdi32full.dll",
+    "gdiplus.dll",
+    "GetCmd.dll",
+    "GLU32.dll",
+    "GPAPI.dll",
+    "GSSLFRMfgView.dll",
+    "HistoryDlg.dll",
+    "hlink.dll",
+    "hnetcfg.dll",
+    "HtmlPlugin.dll",
+    "icm32.dll",
+    "icmp.Dll",
+    "icu.dll",
+    "ieframe.dll",
+    "iertutil.dll",
+    "imagehlp.dll",
+    "IMM32.dll",
+    "InsoPlugin.dll",
+    "InventorPlugin.dll",
+    "IPHLPAPI.DLL",
+    "IStatus.dll",
+    "jscript9.dll",
+    "kernel.appcore.dll",
+    "KERNEL32.DLL",
+    "KERNELBASE.dll",
+    "libifcoremd.dll",
+    "libiomp5md.dll",
+    "libmmd.dll",
+    "LoginDlg.dll",
+    "LOGONCLI.DLL",
+    "Manipulator.dll",
+    "meshgems_stubs.dll",
+    "meshgems.dll",
+    "mfc140u.dll",
+    "MfcUnmanagedTreehouseFacade.dll",
+    "mfgviewhelper.dll",
+    "mg-cadsurf.dll",
+    "mg-surfopt.dll",
+    "mg-tetra.dll",
+    "mlang.dll",
+    "MPR.dll",
+    "msado15.dll",
+    "MSASN1.dll",
+    "mscms.dll",
+    "mscoree.dll",
+    "mscoreei.dll",
+    "mscorlib.ni.dll",
+    "MSCTF.dll",
+    "MSDART.DLL",
+    "MsgBox.dll",
+    "mshtml.dll",
+    "msi.dll",
+    "MSIMG32.dll",
+    "msimtf.dll",
+    "msIso.dll",
+    "msls31.dll",
+    "msodbcsql17.dll",
+    "msvcp_win.dll",
+    "MSVCP140_ATOMIC_WAIT.dll",
+    "MSVCP140_CLR0400.dll",
+    "MSVCP140_CODECVT_IDS.dll",
+    "MSVCP140.dll",
+    "MSVCR100.dll",
+    "msvcrt.dll",
+    "MSVFW32.dll",
+    "mswsock.dll",
+    "msxml6.dll",
+    "NameSpace.dll",
+    "napinsp.dll",
+    "ncrypt.dll",
+    "NETAPI32.dll",
+    "netutils.dll",
+    "Newtonsoft.Json.ni.dll",
+    "nlansp_c.dll",
+    "NotificationEditor2.dll",
+    "NSI.dll",
+    "NTASN1.dll",
+    "ntdll.dll",
+    "ntmarta.dll",
+    "nvapi64_impl.dll",
+    "nvapi64.dll",
+    "nvgpucomp64.dll",
+    "nvoglv64.dll",
+    "ODBC32.dll",
+    "ole32.dll",
+    "Oleacc.dll",
+    "OLEAUT32.dll",
+    "oledb32.dll",
+    "ondemandconnroutehelper.dll",
+    "OPENGL32.dll",
+    "OperationBase.dll",
+    "powrprof.dll",
+    "PresentationCore.ni.dll",
+    "PresentationFramework.Aero2.ni.dll",
+    "PresentationFramework.Luna.ni.dll",
+    "PresentationFramework.ni.dll",
+    "PresentationNative_v0400.dll",
+    "PreviewView.dll",
+    "profapi.dll",
+    "ProgressBarDialog.dll",
+    "ProgressDlg.dll",
+    "propertiesManagerWPF.dll",
+    "PROPSYS.dll",
+    "PSAPI.DLL",
+    "PSKERNEL.dll",
+    "QuickToursXMLReaderu.dll",
+    "rasadhlp.dll",
+    "rasapi32.dll",
+    "rasman.dll",
+    "RCEDLL.dll",
+    "RefDlg.DLL",
+    "refgeomcplu.dll",
+    "refgeomcplu.ni.dll",
+    "RefGeomOperation.dll",
+    "RefGeomOperation.ni.dll",
+    "RefGeomUI.dll",
+    "RefGeomUI.ni.dll",
+    "RefPlaneWPF.dll",
+    "RefPlaneWPF.ni.dll",
+    "RICHED20.dll",
+    "RICHED32.DLL",
+    "RPCRT4.dll",
+    "rsaenh.dll",
+    "RWUXThemeSU14.dll",
+    "SAMCLI.DLL",
+    "SearchIndexerCore.dll",
+    "sechost.dll",
+    "Secur32.dll",
+    "SelProj.dll",
+    "ServerMgr.dll",
+    "SettingsDlg.dll",
+    "SETUPAPI.dll",
+    "shcore.dll",
+    "sheetmetalcplu.dll",
+    "sheetmetalcplu.ni.dll",
+    "SheetMetalOperation.dll",
+    "SheetMetalOperation.ni.dll",
+    "SheetMetalUi.dll",
+    "SheetMetalUi.ni.dll",
+    "SheetMetalWPF.dll",
+    "SheetMetalWPF.ni.dll",
+    "SHELL32.dll",
+    "SHLWAPI.dll",
+    "Sketchcplu.dll",
+    "Sketchcplu.ni.dll",
+    "SketchOperation.dll",
+    "SketchOperation.ni.dll",
+    "SketchUI.dll",
+    "SketchUI.ni.dll",
+    "SketchWPF.dll",
+    "SketchWPF.ni.dll",
+    "sld3dpdfpublishsecuritydlgclru.dll",
+    "sld3DPDFPublishu.dll",
+    "sld3dviewtabu.dll",
+    "sldadoconverteru.dll",
+    "sldadvstructu.dll",
+    "sldappu.dll",
+    "sldarchiveu.dll",
+    "sldbasegeomu.dll",
+    "sldBodyDiffu.dll",
+    "sldcontentu.dll",
+    "sldcoreu.dll",
+    "sldcustompropsu.dll",
+    "slddataeditingu.dll",
+    "sldDBImplu.dll",
+    "slddetailsu.dll",
+    "slddialogresu.dll",
+    "slddimxpertclru.dll",
+    "slddissecter.dll",
+    "slddlgdatau.dll",
+    "slddrawtabu.dll",
+    "slddtlu.dll",
+    "sldebu.dll",
+    "sldequationctrlu.dll",
+    "slderrresu.dll",
+    "sldfgu.dll",
+    "sldfileexploreru.dll",
+    "sldfuiu.dll",
+    "sldgchighdegreedllu.dll",
+    "sldgciParau.dll",
+    "sldgcmesheru.dll",
+    "sldGcSubdActionsu.dll",
+    "sldGcSubdBrepConvertu.dll",
+    "sldGcSubdCommonu.dll",
+    "sldGcSubdElasticau.dll",
+    "sldGcSubdEngineu.dll",
+    "sldGcSubdKernelu.dll",
+    "sldgcsubdmeshconvertu.dll",
+    "sldGcSubdOsdWrapperu.dll",
+    "sldGcSubdPrimitivesu.dll",
+    "sldgcsubdselectionu.dll",
+    "sldgcsubdsketchedprimsu.dll",
+    "sldGcSubdTessu.dll",
+    "sldgcu.dll",
+    "sldgfxu.dll",
+    "sldgraphicsuiu.dll",
+    "sldgridasu.dll",
+    "sldgsu.dll",
+    "sldhscdu.dll",
+    "sldInteropAttribu.dll",
+    "sldmatu.dll",
+    "SLDMFCU.dll",
+    "sldmgu.dll",
+    "sldMkl_mgeom.dll",
+    "sldmoasmu.dll",
+    "SLDMODU.dll",
+    "sldMoPartu.dll",
+    "sldMoSubdModelu.dll",
+    "sldmswiftu.dll",
+    "sldpmru.dll",
+    "sldprtu.dll",
+    "sldrefgeomu.dll",
+    "sldregeomodel.dll",
+    "sldres1u.dll",
+    "sldresu.dll",
+    "sldrtmou.dll",
+    "sldrulesresu.dll",
+    "sldrulesu.dll",
+    "sldsearchcommonres.dll",
+    "sldsearchcommonu.dll",
+    "sldsearchu.dll",
+    "sldsessionu.dll",
+    "sldSettingsu.dll",
+    "sldsflasu.dll",
+    "sldsmmu.dll",
+    "sldsmuresu.dll",
+    "sldSMUu.dll",
+    "sldsv3u.dll",
+    "sldsvu.dll",
+    "sldtagspropscommonres.dll",
+    "sldTagsPropscommonu.dll",
+    "sldtagsPropsu.dll",
+    "sldtessellationu.dll",
+    "sldtodu.dll",
+    "sldUiSubdCmdu.dll",
+    "sldUiSubdGraphicsu.dll",
+    "sldUiSubdPrimitivesu.dll",
+    "slduiu.dll",
+    "slduserforumu.dll",
+    "sldutu_libFNP.dll",
+    "sldutu.dll",
+    "sldvariabilityu.dll",
+    "sldvistauiu.dll",
+    "sldvisualstateu.dll",
+    "sldwelcomeu.dll",
+    "sldwin7helperu.dll",
+    "SLDWORKS.exe",
+    "sldxtkitu.dll",
+    "sldxtoolkitu.dll",
+    "snmpapi.dll",
+    "SolidEdgePlugin.dll",
+    "SolidWorksPlugin.dll",
+    "srpapi.dll",
+    "srvcli.dll",
+    "SspiCli.dll",
+    "StoredProcs.dll",
+    "StrLib.dll",
+    "StrMgr.dll",
+    "swccu.dll",
+    "swhtmlcontrol.dll",
+    "swPopupUtil.dll",
+    "swstylebluedialog32pxu.Dll",
+    "swStyleBlueu.Dll",
+    "swstylecolordialog32pxu.Dll",
+    "swStyleColoru.Dll",
+    "sxs.dll",
+    "System.Configuration.ni.dll",
+    "System.Core.ni.dll",
+    "System.Deployment.ni.dll",
+    "System.Drawing.ni.dll",
+    "System.ni.dll",
+    "System.Windows.Forms.ni.dll",
+    "System.Xaml.ni.dll",
+    "System.Xml.ni.dll",
+    "tapi32.dll",
+    "TaskLauncher.dll",
+    "TdmSettings.dll",
+    "textinputframework.dll",
+    "TextShaping.dll",
+    "threadpoolwinrt.dll",
+    "ThumbSrc.dll",
+    "ToolkitProVC141x64U.dll",
+    "tquery.dll",
+    "twinapi.appcore.dll",
+    "ucrtbase_clr0400.dll",
+    "ucrtbase.dll",
+    "UIAnimation.dll",
+    "UIAutomationCore.dll",
+    "UiBase.dll",
+    "UiBase.ni.dll",
+    "UMPDC.dll",
+    "urlmon.dll",
+    "USER32.dll",
+    "USERENV.dll",
+    "USP10.dll",
+    "UsrMgr.dll",
+    "UxTheme.dll",
+    "VarEdit.dll",
+    "VBE7.DLL",
+    "VBE7INTL.DLL",
+    "VBEUI.DLL",
+    "VBEUIINTL.DLL",
+    "VBEUIRES.DLL",
+    "VCRUNTIME140_1_CLR0400.dll",
+    "VCRUNTIME140_1.dll",
+    "VCRUNTIME140_CLR0400.dll",
+    "VCRUNTIME140.dll",
+    "VERSION.dll",
+    "ViewServerps.dll",
+    "virtdisk.dll",
+    "VirtFilePlugin.dll",
+    "wbemcomn.dll",
+    "wbemprox.dll",
+    "wbemsvc.dll",
+    "weasel.dll",
+    "WebView2Edge.dll",
+    "WebView2Loader.dll",
+    "WfIcons.dll",
+    "win32u.dll",
+    "win7helperbaseu.dll",
+    "windows.staterepositorycore.dll",
+    "windows.storage.dll",
+    "WindowsBase.ni.dll",
+    "WindowsCodecs.dll",
+    "WindowsCodecsExt.dll",
+    "winhttp.dll",
+    "WININET.dll",
+    "WINMM.dll",
+    "WINNSI.DLL",
+    "winrnr.dll",
+    "WINSPOOL.DRV",
+    "WINSTA.dll",
+    "WINTRUST.dll",
+    "wintypes.dll",
+    "WKSCLI.DLL",
+    "WLDAP32.dll",
+    "wldp.dll",
+    "wpfgfx_v0400.dll",
+    "WPFRes.dll",
+    "WPFRes.ni.dll",
+    "wpfsupport.dll",
+    "WS2_32.dll",
+    "wshbth.dll",
+    "wshtcpip.dll",
+    "wsock32.dll",
+    "WTSAPI32.dll",
+    "XceedZipX64.dll",
+    "XRefTreeDbLoader.dll",
+    "XRefTreeMgr.dll"
+  ],
+  "working_set": 427409408,
+  "samples": [
+    {
+      "ms": 32.0,
+      "title": "",
+      "cpu_ms": 31.0
+    },
+    {
+      "ms": 78.0,
+      "title": "",
+      "cpu_ms": 78.0
+    },
+    {
+      "ms": 111.0,
+      "title": "splash",
+      "cpu_ms": 109.0
+    },
+    {
+      "ms": 143.0,
+      "title": "splash",
+      "cpu_ms": 109.0
+    },
+    {
+      "ms": 173.0,
+      "title": "splash",
+      "cpu_ms": 141.0
+    },
+    {
+      "ms": 205.0,
+      "title": "splash",
+      "cpu_ms": 156.0
+    },
+    {
+      "ms": 236.0,
+      "title": "splash",
+      "cpu_ms": 203.0
+    },
+    {
+      "ms": 267.0,
+      "title": "splash",
+      "cpu_ms": 234.0
+    },
+    {
+      "ms": 297.0,
+      "title": "splash",
+      "cpu_ms": 266.0
+    },
+    {
+      "ms": 329.0,
+      "title": "splash",
+      "cpu_ms": 297.0
+    },
+    {
+      "ms": 360.0,
+      "title": "splash",
+      "cpu_ms": 328.0
+    },
+    {
+      "ms": 392.0,
+      "title": "splash",
+      "cpu_ms": 359.0
+    },
+    {
+      "ms": 424.0,
+      "title": "splash",
+      "cpu_ms": 391.0
+    },
+    {
+      "ms": 455.0,
+      "title": "splash",
+      "cpu_ms": 422.0
+    },
+    {
+      "ms": 486.0,
+      "title": "splash",
+      "cpu_ms": 453.0
+    },
+    {
+      "ms": 519.0,
+      "title": "splash",
+      "cpu_ms": 484.0
+    },
+    {
+      "ms": 550.0,
+      "title": "splash",
+      "cpu_ms": 500.0
+    },
+    {
+      "ms": 582.0,
+      "title": "splash",
+      "cpu_ms": 531.0
+    },
+    {
+      "ms": 614.0,
+      "title": "splash",
+      "cpu_ms": 531.0
+    },
+    {
+      "ms": 645.0,
+      "title": "splash",
+      "cpu_ms": 547.0
+    },
+    {
+      "ms": 692.0,
+      "title": "splash",
+      "cpu_ms": 578.0
+    },
+    {
+      "ms": 722.0,
+      "title": "splash",
+      "cpu_ms": 578.0
+    },
+    {
+      "ms": 754.0,
+      "title": "splash",
+      "cpu_ms": 594.0
+    },
+    {
+      "ms": 786.0,
+      "title": "splash",
+      "cpu_ms": 609.0
+    },
+    {
+      "ms": 818.0,
+      "title": "splash",
+      "cpu_ms": 625.0
+    },
+    {
+      "ms": 849.0,
+      "title": "splash",
+      "cpu_ms": 641.0
+    },
+    {
+      "ms": 881.0,
+      "title": "splash",
+      "cpu_ms": 672.0
+    },
+    {
+      "ms": 913.0,
+      "title": "splash",
+      "cpu_ms": 703.0
+    },
+    {
+      "ms": 943.0,
+      "title": "splash",
+      "cpu_ms": 734.0
+    },
+    {
+      "ms": 974.0,
+      "title": "splash",
+      "cpu_ms": 750.0
+    },
+    {
+      "ms": 1006.0,
+      "title": "splash",
+      "cpu_ms": 781.0
+    },
+    {
+      "ms": 1038.0,
+      "title": "splash",
+      "cpu_ms": 781.0
+    },
+    {
+      "ms": 1070.0,
+      "title": "splash",
+      "cpu_ms": 781.0
+    },
+    {
+      "ms": 1115.0,
+      "title": "splash",
+      "cpu_ms": 828.0
+    },
+    {
+      "ms": 1160.0,
+      "title": "splash",
+      "cpu_ms": 859.0
+    },
+    {
+      "ms": 1190.0,
+      "title": "splash",
+      "cpu_ms": 859.0
+    },
+    {
+      "ms": 1222.0,
+      "title": "splash",
+      "cpu_ms": 891.0
+    },
+    {
+      "ms": 1253.0,
+      "title": "splash",
+      "cpu_ms": 922.0
+    },
+    {
+      "ms": 1284.0,
+      "title": "splash",
+      "cpu_ms": 953.0
+    },
+    {
+      "ms": 1316.0,
+      "title": "splash",
+      "cpu_ms": 969.0
+    },
+    {
+      "ms": 1348.0,
+      "title": "splash",
+      "cpu_ms": 1000.0
+    },
+    {
+      "ms": 1380.0,
+      "title": "splash",
+      "cpu_ms": 1016.0
+    },
+    {
+      "ms": 1412.0,
+      "title": "splash",
+      "cpu_ms": 1016.0
+    },
+    {
+      "ms": 1444.0,
+      "title": "splash",
+      "cpu_ms": 1047.0
+    },
+    {
+      "ms": 1476.0,
+      "title": "splash",
+      "cpu_ms": 1078.0
+    },
+    {
+      "ms": 1508.0,
+      "title": "splash",
+      "cpu_ms": 1109.0
+    },
+    {
+      "ms": 1539.0,
+      "title": "splash",
+      "cpu_ms": 1141.0
+    },
+    {
+      "ms": 1569.0,
+      "title": "splash",
+      "cpu_ms": 1172.0
+    },
+    {
+      "ms": 1601.0,
+      "title": "splash",
+      "cpu_ms": 1188.0
+    },
+    {
+      "ms": 1632.0,
+      "title": "splash",
+      "cpu_ms": 1219.0
+    },
+    {
+      "ms": 1664.0,
+      "title": "splash",
+      "cpu_ms": 1250.0
+    },
+    {
+      "ms": 1696.0,
+      "title": "splash",
+      "cpu_ms": 1281.0
+    },
+    {
+      "ms": 1728.0,
+      "title": "splash",
+      "cpu_ms": 1312.0
+    },
+    {
+      "ms": 1760.0,
+      "title": "splash",
+      "cpu_ms": 1344.0
+    },
+    {
+      "ms": 1792.0,
+      "title": "splash",
+      "cpu_ms": 1375.0
+    },
+    {
+      "ms": 1824.0,
+      "title": "splash",
+      "cpu_ms": 1422.0
+    },
+    {
+      "ms": 1856.0,
+      "title": "splash",
+      "cpu_ms": 1453.0
+    },
+    {
+      "ms": 1888.0,
+      "title": "splash",
+      "cpu_ms": 1469.0
+    },
+    {
+      "ms": 1919.0,
+      "title": "splash",
+      "cpu_ms": 1500.0
+    },
+    {
+      "ms": 1951.0,
+      "title": "splash",
+      "cpu_ms": 1531.0
+    },
+    {
+      "ms": 1981.0,
+      "title": "splash",
+      "cpu_ms": 1547.0
+    },
+    {
+      "ms": 2012.0,
+      "title": "splash",
+      "cpu_ms": 1578.0
+    },
+    {
+      "ms": 2044.0,
+      "title": "splash",
+      "cpu_ms": 1594.0
+    },
+    {
+      "ms": 2076.0,
+      "title": "splash",
+      "cpu_ms": 1609.0
+    },
+    {
+      "ms": 2107.0,
+      "title": "splash",
+      "cpu_ms": 1625.0
+    },
+    {
+      "ms": 2138.0,
+      "title": "splash",
+      "cpu_ms": 1641.0
+    },
+    {
+      "ms": 2169.0,
+      "title": "splash",
+      "cpu_ms": 1641.0
+    },
+    {
+      "ms": 2201.0,
+      "title": "splash",
+      "cpu_ms": 1656.0
+    },
+    {
+      "ms": 2233.0,
+      "title": "splash",
+      "cpu_ms": 1688.0
+    },
+    {
+      "ms": 2265.0,
+      "title": "splash",
+      "cpu_ms": 1703.0
+    },
+    {
+      "ms": 2296.0,
+      "title": "splash",
+      "cpu_ms": 1719.0
+    },
+    {
+      "ms": 2341.0,
+      "title": "splash",
+      "cpu_ms": 1766.0
+    },
+    {
+      "ms": 2372.0,
+      "title": "splash",
+      "cpu_ms": 1781.0
+    },
+    {
+      "ms": 2404.0,
+      "title": "splash",
+      "cpu_ms": 1797.0
+    },
+    {
+      "ms": 2436.0,
+      "title": "splash",
+      "cpu_ms": 1797.0
+    },
+    {
+      "ms": 2468.0,
+      "title": "splash",
+      "cpu_ms": 1812.0
+    },
+    {
+      "ms": 2500.0,
+      "title": "splash",
+      "cpu_ms": 1844.0
+    },
+    {
+      "ms": 2531.0,
+      "title": "splash",
+      "cpu_ms": 1859.0
+    },
+    {
+      "ms": 2563.0,
+      "title": "splash",
+      "cpu_ms": 1891.0
+    },
+    {
+      "ms": 2610.0,
+      "title": "splash",
+      "cpu_ms": 1922.0
+    },
+    {
+      "ms": 2642.0,
+      "title": "splash",
+      "cpu_ms": 1953.0
+    },
+    {
+      "ms": 2674.0,
+      "title": "splash",
+      "cpu_ms": 1984.0
+    },
+    {
+      "ms": 2706.0,
+      "title": "splash",
+      "cpu_ms": 2016.0
+    },
+    {
+      "ms": 2737.0,
+      "title": "splash",
+      "cpu_ms": 2047.0
+    },
+    {
+      "ms": 2769.0,
+      "title": "splash",
+      "cpu_ms": 2078.0
+    },
+    {
+      "ms": 2800.0,
+      "title": "splash",
+      "cpu_ms": 2109.0
+    },
+    {
+      "ms": 2832.0,
+      "title": "splash",
+      "cpu_ms": 2141.0
+    },
+    {
+      "ms": 2863.0,
+      "title": "splash",
+      "cpu_ms": 2172.0
+    },
+    {
+      "ms": 2895.0,
+      "title": "splash",
+      "cpu_ms": 2250.0
+    },
+    {
+      "ms": 2927.0,
+      "title": "splash",
+      "cpu_ms": 2281.0
+    },
+    {
+      "ms": 2958.0,
+      "title": "splash",
+      "cpu_ms": 2344.0
+    },
+    {
+      "ms": 2989.0,
+      "title": "splash",
+      "cpu_ms": 2375.0
+    },
+    {
+      "ms": 3021.0,
+      "title": "splash",
+      "cpu_ms": 2406.0
+    },
+    {
+      "ms": 3052.0,
+      "title": "splash",
+      "cpu_ms": 2422.0
+    },
+    {
+      "ms": 3082.0,
+      "title": "splash",
+      "cpu_ms": 2469.0
+    },
+    {
+      "ms": 3114.0,
+      "title": "splash",
+      "cpu_ms": 2516.0
+    },
+    {
+      "ms": 3146.0,
+      "title": "splash",
+      "cpu_ms": 2609.0
+    },
+    {
+      "ms": 3177.0,
+      "title": "splash",
+      "cpu_ms": 2719.0
+    },
+    {
+      "ms": 3208.0,
+      "title": "splash",
+      "cpu_ms": 2812.0
+    },
+    {
+      "ms": 3239.0,
+      "title": "splash",
+      "cpu_ms": 2875.0
+    },
+    {
+      "ms": 3270.0,
+      "title": "splash",
+      "cpu_ms": 2938.0
+    },
+    {
+      "ms": 3302.0,
+      "title": "splash",
+      "cpu_ms": 3000.0
+    },
+    {
+      "ms": 3334.0,
+      "title": "splash",
+      "cpu_ms": 3062.0
+    },
+    {
+      "ms": 3366.0,
+      "title": "splash",
+      "cpu_ms": 3125.0
+    },
+    {
+      "ms": 3398.0,
+      "title": "splash",
+      "cpu_ms": 3188.0
+    },
+    {
+      "ms": 3430.0,
+      "title": "splash",
+      "cpu_ms": 3250.0
+    },
+    {
+      "ms": 3461.0,
+      "title": "splash",
+      "cpu_ms": 3312.0
+    },
+    {
+      "ms": 3493.0,
+      "title": "splash",
+      "cpu_ms": 3375.0
+    },
+    {
+      "ms": 3524.0,
+      "title": "splash",
+      "cpu_ms": 3516.0
+    },
+    {
+      "ms": 3555.0,
+      "title": "splash",
+      "cpu_ms": 3656.0
+    },
+    {
+      "ms": 3587.0,
+      "title": "splash",
+      "cpu_ms": 3734.0
+    },
+    {
+      "ms": 3619.0,
+      "title": "splash",
+      "cpu_ms": 3828.0
+    },
+    {
+      "ms": 3650.0,
+      "title": "splash",
+      "cpu_ms": 3922.0
+    },
+    {
+      "ms": 3681.0,
+      "title": "splash",
+      "cpu_ms": 4016.0
+    },
+    {
+      "ms": 3713.0,
+      "title": "splash",
+      "cpu_ms": 4109.0
+    },
+    {
+      "ms": 3744.0,
+      "title": "splash",
+      "cpu_ms": 4172.0
+    },
+    {
+      "ms": 3775.0,
+      "title": "splash",
+      "cpu_ms": 4250.0
+    },
+    {
+      "ms": 3806.0,
+      "title": "splash",
+      "cpu_ms": 4312.0
+    },
+    {
+      "ms": 3838.0,
+      "title": "splash",
+      "cpu_ms": 4391.0
+    },
+    {
+      "ms": 3870.0,
+      "title": "splash",
+      "cpu_ms": 4469.0
+    },
+    {
+      "ms": 3902.0,
+      "title": "splash",
+      "cpu_ms": 4531.0
+    },
+    {
+      "ms": 3934.0,
+      "title": "splash",
+      "cpu_ms": 4562.0
+    },
+    {
+      "ms": 3965.0,
+      "title": "splash",
+      "cpu_ms": 4609.0
+    },
+    {
+      "ms": 3997.0,
+      "title": "splash",
+      "cpu_ms": 4688.0
+    },
+    {
+      "ms": 4029.0,
+      "title": "splash",
+      "cpu_ms": 4719.0
+    },
+    {
+      "ms": 4060.0,
+      "title": "splash",
+      "cpu_ms": 4750.0
+    },
+    {
+      "ms": 4093.0,
+      "title": "splash",
+      "cpu_ms": 4781.0
+    },
+    {
+      "ms": 4124.0,
+      "title": "splash",
+      "cpu_ms": 4812.0
+    },
+    {
+      "ms": 4156.0,
+      "title": "splash",
+      "cpu_ms": 4859.0
+    },
+    {
+      "ms": 4188.0,
+      "title": "",
+      "cpu_ms": 4875.0
+    },
+    {
+      "ms": 4219.0,
+      "title": "SOLIDWORKS Premium 2025 SP5.0",
+      "cpu_ms": 4906.0
+    },
+    {
+      "ms": 4267.0,
+      "title": "SOLIDWORKS Premium 2025 SP5.0",
+      "cpu_ms": 4953.0
+    },
+    {
+      "ms": 4300.0,
+      "title": "",
+      "cpu_ms": 4984.0
+    },
+    {
+      "ms": 4330.0,
+      "title": "",
+      "cpu_ms": 5016.0
+    },
+    {
+      "ms": 4362.0,
+      "title": "",
+      "cpu_ms": 5047.0
+    },
+    {
+      "ms": 4408.0,
+      "title": "",
+      "cpu_ms": 5078.0
+    },
+    {
+      "ms": 4440.0,
+      "title": "",
+      "cpu_ms": 5078.0
+    },
+    {
+      "ms": 4471.0,
+      "title": "",
+      "cpu_ms": 5078.0
+    },
+    {
+      "ms": 4503.0,
+      "title": "",
+      "cpu_ms": 5078.0
+    },
+    {
+      "ms": 4534.0,
+      "title": "",
+      "cpu_ms": 5078.0
+    },
+    {
+      "ms": 4566.0,
+      "title": "",
+      "cpu_ms": 5078.0
+    },
+    {
+      "ms": 4598.0,
+      "title": "",
+      "cpu_ms": 5078.0
+    },
+    {
+      "ms": 4629.0,
+      "title": "",
+      "cpu_ms": 5078.0
+    },
+    {
+      "ms": 4660.0,
+      "title": "",
+      "cpu_ms": 5078.0
+    },
+    {
+      "ms": 4691.0,
+      "title": "",
+      "cpu_ms": 5078.0
+    },
+    {
+      "ms": 4722.0,
+      "title": "",
+      "cpu_ms": 5078.0
+    },
+    {
+      "ms": 4753.0,
+      "title": "",
+      "cpu_ms": 5078.0
+    },
+    {
+      "ms": 4784.0,
+      "title": "",
+      "cpu_ms": 5078.0
+    },
+    {
+      "ms": 4815.0,
+      "title": "",
+      "cpu_ms": 5078.0
+    },
+    {
+      "ms": 4846.0,
+      "title": "",
+      "cpu_ms": 5078.0
+    },
+    {
+      "ms": 4877.0,
+      "title": "",
+      "cpu_ms": 5094.0
+    },
+    {
+      "ms": 4908.0,
+      "title": "",
+      "cpu_ms": 5094.0
+    },
+    {
+      "ms": 4939.0,
+      "title": "",
+      "cpu_ms": 5094.0
+    },
+    {
+      "ms": 4971.0,
+      "title": "",
+      "cpu_ms": 5094.0
+    },
+    {
+      "ms": 5002.0,
+      "title": "",
+      "cpu_ms": 5094.0
+    },
+    {
+      "ms": 5034.0,
+      "title": "",
+      "cpu_ms": 5094.0
+    },
+    {
+      "ms": 5065.0,
+      "title": "",
+      "cpu_ms": 5094.0
+    },
+    {
+      "ms": 5096.0,
+      "title": "",
+      "cpu_ms": 5094.0
+    },
+    {
+      "ms": 5141.0,
+      "title": "",
+      "cpu_ms": 5156.0
+    },
+    {
+      "ms": 5173.0,
+      "title": "",
+      "cpu_ms": 5172.0
+    },
+    {
+      "ms": 5204.0,
+      "title": "",
+      "cpu_ms": 5188.0
+    },
+    {
+      "ms": 5236.0,
+      "title": "",
+      "cpu_ms": 5234.0
+    },
+    {
+      "ms": 5267.0,
+      "title": "",
+      "cpu_ms": 5250.0
+    },
+    {
+      "ms": 5298.0,
+      "title": "",
+      "cpu_ms": 5266.0
+    },
+    {
+      "ms": 5330.0,
+      "title": "",
+      "cpu_ms": 5297.0
+    },
+    {
+      "ms": 5361.0,
+      "title": "",
+      "cpu_ms": 5297.0
+    },
+    {
+      "ms": 5393.0,
+      "title": "",
+      "cpu_ms": 5312.0
+    },
+    {
+      "ms": 5424.0,
+      "title": "",
+      "cpu_ms": 5328.0
+    },
+    {
+      "ms": 5455.0,
+      "title": "",
+      "cpu_ms": 5344.0
+    },
+    {
+      "ms": 5486.0,
+      "title": "",
+      "cpu_ms": 5344.0
+    },
+    {
+      "ms": 5518.0,
+      "title": "",
+      "cpu_ms": 5344.0
+    },
+    {
+      "ms": 5549.0,
+      "title": "",
+      "cpu_ms": 5344.0
+    },
+    {
+      "ms": 5581.0,
+      "title": "",
+      "cpu_ms": 5344.0
+    },
+    {
+      "ms": 5611.0,
+      "title": "",
+      "cpu_ms": 5344.0
+    },
+    {
+      "ms": 5642.0,
+      "title": "",
+      "cpu_ms": 5344.0
+    },
+    {
+      "ms": 5674.0,
+      "title": "",
+      "cpu_ms": 5344.0
+    },
+    {
+      "ms": 5705.0,
+      "title": "",
+      "cpu_ms": 5344.0
+    },
+    {
+      "ms": 5736.0,
+      "title": "",
+      "cpu_ms": 5344.0
+    },
+    {
+      "ms": 5767.0,
+      "title": "",
+      "cpu_ms": 5344.0
+    },
+    {
+      "ms": 5799.0,
+      "title": "",
+      "cpu_ms": 5344.0
+    },
+    {
+      "ms": 5830.0,
+      "title": "",
+      "cpu_ms": 5344.0
+    },
+    {
+      "ms": 5862.0,
+      "title": "",
+      "cpu_ms": 5344.0
+    },
+    {
+      "ms": 5893.0,
+      "title": "",
+      "cpu_ms": 5344.0
+    },
+    {
+      "ms": 5924.0,
+      "title": "",
+      "cpu_ms": 5344.0
+    },
+    {
+      "ms": 5955.0,
+      "title": "",
+      "cpu_ms": 5344.0
+    },
+    {
+      "ms": 5987.0,
+      "title": "",
+      "cpu_ms": 5344.0
+    },
+    {
+      "ms": 6018.0,
+      "title": "",
+      "cpu_ms": 5344.0
+    },
+    {
+      "ms": 6049.0,
+      "title": "",
+      "cpu_ms": 5344.0
+    },
+    {
+      "ms": 6094.0,
+      "title": "",
+      "cpu_ms": 5375.0
+    },
+    {
+      "ms": 6126.0,
+      "title": "",
+      "cpu_ms": 5391.0
+    },
+    {
+      "ms": 6157.0,
+      "title": "",
+      "cpu_ms": 5406.0
+    },
+    {
+      "ms": 6188.0,
+      "title": "",
+      "cpu_ms": 5406.0
+    }
+  ]
+}

@@ -1,0 +1,186 @@
+{
+  "evidence_id": "ev_e3453e28e9e988c5b151c51703ef2583a981c6fcbf37efc8448b5294f43173e5",
+  "sample_count": 66,
+  "frame_sample_count": 41,
+  "states": {
+    "running": 66
+  },
+  "core": [
+    {
+      "module": "win32u.dll",
+      "function": "NtUserMessageCall",
+      "samples": 15
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtUserNotifyWinEvent",
+      "samples": 5
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtGdiBitBlt",
+      "samples": 5
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtUserSetWindowLong",
+      "samples": 3
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtUserCreateWindowEx",
+      "samples": 3
+    },
+    {
+      "module": "ntdll.dll",
+      "function": "ZwOpenKeyEx",
+      "samples": 2
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtGdiDeleteObjectApp",
+      "samples": 2
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtUserSetParent",
+      "samples": 2
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtUserInvalidateRect",
+      "samples": 2
+    },
+    {
+      "module": "ntdll.dll",
+      "function": "ZwReadVirtualMemory",
+      "samples": 2
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtGdiSelectBitmap",
+      "samples": 2
+    },
+    {
+      "module": "ntdll.dll",
+      "function": "ZwAlpcSendWaitReceivePort",
+      "samples": 1
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtUserMsgWaitForMultipleObjectsEx",
+      "samples": 1
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtUserRegisterClassExWOW",
+      "samples": 1
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtUserSelectPalette",
+      "samples": 1
+    },
+    {
+      "module": "ntdll.dll",
+      "function": "RtlSetLastWin32Error",
+      "samples": 1
+    }
+  ],
+  "frame": [
+    {
+      "module": "win32u.dll",
+      "function": "NtUserMessageCall",
+      "samples": 11
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtUserNotifyWinEvent",
+      "samples": 5
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtUserSetWindowLong",
+      "samples": 3
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtUserCreateWindowEx",
+      "samples": 3
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtGdiDeleteObjectApp",
+      "samples": 2
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtUserSetParent",
+      "samples": 2
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtUserInvalidateRect",
+      "samples": 2
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtUserRegisterClassExWOW",
+      "samples": 1
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtUserSelectPalette",
+      "samples": 1
+    },
+    {
+      "module": "ntdll.dll",
+      "function": "RtlSetLastWin32Error",
+      "samples": 1
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtUserGetProp",
+      "samples": 1
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtUserSetScrollInfo",
+      "samples": 1
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtUserDestroyCursor",
+      "samples": 1
+    },
+    {
+      "module": "WindowsCodecs.dll",
+      "function": "sub_0x2c940",
+      "samples": 1
+    },
+    {
+      "module": "win32u.dll",
+      "function": "NtUserReleaseDC",
+      "samples": 1
+    },
+    {
+      "module": "msvcrt.dll",
+      "function": "memmove",
+      "samples": 1
+    }
+  ],
+  "timings": [
+    {
+      "ms": 2466,
+      "event": "window",
+      "duration_ms": 2172,
+      "cpu_ms": 1453.125
+    },
+    {
+      "ms": 4403,
+      "event": "core_end",
+      "duration_ms": 4339,
+      "cpu_ms": 3312.5
+    }
+  ]
+}

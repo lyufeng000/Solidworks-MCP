@@ -1,0 +1,37 @@
+{
+  "status": "两项优化已应用；2 秒目标未达到",
+  "files": {
+    "sldappu": "hideButton按command ID直接调用，移除逐项扫描",
+    "slduiu": "预分配4096，增量128；原100/5",
+    "sldxtkitu": "已恢复完整原版哈希e004a0a3febd0593f456964b9d490e1eae4eb143dcd0ab039d3f1adbadd445f8"
+  },
+  "clean_start_ms": {
+    "original": [
+      4680,
+      4698
+    ],
+    "optimized": [
+      6302,
+      4317,
+      4219
+    ]
+  },
+  "measurement": "进程创建至主窗口标题/句柄可见，30ms轮询；无Frida；完全退出后重启",
+  "modules": 473,
+  "module_lists_equal": true,
+  "image_pixel_equivalence": "5606图标，黑白背景双校验一致，0失败",
+  "toolbar_equivalence": "65工具栏785按钮，两个保留补丁的快照与原版一致",
+  "rejected_experiment": "sldxtkitu TB_SETBUTTONINFO原位更新：多个原生版本均出现矩形缓存差异，全部撤回；JS context.rip实验的布局一致不能替代原生落地验证",
+  "final_files": [
+    "outputs/solidworks_ui_patch.py",
+    "outputs/solidworks_ui_patch.json"
+  ],
+  "evidence": [
+    "work/two-patches-validation.json",
+    "work/clean-original-1.json",
+    "work/clean-original-2.json",
+    "work/clean-optimized-1.json",
+    "work/clean-optimized-2.json",
+    "work/clean-optimized-3.json"
+  ]
+}

@@ -1,0 +1,264 @@
+#requires -Version 5.1
+# Default to a read-only probe. Only the full installer manages Agent directories.
+param(
+    [switch]$Check, [switch]$Install, [switch]$FullInstall, [switch]$Json,
+    [string]$Version = '',
+    [string]$TargetYear = '',
+    [ValidateSet('auto','standalone','lite')][string]$Mode = 'auto',
+    [string]$SkillTarget = 'auto',
+    [string]$Repo = 'lyufeng000/Solidworks-MCP',
+    [string]$AppDir = '',
+    [string]$BinDir = '',
+    [string]$SwInstallDir = $env:SW_INSTALL_DIR,
+    [string]$FromZip = '',
+    [string]$FromDir = '',
+    [string]$ExpectedSha256 = '',
+    [switch]$SkipSkill,
+    [switch]$SkipPathUpdate,
+    [switch]$SkipDoctor
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+if ($PSVersionTable.PSEdition -ne 'Core') {
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
+}
+# pack-release.ps1 also ships this file as a self-contained full installer.
+if ((Split-Path -Leaf $PSCommandPath) -eq 'install-remote.ps1') { $FullInstall = $true }
+
+function Get-InstalledSwYears {
+    $years = @()
+    $classes = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+        [Microsoft.Win32.RegistryHive]::ClassesRoot,
+        [Microsoft.Win32.RegistryView]::Registry64)
+    try {
+        foreach ($pair in @(@(33, 2025), @(34, 2026))) {
+            $k = $classes.OpenSubKey("SldWorks.Application.$($pair[0])\CLSID")
+            if ($k) {
+                $k.Dispose()
+                $years += $pair[1]
+            }
+        }
+    } finally {
+        $classes.Dispose()
+    }
+    return $years
+}
+
+function Test-HasDotnet10Desktop {
+    $cmd = Get-Command dotnet.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $cmd -or -not $cmd.Source) { return $false }
+    try {
+        $stream = [IO.File]::OpenRead($cmd.Source)
+        try {
+            $reader = [IO.BinaryReader]::new($stream)
+            $stream.Position = 0x3c
+            $stream.Position = $reader.ReadInt32() + 4
+            if ($reader.ReadUInt16() -ne 0x8664) { return $false }
+        } finally { $stream.Dispose() }
+        $out = & $cmd.Source --list-runtimes 2>$null
+        $hasCore = (@($out | Where-Object { $_ -match '^Microsoft\.NETCore\.App\s+10\.' })).Count -gt 0
+        $hasDesktop = (@($out | Where-Object { $_ -match '^Microsoft\.WindowsDesktop\.App\s+10\.' })).Count -gt 0
+        return ($hasCore -and $hasDesktop)
+    } catch {
+        return $false
+    }
+}
+
+function Assert-ZipChecksum([string]$ZipPath, [string]$Sha256Expected) {
+    if ($Sha256Expected -notmatch '^\s*[a-fA-F0-9]{64}(\s|$)') { throw 'Missing or invalid SHA-256 checksum.' }
+    $actual = (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $norm = $Sha256Expected.Trim().Substring(0,64).ToLowerInvariant()
+    if ($actual -ne $norm) {
+        throw "SHA-256 verification failed: expected $norm, got $actual."
+    }
+    Write-Host "[OK] SHA-256 verified: $actual"
+}
+
+function Install-SwBundle {
+    $tempWork = Join-Path ([IO.Path]::GetTempPath()) ('sw-remote-install-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $tempWork -Force | Out-Null
+
+    try {
+        $bundleDir = ''
+        if ($ExpectedSha256 -and $ExpectedSha256 -notmatch '^[a-f0-9]{64}$') { throw 'Invalid -ExpectedSha256.' }
+
+        if ($FromDir) {
+            $bundleDir = [IO.Path]::GetFullPath($FromDir)
+            if (-not (Test-Path -LiteralPath (Join-Path $bundleDir 'install.ps1') -PathType Leaf)) {
+                throw "Bundle directory is missing install.ps1: $bundleDir"
+            }
+            Write-Host "[INFO] Installing from local bundle directory: $bundleDir"
+        } elseif ($FromZip) {
+            $zipFull = [IO.Path]::GetFullPath($FromZip)
+            if (-not (Test-Path -LiteralPath $zipFull -PathType Leaf)) {
+                throw "Local zip archive not found: $zipFull"
+            }
+            $sidecar = "$zipFull.sha256"
+            if (-not $ExpectedSha256 -and (Test-Path -LiteralPath $sidecar -PathType Leaf)) {
+                $ExpectedSha256 = (Get-Content -LiteralPath $sidecar -Raw -Encoding UTF8).Trim()
+            }
+            Assert-ZipChecksum -ZipPath $zipFull -Sha256Expected $ExpectedSha256
+            $bundleDir = Join-Path $tempWork 'bundle'
+            Expand-Archive -LiteralPath $zipFull -DestinationPath $bundleDir -Force
+            Write-Host "[INFO] Extracted local archive: $zipFull"
+        } else {
+            $apiUrl = if ($Version -eq 'latest') {
+                "https://api.github.com/repos/$Repo/releases/latest"
+            } else {
+                "https://api.github.com/repos/$Repo/releases/tags/$Version"
+            }
+            Write-Host "[INFO] Querying GitHub Release: $apiUrl"
+            $headers = @{ 'User-Agent' = 'SolidworksCli-Installer' }
+            try { $release = Invoke-RestMethod -Uri $apiUrl -Headers $headers -TimeoutSec 30 }
+            catch {
+                if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) {
+                    throw "Release $Version unavailable. Use a verified -FromZip or build from source with scripts/install-cli.ps1 -SkipSkillSync."
+                }
+                throw
+            }
+            $tag = [string]$release.tag_name
+            if ($tag -notmatch '^v\d+\.\d+\.\d+$' -or ($Version -ne 'latest' -and $tag -cne $Version)) { throw "Unexpected release tag: $tag" }
+            $Version = $tag
+            $assetName = "SolidworksCli-$tag-sw$resolvedYear-win-x64-$resolvedMode.zip"
+            $asset = $release.assets | Where-Object { $_.name -eq $assetName } | Select-Object -First 1
+            if (-not $asset) {
+                $available = ($release.assets | ForEach-Object { $_.name }) -join ', '
+                throw "Asset $assetName not found in release $tag. Available assets: $available"
+            }
+
+            $zipPath = Join-Path $tempWork $assetName
+            $shaAsset = $release.assets | Where-Object { $_.name -eq "$assetName.sha256" } | Select-Object -First 1
+            $basic = if ($PSVersionTable.PSEdition -ne 'Core') { @{ UseBasicParsing = $true } } else { @{} }
+            if ($shaAsset) {
+                $shaFile = "$zipPath.sha256"
+                Invoke-WebRequest -Uri $shaAsset.browser_download_url -OutFile $shaFile -Headers $headers -TimeoutSec 30 @basic
+                $published = (Get-Content -Raw -LiteralPath $shaFile -Encoding UTF8).Trim()
+                if ($published -notmatch '^[a-f0-9]{64}(\s|$)') { throw 'Invalid release SHA-256.' }
+                if ($ExpectedSha256 -and $published.Substring(0,64) -ne $ExpectedSha256) { throw 'Conflicting SHA-256 checksums.' }
+                $ExpectedSha256 = $published
+            }
+            if (!$ExpectedSha256) { throw "Missing SHA-256 for $assetName." }
+            Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zipPath -Headers $headers -TimeoutSec 600 @basic
+            Assert-ZipChecksum $zipPath $ExpectedSha256
+
+            $bundleDir = Join-Path $tempWork 'bundle'
+            Expand-Archive -LiteralPath $zipPath -DestinationPath $bundleDir -Force
+        }
+
+        $manifest = Get-Content -Raw -LiteralPath (Join-Path $bundleDir 'distribution-manifest.json') -Encoding UTF8 | ConvertFrom-Json
+        if ($manifest.platform -ne 'win-x64' -or $manifest.targetYear -ne $resolvedYear -or
+            ($Version -ne 'latest' -and "v$($manifest.bundleVersion)" -ne $Version)) {
+            throw "Unexpected bundle platform, year or version (expected win-x64 / $resolvedYear / $Version)."
+        }
+        if ($manifest.mode -notin 'framework-dependent','private-runtime') { throw 'Unknown runtime mode.' }
+        if (!$FromZip -and !$FromDir -and (($manifest.mode -eq 'framework-dependent') -ne ($resolvedMode -eq 'lite'))) {
+            throw 'Downloaded package runtime mode does not match the selected asset.'
+        }
+        if ($manifest.mode -eq 'framework-dependent' -and !$hasDesktop) { throw 'The lite package requires .NET 10 Desktop Runtime x64.' }
+        $installArgs = @{
+            SkillTarget = $SkillTarget
+            NoPause = $true
+        }
+        if ($AppDir) { $installArgs['AppDir'] = $AppDir }
+        if ($BinDir) { $installArgs['BinDir'] = $BinDir }
+        if ($SwInstallDir) { $installArgs['SwInstallDir'] = $SwInstallDir }
+        if ($SkipSkill -or !$FullInstall) { $installArgs['SkipSkill'] = $true }
+        if ($SkipPathUpdate) { $installArgs['SkipPathUpdate'] = $true }
+        if ($SkipDoctor) { $installArgs['SkipDoctor'] = $true }
+
+        & (Join-Path $bundleDir 'install.ps1') @installArgs
+    } finally {
+        Remove-Item -LiteralPath $tempWork -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Get-SwState {
+    $exe = Join-Path $BinDir 'sw.exe'
+    if (!$customBin -and !(Test-Path -LiteralPath $exe -PathType Leaf)) {
+        $exe = (Get-Command sw.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+    }
+    $found = $exe -and (Test-Path -LiteralPath $exe -PathType Leaf)
+    $doc = $null
+    $diagnostic = $null
+    if ($found) {
+        try {
+            $doctorArgs = @('doctor')
+            if ($SwInstallDir) { $doctorArgs += @('--sw-install-dir', $SwInstallDir) }
+            $raw = & $exe @doctorArgs 2>&1
+            $doc = ($raw -join "`n") | ConvertFrom-Json
+            if (!$doc.data.cli.targetYear -or $doc.data.cli.name -ne 'sw') { throw 'Unexpected sw doctor response.' }
+        } catch { $diagnostic = $_.Exception.Message }
+    }
+    $year = if ($TargetYear) { [int]$TargetYear }
+    if (!$year -and $doc.data.cli.targetYear -in $years) { $year = $doc.data.cli.targetYear }
+    if (!$year -and $years.Count -eq 1) { $year = $years[0] }
+    $installedVersion = $doc.data.skill.bundledVersion
+    $action = if (!$years.Count) { 'install_solidworks' }
+        elseif (!$year -or $year -notin $years) { 'select_year' }
+        elseif (!$found) { 'install_cli' }
+        elseif ($diagnostic -or !$doc.data.passed -or !$doc.ok) { 'repair_cli' }
+        elseif ($doc.data.cli.targetYear -ne $year) { 'switch_year' }
+        elseif ($Version -ne 'latest' -and "v$installedVersion" -ne $Version) {
+            if ($installedVersion -and [version]$installedVersion -gt [version]$Version.Substring(1)) { 'update_skill' }
+            else { 'update_cli' }
+        } else { 'ready' }
+    [ordered]@{
+        ok = $true
+        ready = $action -eq 'ready'
+        platform = 'windows-x64'
+        solidworks = @{ installed = $years.Count -gt 0; years = $years; selectedYear = $year }
+        cli = @{ installed = [bool]$found; path = $exe; version = $doc.data.cli.version; targetYear = $doc.data.cli.targetYear
+                 bundleVersion = $installedVersion; passed = $doc.data.passed; diagnostic = $diagnostic; errors = $doc.data.errors }
+        skill = @{ version = $skillVersion; duplicate = [bool]($doc.data.skill.codexDuplicate -or $doc.data.skill.antigravityDuplicate); drift = $doc.data.skill.outOfSyncHostCount }
+        runtime = @{ desktop10 = $hasDesktop }
+        recommendedPackage = $resolvedMode
+        nextAction = $action
+    }
+}
+
+try {
+    $isWin = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+    $osArch = if ($PSVersionTable.PSEdition -eq 'Core') { [string][Runtime.InteropServices.RuntimeInformation]::OSArchitecture } else { $env:PROCESSOR_ARCHITECTURE }
+    if (!$isWin -or ($osArch -notin 'X64','AMD64') -or ![Environment]::Is64BitProcess) {
+        throw 'Requires Windows x64 and 64-bit PowerShell (5.1 or 7).'
+    }
+    if (($Check -and ($Install -or $FullInstall)) -or ($FullInstall -and $Install) -or ($FromZip -and $FromDir)) {
+        throw 'Choose one operation and one package source.'
+    }
+    if (!$FullInstall -and ($SkipDoctor -or $FromDir)) { throw 'Use a verified ZIP and keep doctor enabled for Skill setup.' }
+    if ($TargetYear -and $TargetYear -notin '2025','2026') { throw 'Invalid -TargetYear.' }
+    $customBin = [bool]$BinDir
+    if (!$BinDir) { $BinDir = Join-Path $env:USERPROFILE '.local\bin' }
+    $skillVersion = $null
+    if (!$FullInstall) {
+        $metadata = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\SKILL.md') -Encoding UTF8
+        if ($metadata -notmatch '(?m)^  version: "(\d+\.\d+\.\d+)"\r?$') { throw 'Missing Skill version.' }
+        $skillVersion = $Matches[1]
+    }
+    if (!$Version) { $Version = if ($skillVersion) { "v$skillVersion" } else { 'latest' } }
+    if ($Version -notmatch '^(latest|v\d+\.\d+\.\d+)$') { throw 'Use -Version vX.Y.Z or latest.' }
+    $years = @(Get-InstalledSwYears)
+    $hasDesktop = Test-HasDotnet10Desktop
+    $resolvedMode = if ($Mode -ne 'auto') { $Mode } elseif ($hasDesktop) { 'lite' } else { 'standalone' }
+    $state = Get-SwState
+    $resolvedYear = $state.solidworks.selectedYear
+    if ($FullInstall -or ($Install -and !$state.ready)) {
+        if ($state.nextAction -in 'install_solidworks','select_year') { throw "Check SOLIDWORKS registration and -TargetYear. Detected: $years" }
+        if (!$FullInstall -and $state.cli.installed -and $state.cli.path -ine (Join-Path $BinDir 'sw.exe')) {
+            throw 'A custom sw.exe is on PATH. Use its original installer or specify its -BinDir and -AppDir.'
+        }
+        if (!$FullInstall -and $state.nextAction -in 'update_skill','repair_cli') { throw "Cannot safely replace existing CLI: $($state.nextAction)." }
+        if ($Json) { Install-SwBundle *> $null } else { Install-SwBundle }
+        if (!$SkipDoctor) {
+            $state = Get-SwState
+            if (!$state.ready) { throw "Post-install check failed: $($state.nextAction)." }
+        }
+    }
+    if ($Json) { $state | ConvertTo-Json -Depth 7 -Compress }
+    elseif (!$FullInstall) { $state | ConvertTo-Json -Depth 7 }
+} catch {
+    if (!$Json) { throw }
+    @{ ok = $false; ready = $false; nextAction = $state.nextAction; error = $_.Exception.Message } | ConvertTo-Json -Compress
+    exit 1
+}

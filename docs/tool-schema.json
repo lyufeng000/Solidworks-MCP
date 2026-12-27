@@ -1,0 +1,3476 @@
+{
+  "tools": [
+    {
+      "name": "sw_costing",
+      "description": "SOLIDWORKS Costing 制造与加工成本分析：支持探测本机可用成本模板与插件状态（action=templates）、执行成本核算（action=analyze）及读取已有核算结果（action=status）。支持 auto/machining/machined_plate/sheet_metal/plastic/casting/printing_3d/3d_print/structural/weldment 制造工艺、模板路径 templatePath、材料类别与牌号（materialClass/materialName）、批量与生产总数（lotSize/totalQuantity）、毛坯/坯料类型（block/plate/cylinder/custom/bounding_box/flat_pattern/custom_size/custom_area）、费率 shopRate、模具费 moldCost、周期 cycleTimeSec、3D打印填充率 percentInfill 及加价比例 markupPercent/markupType。优先调用原生 ICostManager 插件；当本机未安装 Costing 插件且 requireAddIn=false（默认）时自动启用内置 B-rep 几何与材料数据库成本计算引擎（engine=\"brep_costing\"），传 requireAddIn=true 可强制要求原生插件。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "action": {
+            "type": "string",
+            "default": "analyze"
+          },
+          "method": {
+            "type": "string",
+            "default": "auto"
+          },
+          "templatePath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "materialClass": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "materialName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "lotSize": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "default": null
+          },
+          "totalQuantity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "default": null
+          },
+          "stockType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "bodyName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "customCostOverride": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "markupPercent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "markupType": {
+            "type": "string",
+            "default": "total"
+          },
+          "shopRate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "moldCost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "cycleTimeSec": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "percentInfill": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "requireAddIn": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_capabilities",
+      "description": "读取本机接口库覆盖统计和单位约定；接口覆盖数不等于实测数。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_api_search",
+      "description": "检索已安装版本的全部主 API 接口、方法、属性和枚举。query 支持空格分隔的多个英文关键词；返回分页结果。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "default": 25
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_api_describe",
+      "description": "读取接口/枚举的真实签名，含参数名、类型、out/ref、可读写性和官方帮助链接。调用底层 API 前必须读取。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "member": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_api_invoke",
+      "description": "高级扩展入口：调用已检索的 COM 方法或读写属性。operation=call/get/set；arguments 是签名中的参数名到值的对象，out 参数可省略；COM 对象用 {$ref:'sw:<session>:1'}，句柄必须从本次会话读取，枚举用 {$enum:'swEndConditions_e.swEndCondBlind'}，SAFEARRAY 用 {$array:'Double',items:[...]}。原生单位 m/rad。call/set 必须提供 expectedDocument；无文档应用对象用 session。失败不自动回滚，必须检查状态。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "handle": {
+            "type": "string"
+          },
+          "interfaceName": {
+            "type": "string"
+          },
+          "member": {
+            "type": "string"
+          },
+          "arguments": true,
+          "operation": {
+            "type": "string",
+            "default": "call"
+          },
+          "expectedDocument": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "handle",
+          "interfaceName",
+          "member",
+          "arguments"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": true
+      }
+    },
+    {
+      "name": "sw_array_read",
+      "description": "分页读取超过 200 项的 API 返回数组，避免大量几何对象截断。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "handle": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "default": 100
+          }
+        },
+        "required": [
+          "handle"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_connect",
+      "description": "连接本机 SOLIDWORKS（支持多实例精确寻址）。默认自动识别 COM ROT 与前台 Z-order，跳过空白实例直连用户正在编辑的非空实例。可用 processId 绑定指定进程、用 targetDocument（路径/文件名/标题子串）定位含目标文档的实例，旧参数 closeEmptyInstances 仅返回保留提示，不退出其他实例。launch=true 仅在无可用实例时允许启动新进程。仅对本次新启动的可见实例确认已识别的 Windows Beta UTF-8 提示。返回 instances 列表及 collaborationMode。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "launch": {
+            "type": "boolean",
+            "default": false
+          },
+          "visible": {
+            "type": "boolean",
+            "default": true
+          },
+          "processId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "default": null
+          },
+          "targetDocument": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "closeEmptyInstances": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_documents",
+      "description": "列出打开文档、活动状态、修改状态、只读状态、当前选中实体数量 selectionCount、正在编辑的活动草图 activeSketch 和会话句柄。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_session_status",
+      "description": "独立于 COM 队列读取已连接 SW 进程、本机所有运行中 SW 实例列表 allProcesses（含主窗口标题、前台标记及 Z-order）和可见对话框；COM 等待时仍可查询。只读，不点击、不关闭、不自动重试建模。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_document_new",
+      "description": "使用本机模板创建 part/assembly/drawing 文档。template 可为明确的模板绝对路径。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "template": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      }
+    },
+    {
+      "name": "sw_document_open",
+      "description": "打开原生零件、装配、工程图，默认只读；如当前实例已打开则返回现有文档；若另一 SW 实例已打开该文件且当前为空实例则自动切换过去复用，否则提示切换避免只读冲突。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "readOnly": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "sw_document_activate",
+      "description": "显式激活文档，避免重建询问弹窗；返回 needsRebuild，实际重建由后续 sw_validate 执行。建模工具拒绝修改未激活文档。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "document"
+        ]
+      }
+    },
+    {
+      "name": "sw_document_close",
+      "description": "关闭指定文档并释放其文件锁。默认拒绝丢失未保存更改；明确丢弃才传 discardChanges=true。离线修改文件向用户交付前，必须传 releaseProcess=true（仅尝试正常退出本会话启动的空闲实例）；若正与用户实时协同同一打开窗口，则应保留用户的文档和窗口打开。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "discardChanges": {
+            "type": "boolean",
+            "default": false
+          },
+          "releaseProcess": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": true
+      }
+    },
+    {
+      "name": "sw_document_save",
+      "description": "保存原生文件或导出 STEP/IGES/Parasolid/STL/PDF/DXF/DWG。原生文件传 path=\"\"（且已保存过）配合 overwrite=true 可通过 Save3 原地保存；导出格式必须传绝对 path。precise=true 默认对含复杂曲线边界的实体零件 STEP 使用临时副本细分，提高曲线拟合精度，保留源模型；仅承诺实体几何。precise=false 使用 SW 原始导出。离线改完文件向用户交付前，保存及截图后须调用 sw_document_close(releaseProcess=true) 释放进程与文件锁；人机实时协同模式则保持窗口打开。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "default": ""
+          },
+          "overwrite": {
+            "type": "boolean",
+            "default": false
+          },
+          "precise": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": true
+      }
+    },
+    {
+      "name": "sw_features",
+      "description": "读取包含子特征的特征树、错误码、草图约束状态、尺寸名称和原生 SI 数值。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_select",
+      "description": "读取或设置模型选择集。readOnly=true 时只读获取用户当前在 SW 界面中鼠标选中的实体（面/边/特征/草图段/尺寸等），返回可直接用于后续建模工具的 entity 句柄、点击坐标 clickPointMm 与几何摘要（不要求先清空或重选）；readOnly=false 时使用 entities 精确设置或清空选择，支持 mark 与 append。装配面/边必须使用装配上下文对象。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "entities": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "default": null
+          },
+          "mark": {
+            "type": "integer",
+            "default": 0
+          },
+          "append": {
+            "type": "boolean",
+            "default": false
+          },
+          "readOnly": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "document"
+        ]
+      }
+    },
+    {
+      "name": "sw_reference_create",
+      "description": "创建面、边等对象的持久引用，供模型保存后跨会话恢复；拓扑变化可能令其失效。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "handle": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "document",
+          "handle"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_reference_resolve",
+      "description": "在明确的目标文档中恢复 base64 持久引用；检查错误码，不猜测替代实体。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "base64": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "document",
+          "base64"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_sketch_begin",
+      "description": "在基准面或平面面句柄 support 上新建草图；未指定 support 时使用前三个基准面之一 planeIndex=0/1/2。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "support": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "planeIndex": {
+            "type": "integer",
+            "default": 0
+          }
+        },
+        "required": [
+          "document"
+        ]
+      }
+    },
+    {
+      "name": "sw_sketch_entities",
+      "description": "按草图局部坐标创建几何，单位 mm。entities: [{kind:'rectangle'|'line'|'centerline',start:[x,y],end:[x,y]},{kind:'circle',center:[x,y],radiusMm:5},{kind:'arc',center:[x,y],start:[x,y],end:[x,y],clockwise:false}]。精确批量绘制可用 inferRelations=false 关闭自动捕捉和推理。返回每个实体句柄；错误可能留下已创建元素。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "entities": true,
+          "inferRelations": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [
+          "document",
+          "entities"
+        ]
+      }
+    },
+    {
+      "name": "sw_sketch_spline",
+      "description": "在活动二维草图创建三次非有理 B-spline；controlPointsMm 是局部 [x,y] 控制点，knots 可省略以生成夹持均匀节点。逐点读回核对形状。fixedShape 默认 false；true 显式固定控制多边形定义的曲线，其他几何仍需设计约束。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "controlPointsMm": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          "knots": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number"
+            },
+            "default": null
+          },
+          "fixedShape": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "document",
+          "controlPointsMm"
+        ]
+      }
+    },
+    {
+      "name": "sw_sketch_relation",
+      "description": "对实体添加明确几何关系。线使用 sgHORIZONTAL2D/sgVERTICAL2D；两点使用 sgHORIZONTALPOINTS2D/sgVERTICALPOINTS2D（旧名 sgVERTPOINTS2D 自动兼容）。另支持 sgCOINCIDENT/sgPARALLEL/sgPERPENDICULAR/sgTANGENT/sgCONCENTRIC/sgSAMELENGTH。需核对关系对象和求解结果，不用全部固定代替设计约束。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "relation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "document",
+          "entities",
+          "relation"
+        ]
+      }
+    },
+    {
+      "name": "sw_dimension_add",
+      "description": "为选择实体添加驱动尺寸并读回。dimensionType=-1 自动，11 水平，12 垂直，5 半径，6 直径。positionMm=[x,y,z]；value 配合 unit=mm/m/deg/rad。返回 name 全名及 localName 文档内名称；后者可在文件保存改名后用于 sw_dimension_set。实际类型以 displayType 为准。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "positionMm": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "value": {
+            "type": "number"
+          },
+          "unit": {
+            "type": "string",
+            "default": "mm"
+          },
+          "dimensionType": {
+            "type": "integer",
+            "default": -1
+          }
+        },
+        "required": [
+          "document",
+          "entities",
+          "positionMm",
+          "value"
+        ]
+      }
+    },
+    {
+      "name": "sw_dimension_set",
+      "description": "按 sw_features 返回的尺寸全名修改驱动值，并重建和验证。方程驱动/参考尺寸可能拒绝写入。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "number"
+          },
+          "unit": {
+            "type": "string",
+            "default": "mm"
+          }
+        },
+        "required": [
+          "document",
+          "name",
+          "value"
+        ]
+      }
+    },
+    {
+      "name": "sw_sketch_fully_define",
+      "description": "以 datum 实体或模型原点为基准，给草图补齐尺寸。默认保留关系；relationMask 可显式指定 swSketchFullyDefineRelationType_e 位掩码，不使用固定约束。必须以返回的 constrainedStatus=3 确认完全定义。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "datum": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "relationMask": {
+            "type": "integer",
+            "default": 0
+          }
+        },
+        "required": [
+          "document"
+        ]
+      }
+    },
+    {
+      "name": "sw_sketch_end",
+      "description": "结束草图，返回用于后续拉伸的特征句柄及约束状态。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "document"
+        ]
+      }
+    },
+    {
+      "name": "sw_extrude",
+      "description": "对已结束草图拉伸凸台或切除，depthMm 为 mm；endCondition=blind/mid_plane，切除还支持 through_all。返回特征及重建/几何报告。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "sketch": {
+            "type": "string"
+          },
+          "depthMm": {
+            "type": "number"
+          },
+          "cut": {
+            "type": "boolean",
+            "default": false
+          },
+          "endCondition": {
+            "type": "string",
+            "default": "blind"
+          },
+          "reverse": {
+            "type": "boolean",
+            "default": false
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document",
+          "sketch",
+          "depthMm"
+        ]
+      }
+    },
+    {
+      "name": "sw_geometry",
+      "description": "分页查询零件 bodies/faces/edges。实体包围盒通过极值点精算，面包围盒为近似；边含顶点位置、面含面积法向量，单位 mm/mm²。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "default": "bodies"
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "default": 100
+          }
+        },
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_validate",
+      "description": "强制重建，报告特征/草图错误、实体数、体积 mm³、极值包围盒 mm；检查解析导引和受控扭转的持久输入一致性。precise=true 对完整同轴圆锥/圆柱，或裁剪边界可核实的非有理多项式曲面使用实际边界积分，返回 volumeIntegration；其他复杂边界尝试周期面细分并返回 volumeRefinement。nativeVolumeMm3 始终保留原始读数；precise=false 只读原始估计。报告当前配置、单位和有效驱动草图状态。expectations 可指定零件 solidBodies、configuration、boxMm/boxToleranceMm、volumeMm3/volumeToleranceMm3、dimensions、holeCount、holes，逐项返回 acceptance。装配报告有效组件及约束状态。数值收敛不是任意形状误差保证，交付需独立 STEP 和边界验算。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "precise": {
+            "type": "boolean",
+            "default": true
+          },
+          "expectations": {
+            "description": "零件目标。dimensions 项用 name/value/unit/tolerance，holes 项用 centerMm/diameterMm/toleranceMm，可选 depthMm 以及 axis/angularToleranceDeg。未传目标时 acceptance=null。",
+            "default": null
+          }
+        },
+        "required": [
+          "document"
+        ]
+      }
+    },
+    {
+      "name": "sw_component_add",
+      "description": "在装配中插入本地零件/子装配，以真实变换矩阵设置位置，translationMm=[x,y,z]。必要时加载源文档并保持打开；fixedComponent 控制固定。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "translationMm": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "fixedComponent": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "document",
+          "path",
+          "translationMm"
+        ]
+      }
+    },
+    {
+      "name": "sw_components",
+      "description": "读取装配组件句柄、路径、固定/抑制状态、实际约束状态及查询错误、变换矩阵和零件文档句柄。constrainedStatus=3 才是完全约束；固定组件单独判定。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_component_transform",
+      "description": "设置浮动组件精确位置并重建读回；translationMm 为 mm，rotation 为 SW 格式的 3×3 右手正交矩阵，默认单位阵。配合覆盖或固定组件会返回错误。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "component": {
+            "type": "string"
+          },
+          "translationMm": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "rotation": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number"
+            },
+            "default": null
+          }
+        },
+        "required": [
+          "document",
+          "component",
+          "translationMm"
+        ]
+      }
+    },
+    {
+      "name": "sw_mate_add",
+      "description": "两个装配上下文实体添加基础配合。mateType/alignment 用 swMateType_e/swMateAlign_e 查询；距离 mm，角度 deg。同心配合可 lockRotation=true；距离配合可 flip=true 切换另一解。返回错误码及实际约束报告，必须核对最终变换方向。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mateType": {
+            "type": "integer"
+          },
+          "alignment": {
+            "type": "integer",
+            "default": 0
+          },
+          "distanceMm": {
+            "type": "number",
+            "default": 0
+          },
+          "angleDeg": {
+            "type": "number",
+            "default": 0
+          },
+          "lockRotation": {
+            "type": "boolean",
+            "default": false
+          },
+          "flip": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "document",
+          "entities",
+          "mateType"
+        ]
+      }
+    },
+    {
+      "name": "sw_interference",
+      "description": "检查整个装配干涉，保存并清空选择以检查整装配，完成后恢复选择和标记，返回组件对及体积 mm³。coincidence 控制接触；complete=false 表示有未解析组件，不能宣称整装配无干涉。抑制组件单独列出。expectations 可指定 configuration、active/suppressed 完整实例名清单、pairs[{first,second,minMm}] 验收当前位姿的零件间隙。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "coincidence": {
+            "type": "boolean",
+            "default": false
+          },
+          "expectations": {
+            "description": "当前装配的 configuration、active 和 suppressed 实例名数组、pairs[{first,second,minMm}]。未指定的清单不核验。",
+            "default": null
+          }
+        },
+        "required": [
+          "document"
+        ]
+      }
+    },
+    {
+      "name": "sw_fillet",
+      "description": "为明确边句柄创建统一半径圆角，radiusMm 单位 mm；切线传播开启。返回重建和几何验证。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "radiusMm": {
+            "type": "number"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document",
+          "edges",
+          "radiusMm"
+        ]
+      }
+    },
+    {
+      "name": "sw_chamfer",
+      "description": "为明确边句柄创建距离-角度倒角，widthMm 为 mm，angleDeg 为度。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "widthMm": {
+            "type": "number"
+          },
+          "angleDeg": {
+            "type": "number",
+            "default": 45
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document",
+          "edges",
+          "widthMm"
+        ]
+      }
+    },
+    {
+      "name": "sw_revolve",
+      "description": "按草图特征和轴实体句柄创建实体旋转/旋转切除，axis 通常是草图中心线，angleDeg 范围 (0,360]。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "sketch": {
+            "type": "string"
+          },
+          "axis": {
+            "type": "string"
+          },
+          "angleDeg": {
+            "type": "number",
+            "default": 360
+          },
+          "cut": {
+            "type": "boolean",
+            "default": false
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document",
+          "sketch",
+          "axis"
+        ]
+      }
+    },
+    {
+      "name": "sw_reference_plane",
+      "description": "在零件中相对平面面/基准面创建偏置基准面，offsetMm>0，reverse 翻转偏置方向。返回可用于 sw_sketch_begin.support 的 feature。需要以草图坐标变换或面位置验证实际方向。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "offsetMm": {
+            "type": "number"
+          },
+          "reverse": {
+            "type": "boolean",
+            "default": false
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document",
+          "reference",
+          "offsetMm"
+        ]
+      }
+    },
+    {
+      "name": "sw_linear_pattern",
+      "description": "零件特征线性阵列；features 为种子特征句柄，direction 为直边/草图线/轴句柄。count 包含种子，spacingMm 为相邻间距。可指定 direction2、count2、spacing2Mm 创建完整二维阵列。geometryPattern 默认 false。返回重建、约束与体积报告；必须核对实际实例位置。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "direction": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "spacingMm": {
+            "type": "number"
+          },
+          "reverse": {
+            "type": "boolean",
+            "default": false
+          },
+          "direction2": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "count2": {
+            "type": "integer",
+            "default": 1
+          },
+          "spacing2Mm": {
+            "type": "number",
+            "default": 0
+          },
+          "reverse2": {
+            "type": "boolean",
+            "default": false
+          },
+          "geometryPattern": {
+            "type": "boolean",
+            "default": false
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document",
+          "features",
+          "direction",
+          "count",
+          "spacingMm"
+        ]
+      }
+    },
+    {
+      "name": "sw_circular_pattern",
+      "description": "零件特征圆周阵列；axis 为圆柱面/基准轴/直线轴实体句柄，count 包含种子。equalSpacing=true 时 angleDeg 为分布总角度，360 为完整均布圈；false 时为相邻项角度且不得重叠一圈。必须核对实际孔位及数量。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "axis": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "angleDeg": {
+            "type": "number",
+            "default": 360
+          },
+          "equalSpacing": {
+            "type": "boolean",
+            "default": true
+          },
+          "reverse": {
+            "type": "boolean",
+            "default": false
+          },
+          "geometryPattern": {
+            "type": "boolean",
+            "default": false
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document",
+          "features",
+          "axis",
+          "count"
+        ]
+      }
+    },
+    {
+      "name": "sw_sweep",
+      "description": "实体扫描。mode=native 默认原生 Sweep，profile 与 diameterMm 二选一；支持 cut/merge/guides，变截面用 Pierce 驱动。twistAngleDeg 在 [-360,360]，非零原生恒定扭转须显式截面且无 guides；原生转角精度需要独立检查。mode=analytic：首实体、完全定义圆截面+直线路径+单条内侧圆弧，按关联母线旋转。mode=polynomial：首实体、完全定义矩形+从中心出发的垂直直线路径、非零扭转角；按固定误差预算生成多项式 BaseBody，源输入变化后须在新零件重新生成，校验及保存会检查持久输入一致性。两种替代模式均要求 cut=false/merge=true，返回 nativeInterpolation=false；polynomial 不接受 guides。必须检查体积、边界和独立 STEP。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "diameterMm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "cut": {
+            "type": "boolean",
+            "default": false
+          },
+          "merge": {
+            "type": "boolean",
+            "default": true
+          },
+          "guides": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "default": null
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "mode": {
+            "type": "string",
+            "default": "native"
+          },
+          "twistAngleDeg": {
+            "type": "number",
+            "default": 0
+          }
+        },
+        "required": [
+          "document",
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "sw_loft",
+      "description": "实体放样。mode=smooth 默认原生 Blend；sectionwise 对相邻截面逐段放样，要求 merge=true、closed=false、无 guides。smooth 的 guideInfluence=0下一导引/1下一尖角/2下一边/3全局。mode=analytic 显式解析至面拉伸：仅支持首实体、全部输入完全定义、cut=false/merge=true/guideInfluence=0；开口为两个矩形+四条成对平移圆弧；closed=true 为至少三个径向矩形+上下内外四整圆。全部输入必须几何一致，否则拒绝；保留关联草图和持久输入检查，不冒充原生 Blend。返回实际 algorithm/nativeInterpolation。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "guides": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "default": null
+          },
+          "cut": {
+            "type": "boolean",
+            "default": false
+          },
+          "merge": {
+            "type": "boolean",
+            "default": true
+          },
+          "closed": {
+            "type": "boolean",
+            "default": false
+          },
+          "mode": {
+            "type": "string",
+            "default": "smooth"
+          },
+          "guideInfluence": {
+            "type": "integer",
+            "default": 0
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document",
+          "profiles"
+        ]
+      }
+    },
+    {
+      "name": "sw_curve_check",
+      "description": "检查草图直线/圆/圆弧/样条到零件实体边界的采样偏差。sketches 为已结束草图特征，忽略构造线；target=edges 检查实体边，faces 检查裁剪面。默认每段 33 点、toleranceMm=1e-6；返回最大偏差、最差点、最近边界点和 sampledDeviationWithinTolerance。不适用于内部中心路径。使用真实裁剪参数范围，采样通过不是全区间误差证明。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "sketches": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "toleranceMm": {
+            "type": "number",
+            "default": 1e-06
+          },
+          "samplesPerSegment": {
+            "type": "integer",
+            "default": 33
+          },
+          "target": {
+            "type": "string",
+            "default": "edges"
+          }
+        },
+        "required": [
+          "document",
+          "sketches"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_component_entity",
+      "description": "将零件中的面/边转换为指定组件的装配上下文实体；用于精确配合，避免坐标或同名实体歧义。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "component": {
+            "type": "string"
+          },
+          "sourceEntity": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "document",
+          "component",
+          "sourceEntity"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_view_capture",
+      "description": "通过 SW API 输出模型标准视图并返回 MCP PNG 图像，供 Agent 视觉核验。path 为不存在的 .bmp 绝对路径；view=1前/2后/3左/4右/5上/6下/7等轴测。会改变当前视图。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "view": {
+            "type": "integer",
+            "default": 7
+          },
+          "width": {
+            "type": "integer",
+            "default": 1280
+          },
+          "height": {
+            "type": "integer",
+            "default": 960
+          }
+        },
+        "required": [
+          "document",
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "sw_simulation",
+      "description": "读取 SOLIDWORKS Simulation 算例、网格、材料、约束、载荷与结果云图状态，并返回可传入 sw_api_invoke 的 ICosmosWorks/ICWStudy 句柄。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "studyName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_simulation_setup",
+      "description": "创建、配置、激活或删除 SOLIDWORKS Simulation 算例并设置材料（库材料或各向同性自定义）、约束（fixed/immovable/symmetric/roller/hinge/reference）及载荷（force/torque/pressure/gravity/temperature/convection）。action=create/configure/activate/delete/delete_load_or_restraint。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "studyName": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "default": "create"
+          },
+          "analysisType": {
+            "type": "string",
+            "default": "static"
+          },
+          "meshType": {
+            "type": "string",
+            "default": "solid"
+          },
+          "material": {
+            "default": null
+          },
+          "restraints": {
+            "default": null
+          },
+          "loads": {
+            "default": null
+          },
+          "itemName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "modeCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "default": null
+          },
+          "steadyState": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [
+          "document",
+          "studyName"
+        ]
+      }
+    },
+    {
+      "name": "sw_simulation_run",
+      "description": "生成 Simulation 网格并运行算例求解（static/frequency/buckling/thermal 等），返回单元/节点数、最差雅可比比率、求解耗时与可用结果云图名称。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "studyName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "elementSizeMm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "toleranceMm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "quality": {
+            "type": "string",
+            "default": "high"
+          },
+          "remesh": {
+            "type": "boolean",
+            "default": false
+          },
+          "solve": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [
+          "document"
+        ]
+      }
+    },
+    {
+      "name": "sw_simulation_results",
+      "description": "读取 Simulation 算例结果：结构应力/位移/应变/安全系数/指定实体支反力、模态频率与质量参与率、屈曲载荷因子及热稳态温度与热通量；可选 activatePlot 激活云图供 sw_view_capture 截图。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "studyName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "step": {
+            "type": "integer",
+            "default": 1
+          },
+          "stressComponent": {
+            "type": "string",
+            "default": "von_mises"
+          },
+          "displacementComponent": {
+            "type": "string",
+            "default": "ures"
+          },
+          "fosCriterion": {
+            "type": "string",
+            "default": "von_mises"
+          },
+          "reactionEntities": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "default": null
+          },
+          "activatePlot": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_design_checker",
+      "description": "SOLIDWORKS Design Checker 标准合规检查：action=\"standards\" 返回内置工程检查标准清单（ISO/GB/ANSI/可制造性检查）并探测本机 Design Checker 插件及 .swstd 标准文件（document 可传 \"session\"）；action=\"check\" 当原生 Design Checker 插件可用时调用 dsgnchku.dll 执行 RunDesignCheck5（engine=\"design_checker_addin\"），否则当 requireAddIn=false 时自动启用内置 B-rep/文档/工程图规范引擎（engine=\"native_standards\"）对活动零件/装配体/工程图逐项核查（单位制、材料与质量属性、草图约束、特征错误/压缩、自定义属性、B-rep 几何 Check3、装配体欠定义/报错组件、工程图视图/比例/尺寸/投影角），支持输出 xml/json 检查报告（reportDir/reportFormat）及安全 autoCorrect，返回 Critical/High/Medium/Low 统计、failedCheckCount/failedItemCount 与修复建议；requireAddIn=true 时强制要求原生插件。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string",
+            "default": "session"
+          },
+          "action": {
+            "type": "string",
+            "default": "check"
+          },
+          "standardFile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "reportDir": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "autoCorrect": {
+            "type": "boolean",
+            "default": false
+          },
+          "addToDesignBinder": {
+            "type": "boolean",
+            "default": false
+          },
+          "overwriteReport": {
+            "type": "boolean",
+            "default": true
+          },
+          "reportFormat": {
+            "type": "string",
+            "default": "xml"
+          },
+          "requireAddIn": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_dfm_check",
+      "description": "纯原生 SOLIDWORKS B-rep 几何与射线可制造性（DFM）全面检查：支持 mode=all/cnc/injection_mold/sheet_metal/fdm 工艺模式与自适应/自定义阈值，基于面内向法线射线投射评估真实壁厚分布（minWallThicknessMm/maxWallThicknessMm）、CNC 内圆角半径与深窄型腔深径比（minInternalRadiusMm/maxPocketDepthRatio）、小孔径与孔长径比（minHoleDiameterMm/maxHoleDepthDiameterRatio）、薄筋/薄立壁/细长凸台高厚比、尖角/零厚度边/狭长面与内核 Check3 拓扑缺陷、拔模角不足（minDraftAngleDeg）、脱模倒扣与钣金折弯半径比（minBendRadiusRatio）及孔边距（minHoleEdgeDistanceRatio），all 仅作跨工艺提示，manufacturable=null。fdm 用 pullDirection 指定成形方向，fdmProfile 可含用户提供的 buildVolumeMm、marginMm、rotationsDeg、lineWidthMm、minPerimeters、maxOverhangDeg、fit，未给打印尺寸时包络 unknown，不自动拆件。返回 pass/warning/fail/unknown/notApplicable 检查项、涉事面/边句柄及可执行改进建议。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "default": "all"
+          },
+          "pullDirection": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number"
+            },
+            "default": null
+          },
+          "directionEntity": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "minWallThicknessMm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "maxWallThicknessMm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "minDraftAngleDeg": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "minInternalRadiusMm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "maxPocketDepthRatio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "maxHoleDepthDiameterRatio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "minHoleDiameterMm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "minBendRadiusRatio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "minHoleEdgeDistanceRatio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "resolution": {
+            "type": "string",
+            "default": "medium"
+          },
+          "fdmProfile": {
+            "description": "可选 FDM 输入。buildVolumeMm 为用户提供的 XYZ，marginMm 为各轴两侧合计占用。可附 bedXAxis、rotationsDeg、nozzleDiameterMm、lineWidthMm、layerHeightMm、minPerimeters、maxOverhangDeg 与试片 fit。",
+            "default": null
+          }
+        },
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_undercut_check",
+      "description": "精确脱模倒扣与分型面检查：针对指定脱模/开模方向 pullDirection（默认 [0,1,0]，也可传 directionEntity 基准面/平面面/直边/轴句柄及 flipDirection），沿 +pull 与 -pull 双向发射原生 RayIntersections 采样射线并结合表面法向点积 dot(n, pull) 与最小拔模角 minDraftAngleDeg（deg，默认 0.5°），严格区分正拔模面、负拔模面、零拔模垂直面、侧抽芯/内倒扣面与跨模（Straddle）面，返回倒扣面数量、倒扣表面积与投影面积（mm²）、滑块建议方向、拔模角分布直方图及分型建议；设 evaluateCandidateDirections=true 可同步评估 6 个正交候选开模方向。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "pullDirection": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number"
+            },
+            "default": null
+          },
+          "directionEntity": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "flipDirection": {
+            "type": "boolean",
+            "default": false
+          },
+          "minDraftAngleDeg": {
+            "type": "number",
+            "default": 0.5
+          },
+          "resolution": {
+            "type": "string",
+            "default": "medium"
+          },
+          "evaluateCandidateDirections": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_symmetry_check",
+      "description": "高精度零件几何与拓扑对称性检查：支持指定基准平面 plane=XY/YZ/XZ/auto（或 planeEntity 基准面/平面面句柄、自定义 planeOriginMm + planeNormal，默认 auto 自动扫描原点三平面及包围盒中心对称面），使用隔离内存临时副本 IBody2.Copy/ApplyTransform 镜像求交体积对比与面拓扑采样配对，并在 finally 严格释放所有临时 COM 对象、绝不修改特征树或保存状态；支持按需检测旋转对称性（checkRotational/rotationalOrders/rotationAxisOriginMm/rotationAxis）。返回体积对称率（symmetricVolume / totalVolume）、对称与非对称面数/面积/句柄及质心偏离平面距离（mm）。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "plane": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "planeOriginMm": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number"
+            },
+            "default": null
+          },
+          "planeNormal": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number"
+            },
+            "default": null
+          },
+          "planeEntity": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "checkRotational": {
+            "type": "boolean",
+            "default": false
+          },
+          "rotationalOrders": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer"
+            },
+            "default": null
+          },
+          "rotationAxisOriginMm": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number"
+            },
+            "default": null
+          },
+          "rotationAxis": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number"
+            },
+            "default": null
+          },
+          "toleranceMm": {
+            "type": "number",
+            "default": 0.05
+          },
+          "volumeSymmetryThreshold": {
+            "type": "number",
+            "default": 0.999
+          }
+        },
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_dimxpert",
+      "description": "DimXpert 智能公差与基准管理（需 SolidWorks.Interop.swdimxpert.dll）：action 支持 inspect/list（检视方案、特征、基准、尺寸公差、几何公差、块公差，默认）、auto_scheme（自动生成 DimXpert 公差方案，partType=prismatic|turned、toleranceType=geometric|plus_minus、patternType=linear|polar）、insert_datum（创建基准特征）、insert_size（创建尺寸公差）、insert_location（创建定位尺寸）、insert_basic（创建基本尺寸）、insert_angle（创建角度尺寸）、insert_pattern（创建阵列公差）、insert_gtol（创建形位公差，gtolType=position|perpendicularity|parallelism|flatness|straightness|circularity|cylindricity|surface_profile|line_profile|angularity|symmetry|concentricity|circular_runout|total_runout）、delete_all/clear（清理当前配置全部 DimXpert 公差）、show_tolerance_status（显示/隐藏公差状态着色）、import_scheme（导入公差方案）、configure_schema（设置方案名称/描述/树显示方式）。长度参数以 mm 为单位，内部自动换算 SOLIDWORKS SI（m/rad）。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string",
+            "default": "active"
+          },
+          "action": {
+            "type": "string",
+            "default": "inspect"
+          },
+          "configuration": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "createSchema": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "entities": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "default": null
+          },
+          "datumEntities": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "default": null
+          },
+          "partType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "toleranceType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "patternType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "polarPatternHoleCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "default": null
+          },
+          "scopeAllFeature": {
+            "type": "boolean",
+            "default": true
+          },
+          "featureFilters": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "default": null
+          },
+          "featureSelector": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "default": null
+          },
+          "dimensionPosition": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "dimensionPosition2": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "datumLengthMm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "textPositionMm": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number"
+            },
+            "default": null
+          },
+          "datumIdentifier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "gtolType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "toleranceMm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "diameterZone": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "materialCondition": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "datums": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "default": null
+          },
+          "findAll": {
+            "type": "boolean",
+            "default": true
+          },
+          "showToleranceStatus": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "importFilename": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "importConfiguration": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "schemaName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "schemaDescription": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "schemaComment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "treeDisplay": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_tolanalyst",
+      "description": "TolAnalyst 公差叠加分析（1D/3D Worst-Case 最坏情况、RSS 统计法、Modified RSS、Cp/Cpk/DPMO 设计推算与良率方法 yieldMethod，三维超过 16 个独立变化项仅提供包络上界、各尺寸公差灵敏度与方差贡献占比）：action 支持 analyze/stackup/solve（默认）、extract/inspect_chain（从模型 DimXpert/驱动尺寸/装配体配合提取候选公差链）、probe/status（探测 TolAnalyst 插件与模型公差源）。探测原生 TolAnalyst 插件。当前仅支持内置公差链模型（engine=\"tolerance_chain_native\"）；可从模型自动读取，或通过 chain 传入显式公差链（含 name、nominal、plusTol/minusTol/plusMinus/upperLimit/lowerLimit、sign/sensitivity、direction[3]、geoTol、bonusTol、distribution=normal|uniform|triangular、sigmaLevel、cpk），默认长度单位 mm（可选 unit=mm|m|um|deg|rad）并在结果中附带 SI 换算值；requireAddIn=true 且原生插件不可用时抛出明确诊断异常。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string",
+            "default": "session"
+          },
+          "action": {
+            "type": "string",
+            "default": "analyze"
+          },
+          "mode": {
+            "type": "string",
+            "default": "1d"
+          },
+          "chain": {
+            "default": null
+          },
+          "analysisDirection": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number"
+            },
+            "default": null
+          },
+          "specMin": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "specMax": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "targetNominal": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "targetTolerance": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "sigmaLevel": {
+            "type": "number",
+            "default": 3
+          },
+          "benderFactor": {
+            "type": "number",
+            "default": 1.5
+          },
+          "unit": {
+            "type": "string",
+            "default": "mm"
+          },
+          "configuration": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "includeModelDimensions": {
+            "type": "boolean",
+            "default": true
+          },
+          "includeMates": {
+            "type": "boolean",
+            "default": true
+          },
+          "requireAddIn": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_flow",
+      "description": "管理并配置 SOLIDWORKS Flow Simulation（CFD）算例与向导参数。支持 action='status'|'list'|'create'|'configure'|'create_or_configure'|'activate'|'delete'|'fluids'；可设置流动类型 analysisType='internal'|'external'（内部流/外部流）、流体介质 fluid（Air/Water/Nitrogen/Oxygen/CO2/Helium/Hydrogen/Steam/Water-Glycol 50%/Engine Oil 等）、流态 flowType='laminar'|'turbulent'|'both'、固体热传导 heatConduction（可选 defaultSolid）、辐射 radiation、重力 gravity 与 gravityVector（m/s²）、旋转参考系 rotation 与 angularVelocityRadS（rad/s）、壁面粗糙度 wallRoughnessUm（μm，内部自动换算 SI m）、参考压力 referencePressurePa（Pa）与参考温度 referenceTemperatureK（K）、初始/来流速度 velocityX/velocityY/velocityZ（m/s）。会话配置只供内置估算。原生操作需 requireAddIn=true 与明确的 document。native_read 读取活动工程，native_sync 仅修改 nativeParameters 指定的字段并回读，不保存或求解。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "default": "status"
+          },
+          "projectName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "analysisType": {
+            "type": "string",
+            "default": "internal"
+          },
+          "fluid": {
+            "type": "string",
+            "default": "Air"
+          },
+          "flowType": {
+            "type": "string",
+            "default": "both"
+          },
+          "heatConduction": {
+            "type": "boolean",
+            "default": false
+          },
+          "defaultSolid": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "radiation": {
+            "type": "boolean",
+            "default": false
+          },
+          "gravity": {
+            "type": "boolean",
+            "default": false
+          },
+          "gravityVector": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number"
+            },
+            "default": null
+          },
+          "rotation": {
+            "type": "boolean",
+            "default": false
+          },
+          "angularVelocityRadS": {
+            "type": "number",
+            "default": 0
+          },
+          "wallRoughnessUm": {
+            "type": "number",
+            "default": 0
+          },
+          "referencePressurePa": {
+            "type": "number",
+            "default": 101325
+          },
+          "referenceTemperatureK": {
+            "type": "number",
+            "default": 293.2
+          },
+          "velocityX": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "velocityY": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "velocityZ": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "document": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "requireAddIn": {
+            "type": "boolean",
+            "default": false
+          },
+          "nativeParameters": {
+            "description": "仅 native_sync。传 {uuid,configuration,changes:{字段:{expected,value}}}，使用 native_read 的原值和字段名。需 projectName，温度 K、绝压 Pa、速度 m/s。",
+            "default": null
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_flow_setup",
+      "description": "配置 Flow Simulation 算例的边界条件、工程目标（Goals）与计算网格（全 SI 单位）。支持 action='list'|'add_bc'|'clear_bc'|'add_goal'|'clear_goals'|'mesh'|'clear'。add_bc 的 itemType 支持：inlet_mass_flow（kg/s）、inlet_volume_flow（m³/s）、inlet_velocity（m/s）、outlet_mass_flow（kg/s）、outlet_volume_flow（m³/s）、outlet_velocity（m/s）、static_pressure（Pa）、total_pressure（Pa）、environment_pressure（Pa）、real_wall、ideal_wall、heat_flux（W/m²）、total_heat_flow（W）、wall_temperature（K）、convection_wall（需传 heatTransferCoeffWPerM2K [W/(m²·K)] 与 externalTemperatureK [K]）、symmetry；可通过 faceIds 绑定拓扑面句柄。add_goal 的 itemType 支持 global_goal / surface_goal / volume_goal，goalParameter 支持 static_pressure / total_pressure / velocity / temperature / wall_temperature / mass_flow / volume_flow / heat_transfer_rate / heat_flux / heat_transfer_coefficient / reynolds_number / nusselt_number / prandtl_number / force 等，goalCalcType 支持 average / min / max / bulk_average / integral。mesh 操作支持全局网格精细度 meshLevel（1..7）、minGapSizeM（m）、minWallThicknessM（m）、fluidRefinement（0..7）、solidRefinement（0..7）。仅用于会话估算，不生成实际网格。requireAddIn=true 将拒绝未验证的原生同步。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "default": "add_bc"
+          },
+          "projectName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "itemType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "faceIds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "default": null
+          },
+          "value": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "temperatureK": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "heatTransferCoeffWPerM2K": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "externalTemperatureK": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "goalParameter": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "goalCalcType": {
+            "type": "string",
+            "default": "average"
+          },
+          "meshLevel": {
+            "type": "integer",
+            "default": 3
+          },
+          "minGapSizeM": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "minWallThicknessM": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "fluidRefinement": {
+            "type": "integer",
+            "default": 0
+          },
+          "solidRefinement": {
+            "type": "integer",
+            "default": 0
+          },
+          "document": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "requireAddIn": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_flow_run",
+      "description": "默认运行内置水力热工估算，始终重测几何，不生成 CFD 网格。检查 converged、stopReason 和残差。仅 nativeExistingProject=true 且 requireAddIn=true、明确指定 projectName 时求解已保存文档中匹配的原生活动工程。原生模式仅用工程自身设置，不使用会话估算参数；无法核实的压降、均值与收敛性为 null。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "rebuildMesh": {
+            "type": "boolean",
+            "default": true
+          },
+          "recalculate": {
+            "type": "boolean",
+            "default": true
+          },
+          "includeGoalHistory": {
+            "type": "boolean",
+            "default": false
+          },
+          "characteristicLengthM": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "hydraulicDiameterM": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "document": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "requireAddIn": {
+            "type": "boolean",
+            "default": false
+          },
+          "nativeExistingProject": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_geometry_analysis",
+      "description": "几何缺陷与制造隐患分析（SOLIDWORKS Utilities IGeometryAnalysis + 原生 B-rep 拓扑扫描）：按最短边长 shortEdgeMm（mm）、最小面面积 smallFaceMm2（mm²）、狭长银面宽度 sliverFaceMm（mm）、刀刃边/尖角顶点阈值 knifeAngleDeg（deg）及内核 Check3 拓扑故障检测零件中的问题面、边、顶点句柄与数量统计。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "shortEdgeMm": {
+            "type": "number",
+            "default": 0.5
+          },
+          "smallFaceMm2": {
+            "type": "number",
+            "default": 1
+          },
+          "sliverFaceMm": {
+            "type": "number",
+            "default": 0.5
+          },
+          "knifeAngleDeg": {
+            "type": "number",
+            "default": 5
+          },
+          "reportPath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "requireAddIn": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_thickness_analysis",
+      "description": "零件壁厚与薄壁/厚壁风险分析（SOLIDWORKS Utilities IThicknessAnalysis + 面内向法线射线投射 RayIntersections）：支持 mode=thin/thick/both、目标壁厚阈值 targetThicknessMm（mm）、厚壁上限 thickLimitMm（mm，默认 1.5×targetThicknessMm）与采样分辨率 resolution=low/medium/high，返回最小/最大/面积加权平均壁厚（mm）、厚度分布区间、薄壁/厚壁风险面句柄及关联特征名。顶层数值来自射线分析。原生状态见 nativeStatus，mode=both 时分别检查 utilitiesReport.thin 和 utilitiesReport.thick。reportPath 指定报告目录，reportEntry 是实际入口。原生检查遇到 12015 或数据异常时，每种模式最多调用 8 次（含首次），达到上限仍失败时返回错误和 retryExhausted=true。requireAddIn=true 时未核验通过会报错。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "targetThicknessMm": {
+            "type": "number",
+            "default": 2
+          },
+          "mode": {
+            "type": "string",
+            "default": "thin"
+          },
+          "thickLimitMm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "resolution": {
+            "type": "string",
+            "default": "medium"
+          },
+          "bodyHandle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "reportPath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "requireAddIn": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_compare_documents",
+      "description": "双零件特征与三维几何体积对比（SOLIDWORKS Utilities ICompareFeature/ICompareGeometry + 特征树参数对比与 Parasolid 实体布尔交差）：对比两个已打开零件文档 document1 与 document2，返回新增/删除/修改特征及驱动尺寸变化（mm/deg），以及公共体积、新增体积、切除体积（mm³）和表面积差异（mm²）。原生对比需要两个已保存的零件。报告文件入口见 utilitiesReport.featureReportPath 和 geometryReportPath。requireAddIn=true 时不接受跳过或失败的原生检查。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document1": {
+            "type": "string"
+          },
+          "document2": {
+            "type": "string"
+          },
+          "reportDir": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "toleranceMm3": {
+            "type": "number",
+            "default": 0.001
+          },
+          "requireAddIn": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "document1",
+          "document2"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_draft_analysis",
+      "description": "拔模与开模方向分析：输入脱模方向参考实体 directionEntity（基准面/平面面/直边/基准轴句柄，或显式方向向量 pullDirection=[x,y,z]）、翻转开关 flipDirection 与要求最小拔模角 draftAngleDeg（deg，默认 1.0°），对零件所有实体面结合解析曲面与表面法向采样计算真实最小/最大拔模角，严格分类为 positive（正拔模）、negative（负拔模）、requiresDraft（需拔模竖直壁/拔模不足）和 straddle（正负跨立面/潜在底切），返回每类面数量、总面积（mm²）及面句柄列表。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "directionEntity": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "draftAngleDeg": {
+            "type": "number",
+            "default": 1
+          },
+          "flipDirection": {
+            "type": "boolean",
+            "default": false
+          },
+          "pullDirection": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number"
+            },
+            "default": null
+          }
+        },
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_hole_alignment",
+      "description": "装配体孔对齐与同轴偏心检查：自动提取装配体各零件中的圆柱孔/圆锥孔/沉头孔内腔轴线并转换至装配根坐标系，按最大允许中心偏心阈值 maxDeviationMm（mm，默认 0.1）与最大轴线夹角阈值 maxAngleDeg（deg，默认 0.5）匹配跨组件对应孔对，返回未对齐孔对、中心偏心距 deviationMm（mm）、轴线夹角 axisAngleDeg（deg）及装配上下文面句柄与组件句柄。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "maxDeviationMm": {
+            "type": "number",
+            "default": 0.1
+          },
+          "maxAngleDeg": {
+            "type": "number",
+            "default": 0.5
+          },
+          "searchRadiusMm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "maxAxialGapMm": {
+            "type": "number",
+            "default": 100
+          }
+        },
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_curvature_check",
+      "description": "曲面主曲率与最小加工圆角半径检查：对零件全部面或指定 faceHandles 结合 ISurface.EvaluateAtPoint 与 FindMinimumRadius 计算主曲率 k1/k2（1/mm）、最小曲率半径 minRadiusMm（mm）、高斯曲率（1/mm²）与平均曲率（1/mm）极值，识别小于刀具/工艺最小半径阈值 minAllowedRadiusMm（mm，默认 1.0；concaveOnly=true 仅检查内凹圆角/凹槽）的过急弯曲面并返回面句柄与极值点坐标。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "minAllowedRadiusMm": {
+            "type": "number",
+            "default": 1
+          },
+          "faceHandles": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "default": null
+          },
+          "samplesPerFace": {
+            "type": "integer",
+            "default": 32
+          },
+          "concaveOnly": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_motion",
+      "description": "列出装配体所有运动算例（Motion Study）、当前活动算例、算例类型（animation / basic_motion / motion_analysis）、时长（s）、帧率（FPS）、求解过期状态、算例中的运动特征列表（马达、引力、弹簧、阻尼器、3D 接触、外力/扭矩）及 IMotionStudyManager / IMotionStudy 句柄。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "studyName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "sw_motion_setup",
+      "description": "创建、激活、配置或删除装配体运动算例（action=create/configure/create_or_configure/activate/delete/delete_feature），配置算例类型 studyType=animation/basic_motion/motion_analysis（Motion Analysis 多体动力学模式自动加载 cmotionsw.dll 插件）、总时长 durationSec（s）、帧率 fps、3D 接触精度与积分器选项 options，并添加运动特征：motors（旋转/线性马达：kind='rotary'|'linear'，entity 驱动几何句柄，profile='constant'|'oscillating'|'distance'|'expression'，speedRpm 或 speedMmPerSec 等）、gravity（引力：axis='X'|'Y'|'Z' 或 reference 几何句柄，reverse，strengthMS2 或 strengthMmPerSec2）、springs（弹簧：kind='linear'|'torsional'，endpoints 双端点句柄，stiffnessNPerMm/freeLengthMm 或 stiffnessNmPerDeg/freeAngleDeg）、dampers（阻尼器：kind='linear'|'torsional'，endpoints 双端点句柄，dampingNPerMmPerSec 或 dampingNmPerDegPerSec）、contacts（3D 实体接触：components 组件句柄数组或自动全组件，material/friction/restitutionCoeff/stiffnessNPerMm）、forces（外力/扭矩：kind='force'|'torque'，entity 作用位置，valueN 或 valueNm）。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "studyName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "action": {
+            "type": "string",
+            "default": "create"
+          },
+          "studyType": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "durationSec": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "fps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "default": null
+          },
+          "usePreciseContact": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "contactAccuracy": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "default": null
+          },
+          "options": {
+            "default": null
+          },
+          "motors": {
+            "default": null
+          },
+          "gravity": {
+            "default": null
+          },
+          "springs": {
+            "default": null
+          },
+          "dampers": {
+            "default": null
+          },
+          "contacts": {
+            "default": null
+          },
+          "forces": {
+            "default": null
+          },
+          "itemName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document"
+        ]
+      }
+    },
+    {
+      "name": "sw_motion_run",
+      "description": "执行装配体运动算例求解（IMotionStudy.Calculate），并通过 IMotionStudyResults / ICosmosMotionStudyResults 及时间步 SetTime+Transform2/SO(3) 采样兜底，提取指定或默认全部活动组件、马达与配合在仿真区间内的位移（mm）、质心轨迹（mm）、线速度（mm/s）、线加速度（mm/s²）、累计转角（deg）、角速度（deg/s 与 RPM）、角加速度（deg/s²）、马达力矩（Nm）/推力（N）、功率（W）及配合支反力（N）/反作用力矩（Nm）的时间序列与极值摘要。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "studyName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "solve": {
+            "type": "boolean",
+            "default": true
+          },
+          "sampleCount": {
+            "type": "integer",
+            "default": 21
+          },
+          "startTimeSec": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "endTimeSec": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "components": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "default": null
+          },
+          "motors": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "default": null
+          },
+          "mates": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "default": null
+          },
+          "includeMateReactions": {
+            "type": "boolean",
+            "default": true
+          },
+          "atTimeSec": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document"
+        ]
+      }
+    },
+    {
+      "name": "sw_plastics",
+      "description": "SOLIDWORKS Plastics 注塑成型仿真与聚合物材料物性工具：支持探测本机安装/COM/求解器与加载项状态（action=probe）、检索并读取 Standard\\File.MAL / MB 材料库并精确将 CGS 单位换算为 SI 单位（action=materials），以及执行注塑填充/保压/冷却/翘曲全流程或单阶段分析（action=analyze/fill/pack/cool/warp）。使用 Cross-WLF / Hele-Shaw 等方法进行内置工程估算。无法核验原生材料、浇口和工艺参数时拒绝 requireAddIn=true，不运行已有批处理。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "description": "目标文档句柄（action=probe 或 materials 时可传空或 'session'；analyze/fill/pack/cool/warp 时传 IModelDoc2 句柄，省略则尝试当前活动文档）。",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "action": {
+            "description": "操作类型：analyze（默认，执行指定注塑阶段）、fill（仅填充）、pack（仅保压）、cool（仅冷却）、warp（仅翘曲）、materials（检索并读取 File.MAL 与聚合物库 SI 物性）、probe（探测本机 SOLIDWORKS Plastics 安装、COM、求解器与加载项状态）。",
+            "type": "string",
+            "default": "analyze"
+          },
+          "stages": {
+            "description": "分析阶段列表（逗号分隔，支持 fill/pack/cool/warp/all，默认 'fill,pack,cool,warp'；当 action 为单个阶段名时自动锁定该阶段）。",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "materialQuery": {
+            "description": "材料搜索关键字（用于 action=materials，如 'ABS'、'Asahi'、'PP'、'PA66'、'PC'、'Water'、'420SS'；为空返回全部匹配列表）。",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "materialCategory": {
+            "description": "材料类别过滤（仅 action=materials 生效）：all（默认）、polymer、mold、coolant。",
+            "type": "string",
+            "default": "all"
+          },
+          "malPath": {
+            "description": "可选自定义 .MAL 材料文件绝对路径；提供时优先读取并按 CGS->SI 规则换算其中的材料数据。",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "materialName": {
+            "description": "注塑聚合物牌号或族名（默认优先匹配 Standard\\File.MAL 中的 'ABS' / Generic ABS，也支持内置工程塑料库）。",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "meltTempC": {
+            "description": "熔体温度（°C）；省略时采用材料推荐 Melt_Temp。",
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "moldTempC": {
+            "description": "模具/模壁温度（°C）；省略时采用材料推荐 Mold_Temp。",
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "ejectTempC": {
+            "description": "顶出温度（°C）；省略时采用材料推荐 Eject_Temp。",
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "coolantTempC": {
+            "description": "冷却液温度（°C，默认 25 °C）。",
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "fillTimeSec": {
+            "description": "充填时间（s）；省略时由腔体体积、实测壁厚与剪切窗口自动计算。",
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "packTimeSec": {
+            "description": "保压时间（s）；省略时根据壁厚冻结时间自动估算。",
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "packPressureMPa": {
+            "description": "保压压力（MPa）；省略时默认取充填峰值注射压力的 80%。",
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "maxInjectionPressureMPa": {
+            "description": "注塑机最大允许注射压力（MPa，默认 180 MPa）。",
+            "type": "number",
+            "default": 180
+          },
+          "gateLocationMm": {
+            "description": "浇口坐标 [x, y, z]（mm，模型坐标系）；省略时自动取最大壁面质心附近作为建议浇口。",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number"
+            },
+            "default": null
+          },
+          "moldOpeningDirection": {
+            "description": "开模/合模方向向量 [dx, dy, dz]；省略时自动取包围盒最短跨度主轴方向。",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number"
+            },
+            "default": null
+          },
+          "wallThicknessMm": {
+            "description": "手动覆盖名义壁厚（mm）；省略时通过 B-rep 双向射线法（RayIntersections）实测名义/最小/最大壁厚。",
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "runnerLengthMm": {
+            "description": "流道总长度（mm，默认 0 表示直接浇口）。",
+            "type": "number",
+            "default": 0
+          },
+          "runnerDiameterMm": {
+            "description": "流道等效直径（mm，默认 6.0 mm；仅 runnerLengthMm > 0 时计入压降）。",
+            "type": "number",
+            "default": 6
+          },
+          "bodyHandle": {
+            "description": "指定多实体零件中参与分析的目标实体句柄（可选）。",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "limit": {
+            "description": "materials 查询最大返回条数（默认 20）。",
+            "type": "integer",
+            "default": 20
+          },
+          "requireAddIn": {
+            "description": "是否强制要求原生 SOLIDWORKS Plastics (SimpoePlastics / SimpoeWrapper) 求解；默认 false。",
+            "type": "boolean",
+            "default": false
+          },
+          "nativeParameters": {
+            "description": "仅原生工艺文件操作。prc_read 传 {source}，prc_sync 传 {source,output,sha256,section,changes:{编号:{expected,value}}}。绝对 .PRC 路径、从 0 开始的工艺段、原始单位。仅创建新副本并回读，不加载算例。",
+            "default": null
+          }
+        }
+      }
+    },
+    {
+      "name": "sw_simulation_advanced",
+      "description": "创建、配置、求解并提取 SOLIDWORKS Simulation 7 类高级算例专项参数与结果。mode 支持：droptest（跌落测试：options 含 dropType=height/velocity、dropHeightMm、impactVelocityMS、gravityReference、gravityMS2、flipGravity、targetOrientation=normal_to_gravity/parallel_to_plane（兼容 parallel_to_gravity 或平面句柄）及 targetPlane、targetStiffness=rigid/flexible、frictionCoefficient、solutionTimeAfterImpactMicrosec、noOfPlots/saveStepsCount；提取应力/接触压力/位移/速度/加速度及多时间步包络）、nonlinear（非线性：options 含 subType=static/dynamic、endTime、steppingMode=automatic/fixed、fixedTimeIncrement、initialStep/minStep/maxStep、largeDisplacement、largeStrain、controlMethod、iterativeMethod、solver、timeCurve；提取多伪时间步应力/位移/应变/安全系数包络）、dynamic（线性动力学：options 含 subType=modal_time_history/harmonic/random_vibration、modeCount、startTimeSec/endTimeSec/timeIncrementSec 或 lowerFrequencyHz/upperFrequencyHz/frequencyPoints、dampingType=modal/rayleigh、dampingRatio、baseExcitation；提取模态参与率、瞬态/谐波峰值响应或随机振动 RMS 响应）、fatigue（疲劳：options 含 events=[{sourceStudy,cycles,loadRatio,scaleFactor,loadingType}]、meanStressCorrection=none/goodman/gerber/soderberg、snCurve={source:elastic_modulus/custom,stressRatio,points:[[cycles,stressMpa],...]}；提取最短寿命 minLifeCycles、最大损坏率 maxDamagePercent 与最小疲劳安全系数 minLoadFactorOfSafety）、pressure_vessel（压力容器：options 含 combinationType=linear/srss、combinations=[{studyName,factor},...] 至少 2 个静力算例、可选 sclLine={point1Mm,point2Mm,intermediatePoints} 或 {vertex1,vertex2}；提取组合 Von Mises、应力强度 INT、主应力、安全系数及 SCL 应力线性化）、topology（拓扑优化：options 含 goal=best_stiffness_to_weight/minimize_max_displacement/minimize_mass、reduceMassPercentage、targetMassKg、maxStressMpa、maxDisplacementMm、minFactorOfSafety、preservedRegions=[{faces/entities,depthMm}]、demoldControl={type,plane/pullEdge/pullDirectionEntity}、symmetryControl={type,planes/planeEntity}、thicknessControl={minThicknessMm/minMm,maxThicknessMm/maxMm}；提取收敛步数、平滑网格质量云图阈值与减重目标）、optimization（设计参数优化：options 含 baseStudyName、variables=[{name,minMm,maxMm,samples/stepMm/values}]、constraints=[{metric,comparator,limit}]、objective={metric,goal}，指标兼容 mass_kg/mass、von_mises_stress_mpa/von_mises_stress、displacement_mm/displacement、factor_of_safety、first_frequency_hz/frequency；执行真实 CAD 尺寸驱动重建+网格+FEA 迭代并返回最优迭代解）。action 支持 setup/create/configure/run/results/setup_and_run。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "studyName": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "default": "setup"
+          },
+          "meshType": {
+            "type": "string",
+            "default": "solid"
+          },
+          "material": {
+            "default": null
+          },
+          "restraints": {
+            "default": null
+          },
+          "loads": {
+            "default": null
+          },
+          "options": {
+            "default": null
+          },
+          "elementSizeMm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "toleranceMm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "quality": {
+            "type": "string",
+            "default": "high"
+          },
+          "remesh": {
+            "type": "boolean",
+            "default": false
+          },
+          "solve": {
+            "type": "boolean",
+            "default": true
+          },
+          "step": {
+            "type": "integer",
+            "default": 1
+          },
+          "stressComponent": {
+            "type": "string",
+            "default": "von_mises"
+          },
+          "displacementComponent": {
+            "type": "string",
+            "default": "ures"
+          },
+          "fosCriterion": {
+            "type": "string",
+            "default": "von_mises"
+          },
+          "activatePlot": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "document",
+          "mode",
+          "studyName"
+        ]
+      }
+    },
+    {
+      "name": "sw_sustainability",
+      "description": "SOLIDWORKS Sustainability 生命周期环保影响评估（LCA）：action=\"probe\" 探测 Sustainability（swGreenU.dll / GaBi LCA 引擎）与本地 materials process.dat 环境数据库状态；action=\"status\" 读取活动文档表面积、质量、材料及 Sustainability 插件就绪状态（Xpress 态保持 ready=false 但指明 nativeEngineReady=true）；action=\"analyze\" 当完整 Sustainability 插件许可可用时调用原生 GaBi API（engine=\"sustainability_addin\"），否则当 requireAddIn=false 时自动启用基于真实 B-rep 质量/表面积、.sldmat 材质（含 matid 中英文映射）与 SOLIDWORKS materials process.dat 工艺清单的内置 LCA 引擎（engine=\"lca_native\"），结合制造区域/工艺、涂装、运输里程（trainKm/truckKm/boatKm/planeKm）、使用寿命与报废回收比例，计算四大指标（carbonFootprintKgCo2e、totalEnergyMj、airAcidificationKgSo2e、waterEutrophicationKgPo4e）分阶段拆解、等体积替代材料减排对比及报告导出；requireAddIn=true 时强制要求完整原生插件。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document": {
+            "type": "string",
+            "default": "session"
+          },
+          "action": {
+            "type": "string",
+            "default": "analyze"
+          },
+          "materialName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "materialClass": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "materialLibrary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "recycledContentPercent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "components": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "default": null
+          },
+          "manufacturingRegion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "manufacturingProcess": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "paint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "useRegion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "durationOfUse": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "default": null
+          },
+          "durationUnit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "transportation": {
+            "default": null
+          },
+          "endOfLife": {
+            "default": null
+          },
+          "reportPath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "requireAddIn": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "normalLaunch": {
+    "moduleCount": 473,
+    "uiInspectionAddsMeasurementOverhead": true,
+    "finalPid": 25112,
+    "uiInspectionCompletedSeconds": 10.088,
+    "mainWindowObservedSeconds": 7.063
+  },
+  "findings": {
+    "coreInitSeconds": 4.339,
+    "mainWindowSeconds": 2.172,
+    "pluginStageSeconds": 0.218,
+    "mainWindowCPUSeconds": 1.453125,
+    "coreMainThreadCPUSeconds": 3.3125,
+    "uiDllInitSeconds": 0.913
+  },
+  "constraints": {
+    "allOriginalComponentsPreserved": true,
+    "persistentSettingsChanged": false,
+    "residentPreloadRejected": true,
+    "twoSecondTargetAchieved": false,
+    "installedBinariesChanged": false
+  },
+  "evidence": {
+    "core": "ev_7ad7a1850acd82343ddd8346d3b4dc89ac818afcbf62e3c98568c4cea80fdaf6",
+    "sampling": "ev_e3453e28e9e988c5b151c51703ef2583a981c6fcbf37efc8448b5294f43173e5",
+    "decompile": "ev_80b58990385414d6b1c171ed23c1a830346b21875a3a3323aa45b451a7092fa6",
+    "window": "ev_e98b08247a5df7568384d32e3cddcb1ae1bd56f100ddaf79a97d28c36a74e5fc",
+    "overall": "ev_9a7c8f1014b9124b7b16087282e9100d0008fa521f6969215e5804c2dfb640bb"
+  }
+}

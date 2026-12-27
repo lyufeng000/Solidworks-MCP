@@ -1,0 +1,28 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "solidworks",
+  "displayName": "SOLIDWORKS CLI",
+  "version": "1.1.1",
+  "description": "使用本机 sw CLI 驱动 Windows SOLIDWORKS 完成零件建模、装配干涉检查、DFM 与工程仿真。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "使用 solidworks Skill，检查本机环境，安装缺少的配套 CLI 并验证",
+    "在 SOLIDWORKS 中创建一块带 4 个通孔的定位基板，并做精确尺寸与体积验收",
+    "检查当前打开的 SOLIDWORKS 装配体的自由度、间隙与干涉情况"
+  ],
+  "author": {
+    "name": "lyufeng000",
+    "url": "https://github.com/lyufeng000"
+  },
+  "homepage": "https://github.com/lyufeng000/Solidworks-MCP",
+  "repository": "https://github.com/lyufeng000/Solidworks-MCP",
+  "license": "LicenseRef-MITNC-1.0",
+  "keywords": [
+    "solidworks",
+    "cad",
+    "3d-modeling",
+    "dfm",
+    "fea",
+    "windows"
+  ]
+}
