@@ -287,7 +287,7 @@ public sealed partial class SwWorker
         if (solve)
             runErr = RunStudyWithSmartFallbacks(document, sm, idx, study);
 
-        var plots = SafePlotNames(study.Results);
+        ReadRunResults(study, solve, out var plots, out _);
         return new
         {
             studyName = study.Name,
@@ -1480,6 +1480,23 @@ public sealed partial class SwWorker
 
     static string EnumLabel<TEnum>(int code) where TEnum : struct, Enum
         => Enum.IsDefined(typeof(TEnum), code) ? $"{Enum.GetName(typeof(TEnum), code)} ({code})" : code.ToString();
+
+    // A zero RunAnalysis code alone does not establish that a topology solution exists.
+    // Some studies expose plots without a step count, so accept either form of evidence.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static ICWResults? ReadRunResults(ICWStudy study, bool solve, out string[] plots, out int steps)
+    {
+        var results = study.Results as ICWResults;
+        plots = SafePlotNames(results);
+        steps = SafeSteps(results);
+        if (solve && study.AnalysisType == (int)swsAnalysisStudyType_e.swsAnalysisStudyTypeTopology_Static
+            && (results == null || (steps <= 0 && plots.Length == 0)))
+            throw new InvalidOperationException(
+                $"拓扑算例“{study.Name}” RunAnalysis 返回 0，但没有可读的求解结果" +
+                $"（resultsAvailable={results != null}, availableSteps={steps}, plots={plots.Length}）。" +
+                "请先检查求解器状态并通过 results 重新读取，不要重复提交。");
+        return results;
+    }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     static string[] SafePlotNames(ICWResults? results)
