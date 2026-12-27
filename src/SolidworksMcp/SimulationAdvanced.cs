@@ -261,9 +261,9 @@ public sealed partial class SwWorker
                 };
             }
 
-            var runResult = RunAdvancedStudyCore(doc, document, sm, studyIndex, study, normMode, elementSizeMm, toleranceMm, quality, remesh, solve: true);
+            var runResult = RunAdvancedStudyCore(doc, document, sm, studyIndex, study, normMode, elementSizeMm, toleranceMm, quality, remesh, solve: true, out var solvedRes);
             object? resultPayload = null;
-            if (study.Results is ICWResults solvedRes)
+            if (solvedRes != null)
             {
                 resultPayload = BuildFullAdvancedResultsResponse(
                     doc, document, sm, studyIndex, study, solvedRes, step, stressComponent, displacementComponent, fosCriterion, activatePlot);
@@ -289,7 +289,7 @@ public sealed partial class SwWorker
             sm.ActiveStudy = idx;
             if (options.ValueKind == JsonValueKind.Object)
                 ConfigureAdvancedModeOptions(doc, document, sm, study, normMode, options);
-            return RunAdvancedStudyCore(doc, document, sm, idx, study, normMode, elementSizeMm, toleranceMm, quality, remesh, solve);
+            return RunAdvancedStudyCore(doc, document, sm, idx, study, normMode, elementSizeMm, toleranceMm, quality, remesh, solve, out _);
         }
 
         // act == "results"
@@ -2463,7 +2463,8 @@ public sealed partial class SwWorker
         double? toleranceMm,
         string quality,
         bool remesh,
-        bool solve)
+        bool solve,
+        out ICWResults? results)
     {
         sm.ActiveStudy = idx;
         int atype = study.AnalysisType;
@@ -2507,7 +2508,7 @@ public sealed partial class SwWorker
         if (solve)
             runErr = RunStudyWithSmartFallbacks(documentId, sm, idx, study);
 
-        var plots = SafePlotNames(study.Results);
+        results = ReadRunResults(study, solve, out var plots, out var availableSteps);
         return new
         {
             mode = normMode,
@@ -2530,7 +2531,7 @@ public sealed partial class SwWorker
                 isMeshFailed = mesh.IsMeshFailed2,
                 worstJacobianRatio = SafeJacobian(mesh)
             },
-            availableSteps = SafeSteps(study.Results),
+            availableSteps,
             plots
         };
     }

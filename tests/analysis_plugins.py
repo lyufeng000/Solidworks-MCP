@@ -727,7 +727,9 @@ def main():
             elementSizeMm=7.5,
             options={"goal": "best_stiffness_to_weight", "reduceMassPercentage": 30, "maxIterations": 6},
         )
-        adv_topo = res_topo["results"]["advanced"]
+        adv_topo = (res_topo.get("results") or {}).get("advanced")
+        if not adv_topo:
+            raise AssertionError(f"拓扑优化未返回可读结果，run={res_topo.get('run')}")
         s.check(
             "Simulation 高级算例 6/7：拓扑优化 30% 减重收敛与质量云图",
             res_topo["run"]["solved"] is True

@@ -385,7 +385,7 @@ public sealed partial class SwWorker
     public object SketchEntities(string document, JsonElement entities, bool inferRelations = true)
     {
         var d = Document(document); var sm = d.SketchManager;
-        Need(sm.ActiveSketch != null, "请先进入草图。");
+        var sketch = sm.ActiveSketch ?? throw new InvalidOperationException("请先进入草图。");
         Need(entities.ValueKind == JsonValueKind.Array && entities.GetArrayLength() is > 0 and <= 1000, "entities 必须是 1..1000 个对象的数组。");
         // 在创建任何几何之前完成输入验证，避免语法错误造成半个草图。
         var parsed = entities.EnumerateArray().Select(e =>
@@ -404,11 +404,16 @@ public sealed partial class SwWorker
                 _ => throw new ArgumentException("kind 支持 line/centerline/rectangle/circle/arc；样条等通过 API 调用。")
             };
         }).ToArray();
+        // SW 2026 can reject a small rectangle at the current zoom. Never replay a
+        // write on a populated sketch or after a partial native creation.
+        bool EmptySketch() => sm.ActiveSketch == sketch && sketch.GetSketchPointsCount2() == 0
+            && !Items(sketch.GetSketchSegments()).Any();
         var result = new List<object>(); bool old = sm.AddToDB; sm.AddToDB = !inferRelations;
         try
         {
             foreach (var (kind, a, b, c, r) in parsed)
             {
+                bool canRetry = kind == "rectangle" && inferRelations && result.Count == 0 && EmptySketch();
                 object? value = kind switch
                 {
                     "line" => sm.CreateLine(a[0], a[1], a[2], b[0], b[1], b[2]),
@@ -418,6 +423,15 @@ public sealed partial class SwWorker
                     "arc" => sm.CreateArc(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], (short)r),
                     _ => null
                 };
+                if (value == null && canRetry && EmptySketch())
+                {
+                    sm.AddToDB = true;
+                    value = sm.CreateCornerRectangle(a[0], a[1], a[2], b[0], b[1], b[2]);
+                    sm.AddToDB = false; // Restore inference for subsequent entities in this batch.
+                    Need(value != null, "关闭自动推断后矩形仍创建失败，请读取草图后处理。");
+                    result.Add(new { kind, objects = Pack(value, document), retriedWithoutInference = true });
+                    continue;
+                }
                 Need(value != null, $"第 {result.Count + 1} 个元素 {kind} 创建失败。之前成功的元素仍保留，请读取草图后处理。");
                 result.Add(new { kind, objects = Pack(value, document) });
             }

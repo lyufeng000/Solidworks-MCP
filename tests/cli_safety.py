@@ -170,6 +170,20 @@ def main():
         assert not call("view validate", {"document": d})["solidBodies"]
         close(d)
         print("PASS real under-constrained sketch stops before extrusion", flush=True)
+
+        # The default view can cause CreateCornerRectangle to return null on SW 2026.
+        # Check the actual sketch too: retrying a partial write must not duplicate edges.
+        for half_width in (2, 3):
+            small = call("doc new", {"kind": "part"})["document"]
+            call("sketch begin", {"document": small, "planeIndex": 0})
+            created = call("sketch entities", {"document": small, "entities": [
+                dict(kind="rectangle", start=[-half_width, -1], end=[half_width, 1])]})
+            assert len(created["entities"][0]["objects"]) == 4
+            doc = next(d for d in call("doc list") if d["document"] == small)
+            assert doc["activeSketch"]["segmentCount"] == 4
+            call("sketch end", {"document": small})
+            close(small)
+        print("PASS small centered rectangles have exactly four edges", flush=True)
     finally:
         try:
             if attached:
