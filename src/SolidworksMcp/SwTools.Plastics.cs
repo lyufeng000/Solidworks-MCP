@@ -6,7 +6,13 @@ namespace SolidworksMcp;
 
 public sealed partial class SwTools
 {
-    [McpServerTool(Name = "sw_plastics"), Description("SOLIDWORKS Plastics 注塑成型仿真与聚合物材料物性工具：支持探测本机安装/COM/求解器与加载项状态（action=probe）、检索并读取 Standard\\File.MAL / MB 材料库并精确将 CGS 单位换算为 SI 单位（action=materials），以及执行注塑填充/保压/冷却/翘曲全流程或单阶段分析（action=analyze/fill/pack/cool/warp）。使用 Cross-WLF / Hele-Shaw 等方法进行内置工程估算。无法核验原生材料、浇口和工艺参数时拒绝 requireAddIn=true，不运行已有批处理。")]
+    [McpServerTool(Name = "sw_plastics_study"), Description("原厂 SOLIDWORKS Plastics 实体算例。load/read/results 查询或加载。SOLIDWORKS 2026 简中可见前台窗口，prepare 在已保存且无旧算例的单实体零件建立算例，短暂移动并复原鼠标，使用原厂工艺和网格默认值。gate 是当前文档草图点、面或顶点句柄。stages=fp/fpw/cfpw，cfpw 另传单段直线草图句柄 channel，创建水路、Water、虚拟模具和出入口。polymer 为 Generic material 下完整名称，mold 为金属。mesh 回读材料和网格。run 须回传 mesh 的 inputSha256，异步启动，不覆盖旧结果。轮询 results，verifiedThisRun 为真后 finish 核实原生结果并另行保存。写操作均需 confirm=true。")]
+    public Task<CallToolResult> PlasticsStudy(string document, string action = "read", string stages = "cfpw",
+        string? gate = null, string? channel = null, string polymer = "ABS / Generic ABS", string mold = "Steel - P20",
+        bool reverse = false, string? inputSha256 = null, bool confirm = false, CancellationToken ct = default) =>
+        Do(w => w.PlasticsStudy(document,action,stages,gate,channel,polymer,mold,reverse,inputSha256,confirm), ct, quietEvents:true);
+
+    [McpServerTool(Name = "sw_plastics"), Description("SOLIDWORKS Plastics 注塑成型仿真与聚合物材料物性工具：支持探测本机安装/COM/求解器与加载项状态（action=probe）、检索并读取 Standard\\File.MAL / MB 材料库并精确将 CGS 单位换算为 SI 单位（action=materials），以及执行注塑填充/保压/冷却/翘曲全流程或单阶段分析（action=analyze/fill/pack/cool/warp）。使用 Cross-WLF / Hele-Shaw 等方法进行内置工程估算。无法核验原生材料、浇口和工艺参数时拒绝 requireAddIn=true，原厂算例请用 sw_plastics_study。")]
     public Task<CallToolResult> Plastics(
         [Description("目标文档句柄（action=probe 或 materials 时可传空或 'session'；analyze/fill/pack/cool/warp 时传 IModelDoc2 句柄，省略则尝试当前活动文档）。")] string? document = null,
         [Description("操作类型：analyze（默认，执行指定注塑阶段）、fill（仅填充）、pack（仅保压）、cool（仅冷却）、warp（仅翘曲）、materials（检索并读取 File.MAL 与聚合物库 SI 物性）、probe（探测本机 SOLIDWORKS Plastics 安装、COM、求解器与加载项状态）。")] string action = "analyze",

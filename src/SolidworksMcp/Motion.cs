@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using Microsoft.Win32;
 using SolidWorks.Interop.sldworks;
 using SolidWorks.Interop.swconst;
 using SolidWorks.Interop.swmotionstudy;
@@ -193,7 +194,7 @@ public sealed partial class SwWorker
             if (hasDampers || hasForces || usePreciseContact.HasValue)
                 requestedType = (int)swMotionStudyType_e.swMotionStudyTypeCosmosMotion;
             else
-                requestedType = (int)swMotionStudyType_e.swMotionStudyTypeCosmosMotion;
+                requestedType = null;
         }
         else if (act == "configure" && requestedType == null && (hasDampers || hasForces || usePreciseContact.HasValue))
         {
@@ -534,6 +535,7 @@ public sealed partial class SwWorker
             },
             components = componentResults,
             motors = motorResults,
+            mateReactionCount = mateReactionResults.Count,
             mateReactions = mateReactionResults
         };
     }
@@ -572,21 +574,34 @@ public sealed partial class SwWorker
             mgr = refreshed;
     }
 
+    const string FallbackMotionClsid = "{AAA617DC-B47F-4C15-94D4-268597EF8534}";
+
+    static string ResolveMotionClsid()
+    {
+        string? byProgId = SwCompatibility.RegisteredClass("SolidWorks.Motion")?.ToUpperInvariant()
+            ?? SwCompatibility.RegisteredClass("COSMOSMotion.Addin")?.ToUpperInvariant();
+        if (!string.IsNullOrWhiteSpace(byProgId)) return byProgId;
+
+        try
+        {
+            using var key = Registry.ClassesRoot.OpenSubKey($@"CLSID\{FallbackMotionClsid}\InprocServer32");
+            if (key != null) return FallbackMotionClsid;
+        }
+        catch { }
+
+        return FallbackMotionClsid;
+    }
+
     void MotionLoadAddInDll()
     {
         string swDir = MotionResolveSwInstallDir();
         string cmotionDll = Path.Combine(swDir, "cmotionsw.dll");
         Need(File.Exists(cmotionDll), $"未找到 SOLIDWORKS Motion 插件库：{cmotionDll}");
 
-        int loadErr = App.LoadAddIn(cmotionDll);
+        // cmotionswapi.dll is managed by cmotionsw.dll, not a separate user add-in.
+        int loadErr = LoadOptionalAddIn(ResolveMotionClsid(), cmotionDll);
         Need(loadErr is (int)swLoadAddinError_e.swSuccess or (int)swLoadAddinError_e.swAddinAlreadyLoaded,
             $"加载 SOLIDWORKS Motion 插件（cmotionsw.dll）失败：{MotionUtil.EnumName<swLoadAddinError_e>(loadErr)}；请检查安装和 COSMOSMotion 许可状态。");
-
-        string apiDll = Path.Combine(swDir, "cmotionswapi.dll");
-        if (File.Exists(apiDll))
-        {
-            try { App.LoadAddIn(apiDll); } catch { }
-        }
     }
 
     static string MotionResolveSwInstallDir() => SwCompatibility.InstallDir;
@@ -777,7 +792,7 @@ public sealed partial class SwWorker
         string typeName = "";
         try { typeName = feat.GetTypeName2() ?? ""; } catch { }
         bool suppressed = false;
-        try { suppressed = feat.IsSuppressed(); } catch { }
+        try { suppressed = IsFeatureSuppressed(feat); } catch { }
 
         object? def = null;
         try { def = feat.GetDefinition(); } catch { }
@@ -1725,7 +1740,7 @@ public sealed partial class SwWorker
     IFeature[] MotionResolveQueryMotors(IMotionStudy study, string documentId, string[]? tokens)
     {
         var allFeats = MotionGetFeatures(study);
-        var motorFeats = allFeats.Where(f => !MotionUtil.SafeGet(() => f.IsSuppressed()) &&
+        var motorFeats = allFeats.Where(f => !MotionUtil.SafeGet(() => IsFeatureSuppressed(f)) &&
             (MotionUtil.SafeGet(() => f.GetTypeName2()) is "AEMRotationalMotor" or "AEMLinearMotor"
              || MotionUtil.SafeGet(() => f.GetDefinition()) is ISimulationMotorFeatureData)).ToArray();
 
@@ -1753,14 +1768,14 @@ public sealed partial class SwWorker
     (IFeature feat, IMate2 mate)[] MotionResolveQueryMates(IModelDoc2 doc, string documentId, string[]? tokens)
     {
         var allMates = Features(doc)
-            .Where(f => !MotionUtil.SafeGet(() => f.IsSuppressed()))
+            .Where(f => !MotionUtil.SafeGet(() => IsFeatureSuppressed(f)))
             .Select(f => (feat: f, mate: MotionUtil.SafeGet(() => f.GetSpecificFeature2()) as IMate2))
             .Where(x => x.mate != null)
             .Select(x => (feat: x.feat, mate: x.mate!))
             .ToArray();
 
         if (tokens is not { Length: > 0 })
-            return allMates.Take(20).ToArray();
+            return allMates;
 
         var result = new List<(IFeature, IMate2)>();
         foreach (var raw in tokens)
@@ -1873,7 +1888,7 @@ public sealed partial class SwWorker
             var aLin = MotionUtil.DifferentiateVectors(times, vLin);
             var (omegaRad, cumDeg) = MotionUtil.ComputeAngularVelocityAndCumulativeAngle(times, rotAll[c]);
             var alphaRad = MotionUtil.DifferentiateVectors(times, omegaRad);
-            var eulerDeg = rotAll[c].Select(MotionUtil.RotationToBryantAnglesDeg).ToArray();
+            var eulerDeg = EngineeringMath.UnwrapAngleVectorsDeg(rotAll[c].Select(MotionUtil.RotationToBryantAnglesDeg).ToArray());
             map[comps[c].Name2] = new MotionComponentPoseSeries(
                 cmAll[c], origAll[c], rotAll[c], cumDeg, vLin, aLin, omegaRad, alphaRad, eulerDeg);
         }
@@ -1961,7 +1976,7 @@ public sealed partial class SwWorker
             linAccMmS2 = rawAcc.Select(v => MotionUtil.Scale(v, lenToMm)).ToArray();
             angVelDegS = rawOmega.Select(v => MotionUtil.Scale(v, angToDeg)).ToArray();
             angAccDegS2 = rawAlpha.Select(v => MotionUtil.Scale(v, angToDeg)).ToArray();
-            eulerDeg = rawEuler.Select(v => MotionUtil.Scale(v, angToDeg)).ToArray();
+            eulerDeg = EngineeringMath.UnwrapAngleVectorsDeg(rawEuler.Select(v => MotionUtil.Scale(v, angToDeg)).ToArray());
             cumRotDeg = poseSamples?.CumulativeRotationDeg ?? MotionUtil.IntegrateScalarSpeed(times, angVelDegS.Select(MotionUtil.Norm).ToArray());
         }
         else if (poseSamples != null)
@@ -2465,6 +2480,7 @@ file static class MotionUtil
         var stepAngleRad = new double[Math.Max(0, n - 1)];
         var cumulativeDeg = new double[n];
         double[]? refAxis = null;
+        double[]? prevAxis = null;
         double accumRad = 0.0;
 
         for (int k = 0; k < n - 1; k++)
@@ -2487,15 +2503,38 @@ file static class MotionUtil
                 double ry = dr[0, 2] - dr[2, 0];
                 double rz = dr[1, 0] - dr[0, 1];
                 double norm = Math.Sqrt(rx * rx + ry * ry + rz * rz);
-                if (norm > 1e-12)
+                if (norm > 1e-10)
+                {
                     axis = [rx / norm, ry / norm, rz / norm];
-                refAxis ??= axis;
+                }
+                else if (theta > Math.PI - 1e-5)
+                {
+                    // Near 180° step rotation: extract unit axis from the largest column of (dR + I)
+                    int bestCol = 0;
+                    if (dr[1, 1] > dr[bestCol, bestCol]) bestCol = 1;
+                    if (dr[2, 2] > dr[bestCol, bestCol]) bestCol = 2;
+                    double ax = dr[0, bestCol] + (bestCol == 0 ? 1.0 : 0.0);
+                    double ay = dr[1, bestCol] + (bestCol == 1 ? 1.0 : 0.0);
+                    double az = dr[2, bestCol] + (bestCol == 2 ? 1.0 : 0.0);
+                    double aNorm = Math.Sqrt(ax * ax + ay * ay + az * az);
+                    if (aNorm > 1e-12)
+                        axis = [ax / aNorm, ay / aNorm, az / aNorm];
+                    else if (prevAxis != null)
+                        axis = [prevAxis[0], prevAxis[1], prevAxis[2]];
+                    if (prevAxis != null && (axis[0] * prevAxis[0] + axis[1] * prevAxis[1] + axis[2] * prevAxis[2]) < 0)
+                        axis = [-axis[0], -axis[1], -axis[2]];
+                }
+                if (Norm(axis) > 0.5)
+                {
+                    refAxis ??= axis;
+                    prevAxis = axis;
+                }
             }
             stepAxis[k] = axis;
             stepAngleRad[k] = theta;
 
             double sign = 1.0;
-            if (refAxis != null && theta > 1e-9)
+            if (refAxis != null && theta > 1e-9 && Norm(axis) > 0.5)
             {
                 double dot = axis[0] * refAxis[0] + axis[1] * refAxis[1] + axis[2] * refAxis[2];
                 if (dot < 0) sign = -1.0;

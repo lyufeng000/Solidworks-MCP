@@ -45,10 +45,10 @@ public sealed partial class SwWorker
 
         return new
         {
-            engine = addInLoaded ? "utilities_addin" : "brep_native",
+            engine = addInLoaded && utilitiesReport != null ? "utilities_addin" : "brep_native",
             utilitiesInteropLoaded = HasUtilitiesInterop(),
             utilitiesAddInLoaded = addInLoaded,
-            utilitiesDiagnostic = addInLoaded ? null : diagnostic,
+            utilitiesDiagnostic = addInLoaded && utilitiesReport != null ? null : diagnostic,
             utilitiesCounts = utilitiesReport,
             thresholds = new
             {
@@ -132,7 +132,7 @@ public sealed partial class SwWorker
         if (HasUtilitiesInterop())
         {
             utilitiesResult = TryRunUtilitiesThicknessAnalysis(
-                doc, document, targetBodies[0], targetThicknessMm, effectiveThickLimitMm, normMode, normRes, reportPath, requireAddIn,
+                doc, document, targetBodies, targetThicknessMm, effectiveThickLimitMm, normMode, normRes, reportPath, requireAddIn,
                 out addInLoaded, out diagnostic, out nativeStatus);
         }
         else if (requireAddIn)
@@ -224,6 +224,12 @@ public sealed partial class SwWorker
 
     bool HasUtilitiesInterop() => catalog.Interfaces.ContainsKey("IUtilities");
 
+    const string FallbackUtilitiesClsid = "{F80FA0F1-B13D-11D4-944A-000629992CFE}";
+
+    static string ResolveUtilitiesClsid() =>
+        SwCompatibility.RegisteredClass("Utilities.UtilitiesApp")?.ToUpperInvariant()
+        ?? FallbackUtilitiesClsid;
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     IUtilities? TryGetOrLoadUtilitiesAddIn(out string? loadedDllPath, out string diagnostic)
     {
@@ -255,7 +261,7 @@ public sealed partial class SwWorker
         }
 
         loadedDllPath = foundDll;
-        int loadErr = App.LoadAddIn(foundDll);
+        int loadErr = LoadOptionalAddIn(ResolveUtilitiesClsid(), foundDll);
         if (loadErr is not (0 or 2))
         {
             diagnostic = $"尝试加载 SOLIDWORKS Utilities 插件失败（DLL={foundDll}, LoadAddIn 返回码={loadErr}）；已启用原生 B-rep 引擎。";
@@ -313,9 +319,31 @@ public sealed partial class SwWorker
         int toolErr = 0;
         var ga = util.GetToolInterface((int)gtSwTools_e.gtSwToolGeomCheck, out toolErr) as IGeometryAnalysis
             ?? util.GeometryAnalysis;
-        Need(ga != null, $"获取 IGeometryAnalysis 失败（gtError={toolErr}）。");
+        if (ga == null)
+        {
+            diagnostic = $"获取 IGeometryAnalysis 失败（gtError={toolErr}）；已回退原生 B-rep 几何分析引擎。";
+            if (switchedActive && !string.IsNullOrEmpty(prevActiveTitle))
+            {
+                int actErr = 0;
+                try { App.ActivateDoc3(prevActiveTitle, false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref actErr); } catch { }
+            }
+            if (requireAddIn) throw new InvalidOperationException(diagnostic);
+            return null;
+        }
 
-        int initErr = ga!.Init();
+        int initErr = ga.Init();
+        if (initErr != 0)
+        {
+            diagnostic = $"SOLIDWORKS Utilities IGeometryAnalysis.Init() 初始化失败（返回码={initErr}）；已回退原生 B-rep 几何分析引擎。";
+            if (switchedActive && !string.IsNullOrEmpty(prevActiveTitle))
+            {
+                int actErr = 0;
+                try { App.ActivateDoc3(prevActiveTitle, false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref actErr); } catch { }
+            }
+            if (requireAddIn) throw new InvalidOperationException(diagnostic);
+            return null;
+        }
+
         try
         {
             int shortEdges = ga.GetShortEdgesCount(shortEdgeMm / 1000.0, out int eShort);
@@ -366,7 +394,7 @@ public sealed partial class SwWorker
     object? TryRunUtilitiesThicknessAnalysis(
         IModelDoc2 doc,
         string documentId,
-        IBody2 primaryBody,
+        IBody2[] targetBodies,
         double targetThicknessMm,
         double thickLimitMm,
         string mode,
@@ -398,17 +426,99 @@ public sealed partial class SwWorker
         if (switchedActive) Activate(documentId);
         try
         {
-            WallReport Run(string kind) => WallReport.Run(kind, dllPath, (report, attempt) =>
+            WallReport RunBodyMode(IBody2 body, string kind, string? bodyRoot) => WallReport.Run(kind, dllPath, (report, attempt) =>
             {
-                string? path = root == null ? null : mode == "both" ? Path.Combine(root, kind) : root;
-                RunWallAttempt(util, primaryBody, targetThicknessMm, thickLimitMm, resCode, path, report, attempt);
+                string? path = bodyRoot == null ? null : mode == "both" ? Path.Combine(bodyRoot, kind) : bodyRoot;
+                RunWallAttempt(util, body, targetThicknessMm, thickLimitMm, resCode, path, report, attempt);
             });
 
-            var reports = mode == "both" ? new[] { Run("thin"), Run("thick") } : new[] { Run(mode) };
-            var summary = WallReport.Finish(requireAddIn, reports);
-            nativeStatus = summary.Status;
-            diagnostic = summary.Diagnostic;
-            return summary.Report;
+            if (targetBodies.Length == 1)
+            {
+                var singleBody = targetBodies[0];
+                var reports = mode == "both"
+                    ? new[] { RunBodyMode(singleBody, "thin", root), RunBodyMode(singleBody, "thick", root) }
+                    : new[] { RunBodyMode(singleBody, mode, root) };
+                var summary = WallReport.Finish(requireAddIn, reports);
+                nativeStatus = summary.Status;
+                diagnostic = summary.Diagnostic;
+                return summary.Report;
+            }
+
+            // 多实体零件：逐实体执行原生壁厚分析并汇总结果
+            var allReports = new List<WallReport>();
+            var perBodyEntries = new List<object>(targetBodies.Length);
+            var perBodyDiagnostics = new List<string>();
+            for (int bIdx = 0; bIdx < targetBodies.Length; bIdx++)
+            {
+                var body = targetBodies[bIdx];
+                string? bodyRoot = root == null ? null : Path.Combine(root, $"body_{bIdx + 1}");
+                var bodyReports = mode == "both"
+                    ? new[] { RunBodyMode(body, "thin", bodyRoot), RunBodyMode(body, "thick", bodyRoot) }
+                    : new[] { RunBodyMode(body, mode, bodyRoot) };
+                allReports.AddRange(bodyReports);
+
+                bool bPassed = bodyReports.All(r => r.Passed);
+                string bStatus = !bPassed ? "unverified" : bodyReports.Any(r => r.Attempts.Count > 1) ? "recovered" : "verified";
+                bool bExhausted = bodyReports.Any(r => r.RetryExhausted);
+                object bPayload = bodyReports.Length == 1 ? bodyReports[0] :
+                    new { passed = bPassed, status = bStatus, retryExhausted = bExhausted, thin = bodyReports[0], thick = bodyReports[1] };
+
+                string bodyLabel = string.IsNullOrWhiteSpace(body.Name) ? $"Body_{bIdx + 1}" : body.Name;
+                if (!bPassed || bodyReports.Any(r => r.Attempts.Count > 1))
+                {
+                    perBodyDiagnostics.Add($"{bodyLabel}({string.Join(" | ", bodyReports.Where(r => !r.Passed || r.Attempts.Count > 1).Select(r => $"{r.Mode}: {(r.Passed ? r.Attempts[0] : r.Attempts[^1]).Describe()}"))})");
+                }
+                perBodyEntries.Add(new
+                {
+                    bodyIndex = bIdx + 1,
+                    bodyName = bodyLabel,
+                    bodyHandle = Ref(body, documentId),
+                    passed = bPassed,
+                    status = bStatus,
+                    retryExhausted = bExhausted,
+                    report = bPayload
+                });
+            }
+
+            bool allPassed = allReports.All(r => r.Passed);
+            var exhaustedReports = allReports.Where(r => r.RetryExhausted).ToArray();
+            nativeStatus = !allPassed ? "unverified" : allReports.Any(r => r.Attempts.Count > 1) ? "recovered" : "verified";
+
+            var primaryModeReports = mode == "both"
+                ? allReports.Where(r => r.Mode == "thin" && r.Passed).ToArray()
+                : allReports.Where(r => r.Passed).ToArray();
+
+            object aggregated = new
+            {
+                passed = allPassed,
+                status = nativeStatus,
+                retryExhausted = exhaustedReports.Length > 0,
+                bodyCount = targetBodies.Length,
+                totalSurfaceAreaMm2 = primaryModeReports.Length > 0 && primaryModeReports.All(r => r.TotalSurfaceAreaMm2.HasValue)
+                    ? (double?)Math.Round(primaryModeReports.Sum(r => r.TotalSurfaceAreaMm2!.Value), 6) : null,
+                criticalSurfaceAreaMm2 = primaryModeReports.Length > 0 && primaryModeReports.All(r => r.CriticalSurfaceAreaMm2.HasValue)
+                    ? (double?)Math.Round(primaryModeReports.Sum(r => r.CriticalSurfaceAreaMm2!.Value), 6) : null,
+                minThicknessMm = primaryModeReports.Any(r => r.MinThicknessMm.HasValue)
+                    ? (double?)primaryModeReports.Where(r => r.MinThicknessMm.HasValue).Min(r => r.MinThicknessMm!.Value) : null,
+                maxThicknessMm = primaryModeReports.Any(r => r.MaxThicknessMm.HasValue)
+                    ? (double?)primaryModeReports.Where(r => r.MaxThicknessMm.HasValue).Max(r => r.MaxThicknessMm!.Value) : null,
+                criticalFaceCount = primaryModeReports.Length > 0 && primaryModeReports.All(r => r.CriticalFaceCount.HasValue)
+                    ? (int?)primaryModeReports.Sum(r => r.CriticalFaceCount!.Value) : null,
+                criticalFeatureNames = primaryModeReports.SelectMany(r => r.CriticalFeatureNames).Distinct(StringComparer.Ordinal).OrderBy(n => n).ToArray(),
+                bodies = perBodyEntries.ToArray()
+            };
+
+            if (nativeStatus == "verified")
+            {
+                diagnostic = "";
+                return aggregated;
+            }
+
+            diagnostic = (allPassed ? "多实体原生壁厚检查重试通过。" : "多实体原生壁厚检查失败。")
+                + string.Join(" ; ", perBodyDiagnostics);
+            if (!allPassed && (requireAddIn || exhaustedReports.Length > 0))
+                throw new UtilitiesException(diagnostic, aggregated);
+            return aggregated;
         }
         finally
         {
@@ -1465,7 +1575,7 @@ public sealed partial class SwWorker
     static FeatureSnapshot ReadFeatureSnapshot(IFeature f, string handle)
     {
         bool suppressed = false;
-        try { suppressed = f.IsSuppressed(); } catch { }
+        try { suppressed = IsFeatureSuppressed(f); } catch { }
         int err = f.GetErrorCode2(out _);
         var dims = new Dictionary<string, (double SystemValue, int DimType)>(StringComparer.OrdinalIgnoreCase);
 
@@ -1482,14 +1592,7 @@ public sealed partial class SwWorker
     }
 
     static object[] FormatDimensions(Dictionary<string, (double SystemValue, int DimType)> dims) =>
-        dims.Select(kv => new
-        {
-            name = kv.Key,
-            value = kv.Value.DimType == 1
-                ? Math.Round(kv.Value.SystemValue * (180.0 / Math.PI), 6)
-                : Math.Round(kv.Value.SystemValue * 1000.0, 6),
-            unit = kv.Value.DimType == 1 ? "deg" : "mm"
-        }).ToArray();
+        UtilitiesDimensionFormatter.FormatDimensions(dims);
 
     static List<object> DiffFeaturePair(FeatureSnapshot f1, FeatureSnapshot f2)
     {
@@ -1499,40 +1602,7 @@ public sealed partial class SwWorker
         if (f1.Suppressed != f2.Suppressed)
             diffs.Add(new { kind = "suppressed", before = f1.Suppressed, after = f2.Suppressed });
 
-        var allDimKeys = f1.Dimensions.Keys.Union(f2.Dimensions.Keys, StringComparer.OrdinalIgnoreCase).OrderBy(k => k);
-        foreach (var key in allDimKeys)
-        {
-            bool in1 = f1.Dimensions.TryGetValue(key, out var d1);
-            bool in2 = f2.Dimensions.TryGetValue(key, out var d2);
-            if (in1 && in2)
-            {
-                if (Math.Abs(d1.SystemValue - d2.SystemValue) > 1e-8)
-                {
-                    bool angular = d1.DimType == 1 || d2.DimType == 1;
-                    double scale = angular ? (180.0 / Math.PI) : 1000.0;
-                    diffs.Add(new
-                    {
-                        kind = "dimensionChanged",
-                        dimension = key,
-                        before = Math.Round(d1.SystemValue * scale, 6),
-                        after = Math.Round(d2.SystemValue * scale, 6),
-                        delta = Math.Round((d2.SystemValue - d1.SystemValue) * scale, 6),
-                        unit = angular ? "deg" : "mm"
-                    });
-                }
-            }
-            else if (in2)
-            {
-                bool angular = d2.DimType == 1;
-                diffs.Add(new { kind = "dimensionAdded", dimension = key, after = Math.Round(d2.SystemValue * (angular ? 180.0 / Math.PI : 1000.0), 6), unit = angular ? "deg" : "mm" });
-            }
-            else if (in1)
-            {
-                bool angular = d1.DimType == 1;
-                diffs.Add(new { kind = "dimensionDeleted", dimension = key, before = Math.Round(d1.SystemValue * (angular ? 180.0 / Math.PI : 1000.0), 6), unit = angular ? "deg" : "mm" });
-            }
-        }
-
+        diffs.AddRange(UtilitiesDimensionFormatter.DiffDimensions(f1.Dimensions, f2.Dimensions));
         return diffs;
     }
 
@@ -1646,8 +1716,8 @@ public sealed partial class SwWorker
                 var results = new List<IBody2>();
                 try
                 {
-                    c1 = b1.Copy2(false) as IBody2 ?? b1.Copy() as IBody2;
-                    c2 = b2.Copy2(false) as IBody2 ?? b2.Copy() as IBody2;
+                    c1 = b1.Copy2(false) as IBody2;
+                    c2 = b2.Copy2(false) as IBody2;
                     if (c1 == null || c2 == null) continue;
 
                     var resObj = c1.Operations2((int)swBodyOperationType_e.SWBODYINTERSECT, c2, out int err);
@@ -1680,75 +1750,77 @@ public sealed partial class SwWorker
     static int? CountCutPiecesHelper(IBody2[] targets, IBody2[] tools, out double totalCutVolumeMm3)
     {
         totalCutVolumeMm3 = -1;
-        var working = new List<IBody2>();
+        var working = new List<IBody2?>();
+        List<IBody2?>? nextWorking = null;
         try
         {
             foreach (var t in targets)
             {
-                var copy = t.Copy2(false) as IBody2 ?? t.Copy() as IBody2;
+                var copy = t.Copy2(false) as IBody2;
                 if (copy == null) return null;
                 working.Add(copy);
             }
 
             foreach (var tool in tools)
             {
-                var nextWorking = new List<IBody2>();
-                foreach (var piece in working)
+                nextWorking = new List<IBody2?>();
+                for (int i = 0; i < working.Count; i++)
                 {
+                    var piece = working[i];
+                    if (piece == null) continue;
                     IBody2? toolCopy = null;
                     IBody2? backupPiece = null;
                     try
                     {
-                        backupPiece = piece.Copy2(false) as IBody2 ?? piece.Copy() as IBody2;
-                        toolCopy = tool.Copy2(false) as IBody2 ?? tool.Copy() as IBody2;
+                        backupPiece = piece.Copy2(false) as IBody2;
+                        toolCopy = tool.Copy2(false) as IBody2;
                         if (toolCopy == null)
                         {
                             nextWorking.Add(piece);
-                            UtilSafeReleaseCom(backupPiece);
+                            working[i] = null;
                             continue;
                         }
                         var resObj = piece.Operations2((int)swBodyOperationType_e.SWBODYCUT, toolCopy, out int err);
+                        working[i] = null;
+                        UtilSafeReleaseCom(piece);
                         if (err == 545)
                         {
                             // Target equals tool -> completely removed
-                            UtilSafeReleaseCom(piece);
-                            UtilSafeReleaseCom(backupPiece);
                         }
                         else if (err == 1067)
                         {
                             // Disjoint -> original piece unchanged, keep intact backupPiece
-                            UtilSafeReleaseCom(piece);
-                            if (backupPiece != null) nextWorking.Add(backupPiece);
-                            backupPiece = null;
+                            if (backupPiece != null)
+                            {
+                                nextWorking.Add(backupPiece);
+                                backupPiece = null;
+                            }
                         }
                         else if (err == 0)
                         {
                             foreach (var outBody in Items(resObj).OfType<IBody2>())
                                 nextWorking.Add(outBody);
-                            UtilSafeReleaseCom(piece);
-                            UtilSafeReleaseCom(backupPiece);
                         }
                         else
                         {
-                            UtilSafeReleaseCom(piece);
-                            UtilSafeReleaseCom(backupPiece);
-                            foreach (var nb in nextWorking) UtilSafeReleaseCom(nb);
                             return null;
                         }
                     }
                     finally
                     {
                         UtilSafeReleaseCom(toolCopy);
+                        UtilSafeReleaseCom(backupPiece);
                     }
                 }
                 working = nextWorking;
+                nextWorking = null;
             }
 
             double vol = 0;
             int validPieces = 0;
             foreach (var w in working)
             {
-                if (w.GetMassProperties(1.0) is double[] mp && mp.Length >= 4 && mp[3] * 1e9 > 1e-6)
+                if (w != null && w.GetMassProperties(1.0) is double[] mp && mp.Length >= 4 && mp[3] * 1e9 > 1e-6)
                 {
                     vol += mp[3] * 1e9;
                     validPieces++;
@@ -1763,7 +1835,19 @@ public sealed partial class SwWorker
         }
         finally
         {
-            foreach (var w in working) UtilSafeReleaseCom(w);
+            if (nextWorking != null)
+            {
+                for (int i = 0; i < nextWorking.Count; i++)
+                {
+                    UtilSafeReleaseCom(nextWorking[i]);
+                    nextWorking[i] = null;
+                }
+            }
+            for (int i = 0; i < working.Count; i++)
+            {
+                UtilSafeReleaseCom(working[i]);
+                working[i] = null;
+            }
         }
     }
 

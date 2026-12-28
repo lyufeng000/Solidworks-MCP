@@ -172,6 +172,11 @@ internal static class CliApp
                 CliHelp.PrintSkillHelp();
                 return CliExitCodes.Ok;
             }
+            if (rest[0].Equals("mcp", StringComparison.OrdinalIgnoreCase))
+            {
+                CliHelp.PrintMcpHelp();
+                return CliExitCodes.Ok;
+            }
             if (ToolRegistry.GetGroup(rest[0]) != null)
             {
                 CliHelp.PrintGroupHelp(rest[0]);
@@ -345,14 +350,19 @@ internal static class CliApp
 
             case "stop":
             {
-                var stopRes = await StopDaemonAsync(pipeName);
+                var (stopOk, stopRes) = await StopDaemonAsync(pipeName);
                 CliJson.WriteStdout(stopRes, pretty);
-                return CliExitCodes.Ok;
+                return stopOk ? CliExitCodes.Ok : CliExitCodes.DaemonError;
             }
 
             case "restart":
             {
-                await StopDaemonAsync(pipeName);
+                var (stopOk, stopRes) = await StopDaemonAsync(pipeName);
+                if (!stopOk)
+                {
+                    CliJson.WriteStdout(stopRes, pretty);
+                    return CliExitCodes.DaemonError;
+                }
                 await Task.Delay(120);
                 var resp = await IpcProtocol.EnsureStartedAsync(pipeName, idleMinutes);
                 if (resp.Payload is JsonObject root && root["data"] is JsonObject data)
@@ -367,12 +377,12 @@ internal static class CliApp
         }
     }
 
-    static async Task<JsonObject> StopDaemonAsync(string pipeName)
+    static async Task<(bool Ok, JsonObject Payload)> StopDaemonAsync(string pipeName)
     {
         var resp = await IpcProtocol.TrySendOnceAsync(pipeName, new IpcRequest { Type = "shutdown" }, 300);
         if (resp == null)
         {
-            return new JsonObject
+            return (true, new JsonObject
             {
                 ["ok"] = true,
                 ["data"] = new JsonObject
@@ -381,25 +391,54 @@ internal static class CliApp
                     ["wasRunning"] = false,
                     ["pipe"] = pipeName
                 }
-            };
+            });
         }
 
         int? pid = resp.Payload?["data"]?["pid"]?.GetValue<int>();
+        bool exited = false;
         if (pid is > 0)
         {
             try
             {
                 using var proc = Process.GetProcessById(pid.Value);
-                proc.WaitForExit(5000);
+                exited = proc.WaitForExit(5000);
             }
-            catch { }
+            catch (ArgumentException) { exited = true; }
+            catch (InvalidOperationException) { exited = true; }
         }
         else
         {
-            await Task.Delay(250);
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < 5000)
+            {
+                await Task.Delay(100);
+                if (await IpcProtocol.TrySendOnceAsync(pipeName, new IpcRequest { Type = "ping" }, 150) == null)
+                {
+                    exited = true;
+                    break;
+                }
+            }
         }
 
-        return new JsonObject
+        if (!exited)
+        {
+            return (false, new JsonObject
+            {
+                ["ok"] = false,
+                ["error"] = $"守护进程（PID={pid?.ToString() ?? "未知"}，管道={pipeName}）在 5 秒内未退出，已中止后续启动以避免单实例锁冲突。",
+                ["code"] = "daemon_stop_timeout",
+                ["data"] = new JsonObject
+                {
+                    ["stopped"] = false,
+                    ["timedOut"] = true,
+                    ["wasRunning"] = true,
+                    ["pid"] = pid,
+                    ["pipe"] = pipeName
+                }
+            });
+        }
+
+        return (true, new JsonObject
         {
             ["ok"] = true,
             ["data"] = new JsonObject
@@ -409,7 +448,7 @@ internal static class CliApp
                 ["pid"] = pid,
                 ["pipe"] = pipeName
             }
-        };
+        });
     }
 
     static async Task<int> HandleBatchCommandAsync(string[] rest)
@@ -531,7 +570,7 @@ internal static class CliApp
 
     static async Task<int> InvokeToolAsync(ToolDescriptor tool, string[] rest)
     {
-        if (HasHelpFlag(rest))
+        if (CliArgParser.HasHelpFlag(tool, rest))
         {
             CliHelp.PrintActionHelp(tool);
             return CliExitCodes.Ok;
@@ -550,20 +589,5 @@ internal static class CliApp
         var resp = await IpcProtocol.SendWithAutoStartAsync(pipeName, req);
         CliJson.WriteStdout(resp.Payload ?? new JsonObject { ["ok"] = resp.Ok, ["error"] = resp.Error }, parsed.Pretty);
         return resp.ExitCode;
-    }
-
-    static bool HasHelpFlag(string[] tokens)
-    {
-        for (int i = 0; i < tokens.Length; i++)
-        {
-            if (tokens[i] is "--json" or "--json-file")
-            {
-                i++; // skip value
-                continue;
-            }
-            if (tokens[i] is "--help" or "-h")
-                return true;
-        }
-        return false;
     }
 }

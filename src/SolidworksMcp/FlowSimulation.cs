@@ -63,7 +63,10 @@ public sealed partial class SwWorker
             Need(requireAddIn && !string.IsNullOrWhiteSpace(document) && document != "session",
                 "原生参数操作需要 requireAddIn=true 和明确的文档句柄。");
             Need((operation == "native_sync") == nativeParameters.HasValue, "仅 native_sync 必须提供 nativeParameters。");
-            return FlowNativeComBridge.Parameters(App, Document(document!), projectName, nativeParameters);
+            var nativeDoc = Document(document!);
+            Need(nativeDoc.GetType() is (int)swDocumentTypes_e.swDocPART or (int)swDocumentTypes_e.swDocASSEMBLY,
+                "Flow Simulation 仅支持零件（part）和装配体（assembly）文档，不支持工程图（drawing）。");
+            return FlowNativeComBridge.Parameters(App, nativeDoc, projectName, nativeParameters, LoadOptionalAddIn);
         }
         Need(!nativeParameters.HasValue, "nativeParameters 只能用于 native_sync。");
         var act = FlowParseHelper.NormalizeFlowAction(action);
@@ -88,7 +91,7 @@ public sealed partial class SwWorker
             case "list":
             {
                 var nativeProbe = requireAddIn
-                    ? FlowNativeComBridge.ProbeAvailability(App, doc, App.GetProcessID(), allowLoadAddIn: true, probeLauncher: true)
+                    ? FlowNativeComBridge.ProbeAvailability(App, doc, App.GetProcessID(), allowLoadAddIn: true, probeLauncher: true, loadAddIn: LoadOptionalAddIn)
                     : FlowNativeProbeResult.Local;
                 if (requireAddIn && !nativeProbe.Available)
                     throw new InvalidOperationException(nativeProbe.Diagnostic);
@@ -396,7 +399,7 @@ public sealed partial class SwWorker
                 throw new ArgumentException("原生已有工程要求 requireAddIn=true、明确的 projectName，不支持估算尺寸覆盖或迭代历史。");
             if (FlowStore(doc).Projects.ContainsKey(projectName.Trim()))
                 throw new InvalidOperationException("同名会话估算工程存在，拒绝混用其输入与原生工程。");
-            return FlowNativeComBridge.RunExisting(App, doc, projectName.Trim(), rebuildMesh, recalculate);
+            return FlowNativeComBridge.RunExisting(App, doc, projectName.Trim(), rebuildMesh, recalculate, LoadOptionalAddIn);
         }
         RequireLocalFlow(requireAddIn);
         var store = FlowStore(doc);
@@ -432,9 +435,14 @@ public sealed partial class SwWorker
     }
 
     private IModelDoc2 ResolveFlowDocument(string? document)
-        => string.IsNullOrWhiteSpace(document)
+    {
+        var doc = string.IsNullOrWhiteSpace(document)
             ? (App.ActiveDoc as IModelDoc2 ?? throw new InvalidOperationException("当前无活动 SOLIDWORKS 文档；请先打开文档或传入 document 句柄。"))
             : Document(document.Trim(), active: true);
+        Need(doc.GetType() is (int)swDocumentTypes_e.swDocPART or (int)swDocumentTypes_e.swDocASSEMBLY,
+            "Flow Simulation 仅支持零件（part）和装配体（assembly）文档，不支持工程图（drawing）。");
+        return doc;
+    }
 
     private static string FormatProjectList(FlowDocProjects store)
         => store.Projects.Count == 0 ? "（无）" : string.Join(", ", store.Projects.Keys);
@@ -677,6 +685,8 @@ file static class FlowGeometryInspector
     {
         var math = app.IGetMathUtility();
         var docTypeInt = doc.GetType();
+        if (docTypeInt == (int)swDocumentTypes_e.swDocDRAWING)
+            throw new ArgumentException("Flow Simulation 仅支持零件和装配体文档，不支持工程图（swDocDRAWING）。");
         var docType = docTypeInt == (int)swDocumentTypes_e.swDocASSEMBLY ? "assembly"
             : docTypeInt == (int)swDocumentTypes_e.swDocPART ? "part"
             : "other";
@@ -1199,11 +1209,22 @@ file static class FlowGeometryInspector
 
 internal static partial class FlowNativeComBridge
 {
-    private static readonly Guid ClsidFloWorksApp = new("D08D09B9-5944-48DF-9269-936C312A2FEE");
+    private static readonly Guid FallbackFloWorks2026Clsid = new("85914DF7-BA25-4A2A-808A-769E28ADDA94");
     private static readonly Guid ClsidBaseApiObject = new("B6A3B81B-D40F-42DD-9FD6-6BC7646C5171");
     private static readonly Guid ClsidEfdLauncher = new("9923BDFE-A2DC-4F79-8EA3-E6B796CDCFDA");
     private const string ProgIdFloWorksApp = "FloWorks.App";
     private const string ProgIdNikBaseApi = "NIKCommonApi2.BaseApiObject";
+
+    private static Guid ResolveFloWorksClsid()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var registered = SwCompatibility.RegisteredClass(ProgIdFloWorksApp);
+            if (!string.IsNullOrWhiteSpace(registered) && Guid.TryParse(registered, out var parsed))
+                return parsed;
+        }
+        return FallbackFloWorks2026Clsid;
+    }
 
     // fwFPAR_* 常量（来自 FWVisualizationParametersMarkers2.htm）
     private const int FwParamPressure = 0;
@@ -1212,7 +1233,8 @@ internal static partial class FlowNativeComBridge
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static FlowNativeProbeResult ProbeAvailability(
-        ISldWorks app, IModelDoc2 doc, int swPid, bool allowLoadAddIn, bool probeLauncher)
+        ISldWorks app, IModelDoc2 doc, int swPid, bool allowLoadAddIn, bool probeLauncher,
+        Func<string, string, int>? loadAddIn = null)
     {
         var rcws = new List<object>();
         object? efdApp = null;
@@ -1222,7 +1244,7 @@ internal static partial class FlowNativeComBridge
         try
         {
             var fwDll = ResolveFw03DllPath(app);
-            var addIn = TryAcquireFlowAddIn(app, swPid, fwDll, allowLoadAddIn, rcws);
+            var addIn = TryAcquireFlowAddIn(app, swPid, fwDll, allowLoadAddIn, loadAddIn);
             if (addIn.AddIn is not null)
             {
                 efdApp = TryInvoke(addIn.AddIn, "GetNGPInterface", rcws);
@@ -1278,12 +1300,13 @@ internal static partial class FlowNativeComBridge
         }
         finally
         {
-            CleanupNativeSession(efdApp, silentActive: efdApp is not null, null, false, null, nikBase, nikLoaded, rcws);
+            CleanupNativeSession(efdApp, silentActive: efdApp is not null, null, false, nikBase, nikLoaded, rcws);
         }
     }
 
     // Only an explicitly requested, already configured study is eligible for native execution.
-    public static object RunExisting(ISldWorks app, IModelDoc2 doc, string name, bool mesh, bool recalculate)
+    public static object RunExisting(ISldWorks app, IModelDoc2 doc, string name, bool mesh, bool recalculate,
+        Func<string, string, int>? loadAddIn = null)
     {
         var path = doc.GetPathName();
         if (string.IsNullOrWhiteSpace(path) || doc.GetSaveFlag())
@@ -1294,7 +1317,7 @@ internal static partial class FlowNativeComBridge
         bool loaded = false;
         try
         {
-            if (!TryEnsureAndAttachNikBaseApi(app, pid, rcws, out nik, out loaded, out var ia, out var error) || ia == null)
+            if (!TryEnsureAndAttachNikBaseApi(app, pid, rcws, out nik, out loaded, out var ia, out var error, loadAddIn) || ia == null)
                 throw new InvalidOperationException($"Flow Simulation 附加失败：{error}");
             var md = TryInvoke(ia, "ActiveDocument", rcws);
             var configuration = md == null ? null : TryInvoke(md, "ActiveConfiguration", rcws);
@@ -1318,7 +1341,10 @@ internal static partial class FlowNativeComBridge
                 throw new InvalidOperationException($"Flow Solve2 调用失败：{ex.Message}", ex);
             }
             if (solveResult is not true)
-                throw new InvalidOperationException("Flow Solve2 未确认成功，未读取历史结果或回退。");
+            {
+                var reason = TryInvoke(project, "GetLastRebuildError", rcws) as string;
+                throw new InvalidOperationException("Flow Solve2 未确认成功，未读取历史结果或回退。" + reason);
+            }
 
             object? reader;
             try
@@ -1362,22 +1388,25 @@ internal static partial class FlowNativeComBridge
                 note = "仅使用已有原生工程设置。全场极值无法确定截面压降、均值或收敛性。"
             };
         }
-        finally { CleanupNativeSession(null, false, null, false, handler, nik, loaded, rcws); }
+        finally { CleanupNativeSession(null, false, null, false, nik, loaded, rcws); }
     }
 
     private static FlowAddInAcquireResult TryAcquireFlowAddIn(
-        ISldWorks app, int swPid, string fwDllPath, bool allowLoad, List<object> rcws)
+        ISldWorks app, int swPid, string fwDllPath, bool allowLoad,
+        Func<string, string, int>? loadAddIn = null)
     {
+        Guid floWorksClsid = ResolveFloWorksClsid();
+        string clsidUpper = floWorksClsid.ToString("B").ToUpperInvariant();
         object? obj = null;
-        try { obj = app.GetAddInObject(ClsidFloWorksApp.ToString("B").ToUpperInvariant()); } catch { }
+        try { obj = app.GetAddInObject(clsidUpper); } catch { }
         if (obj is null)
         {
             try { obj = app.GetAddInObject(ProgIdFloWorksApp); } catch { }
         }
 
+        // 共享插件对象由 SOLIDWORKS 宿主管理，绝不加入私有 rcws 释放。
         if (obj is not null)
         {
-            TrackRcw(rcws, obj);
             return new FlowAddInAcquireResult(obj, FreshlyLoaded: false, LoadRejected: false, LoadSucceeded: true, Error: null);
         }
 
@@ -1400,20 +1429,21 @@ internal static partial class FlowNativeComBridge
         try
         {
             // 非用户交互状态下加载，返回值 0=成功，2=已加载，其余为失败/未授权
-            int rc = app.LoadAddIn(fwDllPath);
+            int rc = loadAddIn != null
+                ? loadAddIn(clsidUpper, fwDllPath)
+                : SwWorker.LoadForSession(app, clsidUpper, fwDllPath);
             if (rc != 0 && rc != 2)
                 return new FlowAddInAcquireResult(null, FreshlyLoaded: false, LoadRejected: true, LoadSucceeded: false,
                     Error: $"app.LoadAddIn('{fwDllPath}') 返回错误码 {rc}（可能缺少 Flow Simulation 许可证）");
 
             bool freshlyLoaded = rc == 0;
-            try { obj = app.GetAddInObject(ClsidFloWorksApp.ToString("B").ToUpperInvariant()); } catch { }
+            try { obj = app.GetAddInObject(clsidUpper); } catch { }
             if (obj is null)
             {
                 try { obj = app.GetAddInObject(ProgIdFloWorksApp); } catch { }
             }
             if (obj is not null)
             {
-                TrackRcw(rcws, obj);
                 return new FlowAddInAcquireResult(obj, FreshlyLoaded: freshlyLoaded, LoadRejected: false, LoadSucceeded: true, Error: null);
             }
 
@@ -1434,13 +1464,14 @@ internal static partial class FlowNativeComBridge
         out object? nikBase,
         out bool loaded,
         out object? interactiveApp,
-        out string? error)
+        out string? error,
+        Func<string, string, int>? loadAddIn = null)
     {
         object? localNik = null;
         bool localLoaded = false;
         var fwDll = ResolveFw03DllPath(app);
         var result = AcquireAndAttachWithRetry(
-            () => TryAcquireFlowAddIn(app, swPid, fwDll, allowLoad: true, rcws),
+            () => TryAcquireFlowAddIn(app, swPid, fwDll, allowLoad: true, loadAddIn),
             () => TryInitNikBaseApi(rcws, out localNik, out localLoaded),
             () => TryAttachRunningObjectOnce(localNik!, swPid, rcws));
 
@@ -1538,8 +1569,13 @@ internal static partial class FlowNativeComBridge
     {
         try
         {
+            if (OperatingSystem.IsWindows())
+            {
+                using var clsidKey = Registry.ClassesRoot.OpenSubKey($@"CLSID\{ClsidEfdLauncher:B}");
+                if (clsidKey is null) return null;
+            }
             var launcherType = Type.GetTypeFromCLSID(ClsidEfdLauncher);
-            if (launcherType is null) return "未注册 EFDLauncher";
+            if (launcherType is null) return null;
             var launcher = Activator.CreateInstance(launcherType);
             if (launcher is null) return "EFDLauncher 实例化失败";
             TrackRcw(rcws, launcher);
@@ -1636,15 +1672,11 @@ internal static partial class FlowNativeComBridge
         }
     }
 
+    // 保留每次私有 COM 对象获取记录（不去重），确保逆序释放能将 RCW 引用计数归零。
     private static void TrackRcw(List<object> rcws, object? obj)
     {
         if (obj is null || !Marshal.IsComObject(obj))
             return;
-        for (int i = 0; i < rcws.Count; i++)
-        {
-            if (ReferenceEquals(rcws[i], obj))
-                return;
-        }
         rcws.Add(obj);
     }
 
@@ -1727,7 +1759,6 @@ internal static partial class FlowNativeComBridge
         bool silentActive,
         object? blockingDoc,
         bool blockingSet,
-        object? resultHandler,
         object? nikBase,
         bool nikLoaded,
         List<object> rcws)
@@ -1736,15 +1767,17 @@ internal static partial class FlowNativeComBridge
             TryVoid(blockingDoc, "ResetBlockingState");
         if (efdApp is not null && silentActive)
             TryVoid(efdApp, "ResetSilent");
-        if (resultHandler is not null)
-            TryVoid(resultHandler, "UnloadResults");
 
         bool releasedAny = false;
+        int nikTrackCount = 0;
         for (var i = rcws.Count - 1; i >= 0; i--)
         {
             var obj = rcws[i];
             if (nikBase is not null && ReferenceEquals(obj, nikBase))
+            {
+                nikTrackCount++;
                 continue;
+            }
             try
             {
                 if (Marshal.IsComObject(obj))
@@ -1752,6 +1785,10 @@ internal static partial class FlowNativeComBridge
                     Marshal.ReleaseComObject(obj);
                     releasedAny = true;
                 }
+            }
+            catch (InvalidComObjectException)
+            {
+                // 已被前序 ReleaseComObject 归零，安全跳过
             }
             catch
             {
@@ -1764,17 +1801,25 @@ internal static partial class FlowNativeComBridge
 
         if (nikBase is not null)
         {
-            try
+            int releases = Math.Max(1, nikTrackCount);
+            for (int i = 0; i < releases; i++)
             {
-                if (Marshal.IsComObject(nikBase))
+                try
                 {
-                    Marshal.ReleaseComObject(nikBase);
-                    releasedAny = true;
+                    if (Marshal.IsComObject(nikBase))
+                    {
+                        Marshal.ReleaseComObject(nikBase);
+                        releasedAny = true;
+                    }
                 }
-            }
-            catch
-            {
-                // 忽略已断开或跨线程 RCW 释放错误
+                catch (InvalidComObjectException)
+                {
+                    break;
+                }
+                catch
+                {
+                    break;
+                }
             }
         }
         rcws.Clear();
@@ -1794,7 +1839,7 @@ internal static partial class FlowNativeComBridge
             if (!string.IsNullOrWhiteSpace(exeDir))
             {
                 var swDir = Directory.GetParent(exeDir.TrimEnd('\\'))?.FullName ?? exeDir;
-                var candidate = Path.Combine(swDir, "SOLIDWORKS Flow Simulation", "binCFW", "FW03.dll");
+                var candidate = Path.GetFullPath(Path.Combine(swDir, "SOLIDWORKS Flow Simulation", "binCFW", "FW03.dll"));
                 if (File.Exists(candidate)) return candidate;
             }
         }
@@ -1805,12 +1850,12 @@ internal static partial class FlowNativeComBridge
 
         if (OperatingSystem.IsWindows())
         {
-            var regPath = ReadInprocServerPath(ClsidFloWorksApp);
+            var regPath = ReadInprocServerPath(ResolveFloWorksClsid());
             if (!string.IsNullOrWhiteSpace(regPath) && File.Exists(regPath))
-                return regPath;
+                return Path.GetFullPath(regPath);
         }
 
-        return @"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS Flow Simulation\binCFW\FW03.dll";
+        return Path.GetFullPath(Path.Combine(SwCompatibility.InstallDir, "..", "SOLIDWORKS Flow Simulation", "binCFW", "FW03.dll"));
     }
 
     [SupportedOSPlatform("windows")]
@@ -1819,7 +1864,9 @@ internal static partial class FlowNativeComBridge
         try
         {
             using var key = Registry.ClassesRoot.OpenSubKey($@"CLSID\{clsid:B}\InprocServer32");
-            return (key?.GetValue(null) as string)?.Trim('"');
+            var raw = (key?.GetValue(null) as string)?.Trim().Trim('"');
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            return Path.GetFullPath(System.Environment.ExpandEnvironmentVariables(raw));
         }
         catch
         {

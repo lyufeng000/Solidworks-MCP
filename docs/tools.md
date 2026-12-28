@@ -6,19 +6,55 @@
 
 成功：`{"ok":true,"data":...}`。失败：`{"ok":false,"error":"...","type":"...","hresult":"...","recovery":"..."}`，并设置 MCP `isError=true`。
 
+## 原生专项验收
+
+[工程图、插件与事件指南](../skills/solidworks/references/native-workflows.md) 说明各动作的输入、输出、验证方式和边界。表中新增工具的第二列给出 CLI 入口。可以用 `sw schema <group> <action>` 核对当前构建参数。
+
+直接执行测试脚本或使用 dotnet 启动服务时，请将环境变量 `SW_INSTALL_DIR` 设为 SOLIDWORKS 主程序所在的完整目录。SW 2026 SP5.2 的 Design Checker 在 DOS 短路径下曾无法取得回调。CLI 安装脚本和 `verify.ps1` 会自动展开目录。
+
+在无其他 SW 进程的简中测试桌面运行以下命令。每个专项都使用独立实例和全新目录。模板要求 A3 横向。样例依赖本机 SW 2026 教程、Toolbox、Flow 模板及相应插件与许可。
+
+```powershell
+python -B tests/native_workflows.py --dll <DLL> --case <case> --output <新目录> --template <模板>
+pwsh -NoProfile -File scripts/verify.ps1 -NativeDrawingTemplate <模板> -OutputDirectory <另一新目录> -PrecisionPython <含OCP的python.exe>
+```
+
+[专项列表](../scripts/native-suites.json)包含 `drawing`、`drafting`、`cam`、`dfm`、`plastics`、`motion`、`scanto3d`、`featureworks`、`toolbox`、`routing`、`tolerance`、`inspection`、`visual`、`flow`。带模板的完整回归会串行执行全部 14 个专项，再运行常规套件。不得设置 `SW_TEST_PROCESS_ID`。收集器发现任一专项目录时要求专项齐全，核对二进制、Inspection 和 NativeBridge 组件哈希。只执行常规回归仍会显示工具覆盖缺项。帮助、接口目录和回调发现均不能证明实际工作流通过。
+
+可单独运行 `pwsh -NoProfile -File tests/toolbox_catalog.ps1 -OutputCsv <新CSV>`。测试只读已启用的目录，每个系列尝试一种尺寸和明确记录的候选选项。选型成功不证明模板可以重建、装配或用于生产。
+
 ## 工具索引
 
-| 工具 | 核心参数 | 用途 |
+| 工具 | CLI 入口或核心参数 | 用途 |
 |---|---|---|
+| `sw_drawing` | `sw doc drawing` | 工程图视图、剖视、局部放大、自动排版与尺寸 |
+| `sw_drawing_annotation` | `sw doc drawing-annotation` | 明细表、技术要求与模型尺寸公差 |
+| `sw_events` | `sw doc events` | 订阅或读取文档与应用事件 |
+| `sw_coverage` | `sw doc coverage` | 查询当前服务的工具调用成功与失败统计 |
+| `sw_inspection_project` | `sw inspect inspection` | 创建 Inspection 项目、提取特征并生成气泡 |
+| `sw_cam` | `sw sim cam` | 查 CAM 技术数据库、换刀、设置毛坯和工序、仿真过切与未切、离线后处理 |
+| `sw_visualize` | `sw view visualize` | 编辑 Visualize 外观/场景/灯光/相机，导出工程、图像和动画 |
+| `sw_dfmxpress` | `sw inspect dfmxpress` | 运行 DFMXpress 原生规则，读取通过项、失败项和实例 |
+| `sw_flow_feature` | `sw sim flow-feature` | 按面句柄添加 Flow 边界、局部网格和面目标 |
+| `sw_flow_results` | `sw sim flow-results` | 读取 FLD 场量与目标历史、核对判据，提取测点和规则网格 |
+| `sw_flow_project` | `sw sim flow-project` | 用模板创建或克隆 Flow 工程，调整网格、边界和计算域 |
+| `sw_routing` | `sw asm routing` | 管路、线束、连接点、导线自动布设和 PCF 导出 |
+| `sw_toolbox` | `sw asm toolbox` | Toolbox 标准与规格查询、独立配置、识别安装孔及自动配合 |
+| `sw_featureworks` | `sw feature recognize` | FeatureWorks 实体特征识别与几何核对 |
+| `sw_scanto3d` | `sw feature scan` | ScanTo3D 网格导入、读取、自动重建与规则曲面拟合 |
+| `sw_motion_legacy` | `sw sim motion-legacy` | 读取旧版 Motion 运行对象、活动装配体和机构状态 |
+| `sw_tolanalyst_study` | `sw inspect tol-study` | 创建并求解原生 TolAnalyst 研究，读取间隙与贡献率 |
+| `sw_plastics_study` | `sw sim plastics-study` | 原生 Plastics 算例、冷却水路、网格、分阶段求解与结果回读 |
 | `sw_capabilities` | 无 | 统计、单位及调用规范 |
-| `sw_api_search` | query, offset, limit | 检索接口、属性、方法、枚举 |
+| `sw_addins` | action=list, license?, plugin? | 查询和绑定已加载插件、probe 检查回调、load 加载 Inspection 或 Visualize、请求 Simulation 许可、管理 CAM |
+| `sw_api_search` | query, offset, limit, library? | 检索接口、属性、方法、枚举 |
 | `sw_api_describe` | type, member? | 获取完整真实签名或枚举值 |
 | `sw_api_invoke` | handle, interfaceName, member, arguments, operation, expectedDocument | 调用主 API |
 | `sw_array_read` | handle, offset, limit | 读取被分页的返回数组 |
 | `sw_connect` | launch=false, visible=true, processId?, targetDocument?, closeEmptyInstances=false | 多实例 ROT/Z-order 智能寻址，自动跳过空实例直连用户活动实例 |
 | `sw_session_status` | 无 | 绕过 COM 队列的进程（含 `allProcesses` 全实例列表）与对话框只读状态 |
 | `sw_documents` | 无 | 打开文档、状态、`activeSketch`、`selectionCount` |
-| `sw_document_new` | kind, template? | 新建 part/assembly/drawing |
+| `sw_document_new` | kind, template?, keepCam=false | 新建 part/assembly/drawing |
 | `sw_document_open` | path, readOnly=true | 打开原生文件（若在另一实例已打开，空实例自动切换复用或报错防只读冲突） |
 | `sw_document_activate` | document | 激活明确文档 |
 | `sw_document_close` | document, discardChanges=false, releaseProcess=false | 关闭文档并释放文件锁；releaseProcess=true 且无其他打开文档时退出并释放空闲 SW 进程 |
@@ -27,41 +63,41 @@
 | `sw_select` | document, entities[]?, mark=0, append=false, readOnly=false | `readOnly=true` 读取用户鼠标选中的实体与点击坐标；否则设置/清空选择 |
 | `sw_reference_create` | document, handle | 创建持久引用 |
 | `sw_reference_resolve` | document, base64 | 恢复持久引用 |
-| `sw_sketch_begin` | document, support?, planeIndex=0 | 开始二维草图 |
-| `sw_sketch_entities` | document, entities[] | 创建基本草图元素 |
+| `sw_sketch_begin` | document, support?, planeIndex=0, threeD=false | 开始二维或三维草图 |
+| `sw_sketch_entities` | document, entities[], inferRelations=true | 创建基本草图元素 |
 | `sw_sketch_spline` | document, controlPointsMm, knots?, fixedShape=false | 二维三次 B-spline，校验节点并读回形状 |
 | `sw_sketch_relation` | document, entities[], relation | 添加几何关系 |
 | `sw_dimension_add` | document, entities[], positionMm[], value, unit, dimensionType | 创建驱动尺寸并读回 |
 | `sw_dimension_set` | document, name, value, unit | 修改命名尺寸并重建 |
 | `sw_sketch_fully_define` | document, datum?, relationMask=0 | 补尺寸及可选关系 |
 | `sw_sketch_end` | document | 退出草图并返回特征 |
-| `sw_extrude` | document, sketch, depthMm, cut, endCondition, reverse, name? | 拉伸凸台/切除 |
+| `sw_extrude` | document, sketch, depthMm=0, cut=false, endCondition=blind, reverse=false, name? | 拉伸凸台/切除（`through_all` 切除允许 `depthMm<=0`） |
 | `sw_revolve` | document, sketch, axis, angleDeg=360, cut=false, name? | 旋转实体/切除 |
 | `sw_fillet` | document, edges[], radiusMm, name? | 统一半径圆角 |
 | `sw_chamfer` | document, edges[], widthMm, angleDeg=45, name? | 距离角度倒角 |
 | `sw_reference_plane` | document, reference, offsetMm, reverse=false, name? | 相对基准面/平面面创建偏置基准 |
-| `sw_linear_pattern` | document, features[], direction, count, spacingMm, direction2?, count2=1, spacing2Mm=0, reverse/ reverse2, geometryPattern | 一维/二维特征阵列 |
-| `sw_circular_pattern` | document, features[], axis, count, angleDeg=360, equalSpacing=true, reverse, geometryPattern | 圆周特征阵列 |
-| `sw_sweep` | document, path, profile? / diameterMm?, mode=native, cut=false, merge=true, guides[]? | 原生扫描或显式解析构造 |
-| `sw_loft` | document, profiles[], mode=smooth, guides[]?, cut=false, merge=true, closed=false, guideInfluence=0 | 整体、逐段或显式解析构造；返回 features |
+| `sw_linear_pattern` | document, features[], direction, count, spacingMm, reverse=false, direction2?, count2=1, spacing2Mm=0, reverse2=false, geometryPattern=false, name? | 一维/二维特征阵列 |
+| `sw_circular_pattern` | document, features[], axis, count, angleDeg=360, equalSpacing=true, reverse=false, geometryPattern=false, name? | 圆周特征阵列 |
+| `sw_sweep` | document, path, profile? / diameterMm?, cut=false, merge=true, guides[]?, name?, mode=native, twistAngleDeg=0 | 原生扫描或显式解析/多项式扭转构造 |
+| `sw_loft` | document, profiles[], guides[]?, cut=false, merge=true, closed=false, mode=smooth, guideInfluence=0, name? | 整体、逐段或显式解析构造；返回 features |
 | `sw_geometry` | document, kind=bodies, offset, limit | 零件实体/面/边 |
 | `sw_curve_check` | document, sketches[], target=edges, samplesPerSegment=33, toleranceMm=1e-6 | 裁剪草图曲线到实体边/面的采样偏差 |
 | `sw_validate` | document, precise=true, expectations? | 当前配置、文档单位、重建、草图角色、整体包络、体积与尺寸/孔位目标 |
-| `sw_component_add` | document, path, translationMm[], fixedComponent=false | 组件插入、定位 |
+| `sw_component_add` | document, path, translationMm[], fixedComponent=false, rotation? | 组件插入、定位 |
 | `sw_components` | document | 组件信息和原生变换 |
 | `sw_component_transform` | document, component, translationMm[], rotation? | 设置组件矩阵并读回 |
-| `sw_component_entity` | document, component, sourceEntity | 零件实体映射到装配 |
-| `sw_mate_add` | document, entities[2], mateType, alignment, distanceMm, angleDeg, lockRotation=false, flip=false | 基础配合；同心锁转、距离反向 |
+| `sw_component_entity` | document, component, sourceEntity | 零件面/边/特征映射到装配上下文 |
+| `sw_mate_add` | document, entities[2], mateType, alignment=0, distanceMm=0, angleDeg=0, lockRotation=false, flip=false | 基础配合；支持锁定、同心锁转、距离/角度反向 |
 | `sw_interference` | document, coincidence=false, expectations? | 当前配置、装配干涉和选择恢复，可验收活动/抑制实例清单及零件对最小间隙 |
 | `sw_view_capture` | document, path, view=7, width=1280, height=960 | BMP 文件与 MCP PNG 图像 |
 | `sw_simulation` | document, studyName? | 读取 Simulation 算例、网格、材料、载荷/约束、高级选项摘要、云图及句柄 |
 | `sw_simulation_setup` | document, studyName, action=create, analysisType=static, meshType=solid, material?, restraints?, loads?, itemName?, modeCount?, steadyState=true | 创建/配置/激活/删除算例并设置材料、约束与载荷 |
 | `sw_simulation_run` | document, studyName?, elementSizeMm?, toleranceMm?, quality=high, remesh=false, solve=true | 生成网格并求解算例，返回网格质量与云图列表 |
 | `sw_simulation_results` | document, studyName?, step=1, stressComponent=von_mises, displacementComponent=ures, fosCriterion=von_mises, reactionEntities?, activatePlot? | 读取应力/位移/应变/安全系数/支反力/模态/屈曲/热及高级算例结果与激活云图 |
-| `sw_simulation_advanced` | document, mode, studyName, action=setup, meshType=solid, material?, restraints?, loads?, options?, elementSizeMm?, step=1 | 专项配置、求解与提取跌落/非线性/动力学/疲劳/压力容器/拓扑优化/设计优化 7 类高级算例 |
+| `sw_simulation_advanced` | document, mode, studyName, action=setup, meshType=solid, material?, restraints?, loads?, options?, elementSizeMm?, toleranceMm?, quality=high, remesh=false, solve=true, step=1, stressComponent=von_mises, displacementComponent=ures, fosCriterion=von_mises, activatePlot? | 专项配置、求解与提取跌落/非线性/动力学/疲劳/压力容器/拓扑优化/设计优化 7 类高级算例 |
 | `sw_motion` | document, studyName? | 列出装配体所有运动算例、类型、时长、帧率、运动特征与句柄 |
-| `sw_motion_setup` | document, studyName?, action=create, studyType?, durationSec?, fps?, options?, motors?, gravity?, springs?, dampers?, contacts?, forces? | 创建/配置运动算例及马达、引力、弹簧、阻尼器、3D 接触、外力/扭矩 |
-| `sw_motion_run` | document, studyName?, solve=true, sampleCount=21, startTimeSec?, endTimeSec?, components?, motors?, mates? | 求解运动算例并提取位移、质心、速度、加速度、转角、力矩、功率与配合支反力时间序列 |
+| `sw_motion_setup` | document, studyName?, action=create, studyType?, durationSec?, fps?, usePreciseContact?, contactAccuracy?, options?, motors?, gravity?, springs?, dampers?, contacts?, forces?, itemName? | 创建/配置运动算例及马达、引力、弹簧、阻尼器、3D 接触、外力/扭矩 |
+| `sw_motion_run` | document, studyName?, solve=true, sampleCount=21, startTimeSec?, endTimeSec?, components?, motors?, mates?, includeMateReactions=true, atTimeSec? | 求解运动算例并提取位移、质心、速度、加速度、转角、力矩、功率与配合支反力时间序列 |
 | `sw_geometry_analysis` | document, shortEdgeMm=0.5, smallFaceMm2=1.0, sliverFaceMm=0.5, knifeAngleDeg=5.0, reportPath?, requireAddIn=false | 检测零件短边、小面、狭长银面、刀刃边/尖角顶点与拓扑故障 |
 | `sw_thickness_analysis` | document, targetThicknessMm=2.0, mode=thin, thickLimitMm?, resolution=medium, bodyHandle?, reportPath?, requireAddIn=false | 零件薄壁/厚壁厚度分布与临界风险面分析 |
 | `sw_compare_documents` | document1, document2, reportDir?, toleranceMm3=1e-3, requireAddIn=false | 对比两个打开零件文档的特征差异与公共/新增/切除体积差异 |
@@ -70,16 +106,16 @@
 | `sw_curvature_check` | document, minAllowedRadiusMm=1.0, faceHandles?, samplesPerFace=32, concaveOnly=false | 曲面主曲率极值与最小加工圆角半径检查 |
 | `sw_costing` | document?, action=analyze, method=auto, templatePath?, materialClass?, materialName?, lotSize?, totalQuantity?, stockType?, ..., requireAddIn=false | 探测成本模板或核算机加工/钣金/注塑/铸造/3D打印/结构件单件总成本（支持原生与 `brep_costing` 双引擎） |
 | `sw_sustainability` | document=session, action=analyze, materialName?, materialClass?, ..., reportPath?, requireAddIn=false | 探测环境/读取状态或评估零件/装配体碳足迹、总能耗、酸化与富营养化（支持原生与 `lca_native` 双引擎） |
-| `sw_design_checker` | document=session, action=check, standardFile?, reportDir?, autoCorrect=false, reportFormat=xml, requireAddIn=false | 探测 `.swstd` / 内置标准并对活动文档执行合规检查（支持原生与 `native_standards` 双引擎） |
+| `sw_design_checker` | document=session, action=check, standardFile?, reportDir?, autoCorrect=false, reportFormat=xml, addToDesignBinder=false, overwriteReport=true, requireAddIn=false | 探测 `.swstd` / 内置标准并对活动文档执行合规检查（支持原生与 `native_standards` 双引擎） |
 | `sw_dimxpert` | document=active, action=inspect, configuration?, createSchema?, entities?, datumEntities?, partType?, toleranceType?, patternType?, gtolType?, toleranceMm?, datums?, ... | DimXpert 智能公差方案检视、`auto_scheme` 自动方案、基准/尺寸/形位公差插入、着色与导入导出 |
-| `sw_tolanalyst` | document=session, action=analyze, mode=1d, chain?, analysisDirection?, specMin?, specMax?, sigmaLevel=3.0, benderFactor=1.5, unit=mm, requireAddIn=false | 1D/3D 公差叠加分析（Worst-Case/RSS/MRSS/Cp/Cpk/DPMO）与模型 DimXpert/配合公差链提取 |
+| `sw_tolanalyst` | document=session, action=analyze, mode=1d, chain?, analysisDirection?, targetNominal?, targetTolerance?, specMin?, specMax?, sigmaLevel=3.0, benderFactor=1.5, unit=mm, configuration?, includeModelDimensions=true, includeMates=true, requireAddIn=false | 1D/3D 公差叠加分析（Worst-Case/RSS/MRSS/Cp/Cpk/DPMO）与模型 DimXpert/配合公差链提取 |
 | `sw_flow` | action=status, projectName?, analysisType=internal, fluid=Air, flowType=both, heatConduction=false, ..., referencePressurePa=101325, requireAddIn=false | Flow Simulation 流体/固体库查询与算例创建、物性/初始条件配置（仅会话估算） |
-| `sw_flow_setup` | action=add_bc, projectName?, itemType?, name?, faceIds?, value?, temperatureK?, heatTransferCoeffWPerM2K?, externalTemperatureK?, goalParameter?, meshLevel=3, requireAddIn=false | 配置 Flow Simulation 边界条件（质量/体积流量、速度、压力、壁面热流/对流）、工程目标与网格（全 SI） |
-| `sw_flow_run` | projectName?, rebuildMesh=true, recalculate=true, includeGoalHistory=false, characteristicLengthM?, hydraulicDiameterM?, document?, requireAddIn=false | 默认执行水热估算。已有原生工程要求 nativeExistingProject=true 和 requireAddIn=true |
-| `sw_plastics` | document?, action=analyze, stages?, materialQuery?, materialCategory=all, materialName?, meltTempC?, moldTempC?, fillTimeSec?, packTimeSec?, requireAddIn=false | SOLIDWORKS Plastics 探针、`File.MAL` CGS->SI 物性查询及 Fill/Pack/Cool/Warp 注塑估算 |
+| `sw_flow_setup` | action=add_bc, projectName?, itemType?, name?, faceIds?, value?, temperatureK?, heatTransferCoeffWPerM2K?, externalTemperatureK?, goalParameter?, goalCalcType=average, meshLevel=3, minGapSizeM?, minWallThicknessM?, fluidRefinement=0, solidRefinement=0, document?, requireAddIn=false | 配置 Flow Simulation 边界条件（质量/体积流量、速度、压力、壁面热流/对流）、工程目标与网格（全 SI） |
+| `sw_flow_run` | projectName?, rebuildMesh=true, recalculate=true, includeGoalHistory=false, characteristicLengthM?, hydraulicDiameterM?, document?, requireAddIn=false, nativeExistingProject=false | 默认执行水热估算。已有原生工程要求 `nativeExistingProject=true` 和 `requireAddIn=true` |
+| `sw_plastics` | document?, action=analyze, stages?, materialQuery?, materialCategory=all, malPath?, materialName?, meltTempC?, moldTempC?, ejectTempC?, coolantTempC?, fillTimeSec?, packTimeSec?, packPressureMPa?, maxInjectionPressureMPa=180, gateLocationMm?, moldOpeningDirection?, wallThicknessMm?, runnerLengthMm=0, runnerDiameterMm=6, bodyHandle?, limit=20, requireAddIn=false, nativeParameters? | SOLIDWORKS Plastics 探针、`File.MAL` CGS->SI 物性查询及 Fill/Pack/Cool/Warp 注塑估算 |
 | `sw_dfm_check` | document, mode=all, pullDirection?, directionEntity?, minWallThicknessMm?, maxWallThicknessMm?, minDraftAngleDeg?, minInternalRadiusMm?, maxPocketDepthRatio?, maxHoleDepthDiameterRatio?, minHoleDiameterMm?, minBendRadiusRatio?, minHoleEdgeDistanceRatio?, resolution=medium, fdmProfile? | CNC、注塑、钣金及 FDM 分工艺筛查 |
 | `sw_undercut_check` | document, pullDirection?, directionEntity?, flipDirection=false, minDraftAngleDeg=0.5, resolution=medium, evaluateCandidateDirections=false | 基于双向 `RayIntersections` 射线的脱模倒扣与跨模面定量检查（面积、滑块方向与 6 向候选开模评估） |
-| `sw_symmetry_check` | document, plane?, planeOriginMm?, planeNormal?, planeEntity?, checkRotational=false, rotationalOrders?, toleranceMm=0.05, volumeSymmetryThreshold=0.999 | 隔离内存副本镜像求交体积对比与旋转对称检查（`finally` 释放全部临时 COM 对象，特征树与保存标记零污染） |
+| `sw_symmetry_check` | document, plane?, planeOriginMm?, planeNormal?, planeEntity?, checkRotational=false, rotationalOrders?, rotationAxisOriginMm?, rotationAxis?, toleranceMm=0.05, volumeSymmetryThreshold=0.999 | 隔离内存副本镜像求交体积对比与旋转对称检查（`finally` 释放全部临时 COM 对象，特征树与保存标记零污染） |
 
 带 `?` 的参数可省略。文件路径必须绝对。输出目录须已存在。STEP AP 版本、STL 精度等沿用 SW 设置；如需指定，先检索对应首选项 API 并在操作后恢复设置。`precise=true` 对含复杂曲线边界的纯实体零件 STEP 额外应用临时副本细分，详见下文。
 
@@ -175,13 +211,13 @@ CLI 的 `require` 属于 `sw batch` 单个步骤，放在 `args` 外。它能在
 
 `sw_sketch_relation` 支持点间 `sgHORIZONTALPOINTS2D`、`sgVERTICALPOINTS2D`。0.4.0 将旧参数 `sgVERTPOINTS2D` 映射到正确名称；旧字符串直接传入 SW 会被静默忽略。它们与用于线段的水平/垂直关系不同；零坐标定位宜用点关系，避免创建零长度驱动尺寸。
 
-`sw_mate_add.flip` 只用于距离配合，切换另一侧的距离解；`alignment` 控制实体方向，不能代替距离侧别。成功返回后仍应核对变换矩阵。本次相同前端面的 60 mm 距离配合需要 `flip=true` 才得到目标 z=+60 mm。参数语义参见 [AddMate5 官方文档](https://help.solidworks.com/2025/English/api/sldworksapi/SolidWorks.Interop.sldworks~SolidWorks.Interop.sldworks.IAssemblyDoc~AddMate5.html)。
+`sw_mate_add.flip` 用于距离或角度配合，切换另一侧解；`alignment` 控制实体方向，不能代替距离/角度侧别。成功返回后仍应核对变换矩阵。本次相同前端面的 60 mm 距离配合需要 `flip=true` 才得到目标 z=+60 mm。参数语义参见 [AddMate5 官方文档](https://help.solidworks.com/2025/English/api/sldworksapi/SolidWorks.Interop.sldworks~SolidWorks.Interop.sldworks.IAssemblyDoc~AddMate5.html)。
 
 ## 关键枚举
 
 草图状态 `swConstrainedStatus_e`：2 欠约束，3 完全约束，4 过约束，5 无解，6 无效解，7 自动求解关闭。
 
-基础配合 `swMateType_e`：0 重合，1 同心，2 垂直，3 平行，4 相切，5 距离，6 角度。复杂机械配合使用 `CreateMate` 等主 API。`swAddMateError_e` 的成功值是 **1**。
+基础配合 `swMateType_e`：0 重合，1 同心，2 垂直，3 平行，4 相切，5 距离，6 角度，以及 `swMateLOCK` 锁定。复杂机械配合使用 `CreateMate` 等主 API。`swAddMateError_e` 的成功值是 **1**。
 
 视图：1 前、2 后、3 左、4 右、5 上、6 下、7 等轴测。
 
@@ -282,8 +318,8 @@ CLI 的 `require` 属于 `sw batch` 单个步骤，放在 `args` 外。它能在
 
 ## Flow Simulation CFD 与 Plastics 注塑仿真工具
 
-- **Flow** 的会话项目只用于内置估算。原生求解须选择已有工程，详见 [运行限制](compatibility.md)。
-- **Plastics** 支持安装探测、材料查询和工程估算。温度、压力、几何、时间输入分别按 °C、MPa、mm、s 解释。原生研究输入尚无法核实，严格模式会拒绝求解。
+- **Flow** 用 `sw_flow_project` 从模板创建或从现有工程克隆，用 `sw_flow_feature` 指定面、边界、网格和目标。`sw_flow_results` 从 FLD 获取测点、历史及规则采样。会话项目只用于内置估算。原生求解须选择已有工程，详见 [运行限制](compatibility.md)。
+- **Plastics** 支持安装探测、材料查询和工程估算。温度、压力、几何、时间输入分别按 °C、MPa、mm、s 解释。`sw_plastics` 的严格模式会拒绝将估算当作原厂结果。使用独立的 `sw_plastics_study` 创建原厂研究、划分网格并运行求解。
 
 ## DFM 可制造性、脱模倒扣与对称性检查工具
 
@@ -301,3 +337,19 @@ CLI 的 `require` 属于 `sw batch` 单个步骤，放在 `args` 外。它能在
 - `SolidWorks.Interop.sustainability`（`sustainabilityInteropLoaded`，帮助空间 `swsustainabilityapi`）
 - `SolidWorks.Interop.dsgnchk`（`designCheckerInteropLoaded`，帮助空间 `swdesigncheckerapi`）
 - `SolidWorks.Interop.swdimxpert`（`dimXpertInteropLoaded`，帮助空间 `swdimxpertapi`）
+
+## 拓扑优化结果
+
+`sw_simulation_advanced` 的拓扑结果在 `advanced.plotSummaries` 中保留全部可读取图表。SW 2026 SP5.2 对应的 `ICWResults.GetPlotDefinition` 实测返回 53（网格品质）和 70（材料质量）。`materialMassPlotsFiltered=true` 时只把类型 70 归入 `materialMassPlots`。无法识别的图表仍列在完整清单中。其他版本沿用原列表，不能依据该字段名推定图表类型。
+
+兼容字段 `converged` 按 `convergenceBasis` 给出结果可用性判断。`solverConvergenceVerified=false` 时，结果步数不能证明求解器的真实迭代次数。请另查求解器日志核实收敛及最终质量。
+
+## 插件和版本保护
+
+- `sw doc addins` 在未连接时读取机器级通用及目标年度 Addins 注册表，去重后返回 CLSID、标题、ProgID 和用户启动偏好。它不会发现所有内置模块。连接后可查询 Simulation 的可用命令、回调及 CAM 状态。
+- `sw doc addins --action bind --plugin <CLSID>` 或传入清单中的 ProgID。只向当前 SW 请求已加载对象，不加载指定路径。返回的 `handle.ref` 可供 `sw select api-invoke` 使用。`handle.interfaces` 只列常见接口，可能为空。卸载插件后须重新绑定。
+- `sw doc addins --action cam` 读取 2026 版 CAM 的 `GetCWApp().GetVersion()`，不创建加工操作。
+- 2026 SP5.2 在空实例新建或打开首个文档前，CLI 临时停用已加载的 CAM。`camPausedForOpen` 表示本会话有待恢复的 CAM。已有文档时不卸载插件，若 CAM 仍加载则拦截另开文件和默认新建装配体。复用已打开文件不受影响。`sw doc new --kind part --keep-cam true` 保留当前加载状态。创建装配体时强制保留 CAM 有原生退出风险。
+- 使用同一会话的 `sw doc close` 关闭最后一个文档后，检查 `camRestoreWarning`。手工关窗、守护进程重启或跨客户端操作可能打断自动恢复。确认所有文档已关闭后可执行 `sw doc addins --action restore_cam`。需要手动暂停时，在空实例中执行 `sw doc addins --action pause_cam`。这些操作不改写 CAM 启动偏好。
+- SW 2026 初次加载 Simulation 时，若 SW 只启用一个非 Designer 级别命令，则请求该级别。已有回调时保留当前许可。多个选项或缺少命令枚举时沿用系统默认顺序。`sw doc addins --action simulation --license premium` 可显式请求指定级别，支持 `standard`、`professional`、`premium`、`designer`，可能占用网络许可。`requestedEdition` 是会话请求记录。若返回 22 或拓扑结果为空，请先复查原算例和许可，避免重复求解。
+- `api.libraries` 列出已加载的 Interop。`swpublished`、`swdocumentmgr` 及 `api.nativeTypeLibraries` 中的原生类型库仅支持检索。用 `sw select api-search --library camworks --query "ICWApp5 GetVersion"` 查看原生签名。原生参数显示外层 VARIANT 类型及方向标记，不展开指针和自定义类型。`api-describe` 与 `api-invoke` 仅解析 Interop 目录。

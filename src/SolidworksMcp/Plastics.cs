@@ -245,21 +245,33 @@ public sealed partial class SwWorker
     static string ResolvePlasticsInstallDir()
     {
         string? env = System.Environment.GetEnvironmentVariable("PLASTICS_INSTALL_DIR");
-        if (!string.IsNullOrWhiteSpace(env) && Directory.Exists(env))
-            return env;
-
-        try
+        if (!string.IsNullOrWhiteSpace(env))
         {
-            using var key = Registry.ClassesRoot.OpenSubKey($@"CLSID\{PlasticsSimpoeWorksClsid}\InprocServer32");
-            string? dllPath = key?.GetValue(null) as string;
-            if (!string.IsNullOrWhiteSpace(dllPath) && File.Exists(dllPath))
-            {
-                string? dir = Path.GetDirectoryName(dllPath);
-                if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
-                    return dir;
-            }
+            string normalizedEnv = Path.GetFullPath(System.Environment.ExpandEnvironmentVariables(env.Trim().Trim('"')));
+            if (Directory.Exists(normalizedEnv))
+                return normalizedEnv;
         }
-        catch { }
+
+        string? clsid = PlasticsSimpoeWorksClsid;
+        if (!string.IsNullOrWhiteSpace(clsid))
+        {
+            try
+            {
+                using var key = Registry.ClassesRoot.OpenSubKey($@"CLSID\{clsid}\InprocServer32");
+                string? rawDllPath = (key?.GetValue(null) as string)?.Trim().Trim('"');
+                if (!string.IsNullOrWhiteSpace(rawDllPath))
+                {
+                    string dllPath = Path.GetFullPath(System.Environment.ExpandEnvironmentVariables(rawDllPath));
+                    if (File.Exists(dllPath))
+                    {
+                        string? dir = Path.GetDirectoryName(dllPath);
+                        if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                            return Path.GetFullPath(dir);
+                    }
+                }
+            }
+            catch { }
+        }
 
         return Path.GetFullPath(Path.Combine(SwCompatibility.InstallDir, "..", "SOLIDWORKS Plastics"));
     }
@@ -628,10 +640,12 @@ public sealed partial class SwWorker
 
         string? section = null;
         string? subKind = null;
+        string? lastKey = null;
         var kv = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         void FlushBlock()
         {
+            lastKey = null;
             if (kv.Count == 0 || string.IsNullOrEmpty(section))
             {
                 kv.Clear();
@@ -695,11 +709,20 @@ public sealed partial class SwWorker
             }
 
             int eqIdx = line.IndexOf('=');
-            if (eqIdx <= 0) continue;
+            if (eqIdx <= 0)
+            {
+                if (lastKey != null && kv.TryGetValue(lastKey, out string? existing)
+                    && (char.IsDigit(line[0]) || line[0] is '+' or '-' or '.'))
+                {
+                    kv[lastKey] = existing + " " + line;
+                }
+                continue;
+            }
 
             string key = line[..eqIdx].Trim();
             string val = line[(eqIdx + 1)..].Trim();
             kv[key] = val;
+            lastKey = key;
         }
 
         FlushBlock();
@@ -771,25 +794,18 @@ public sealed partial class SwWorker
         double moldMaxC = minMaxArr.Length >= 5 && minMaxArr[0] >= 4 ? minMaxArr[3] : moldC + 25.0;
         double moldMinC = minMaxArr.Length >= 5 && minMaxArr[0] >= 4 ? minMaxArr[4] : Math.Max(20.0, moldC - 20.0);
 
+        // 工况参考温度：熔温与模温均值，用于多点 (T, V) 热物性表插值
+        double refTempC = 0.5 * (meltC + moldC);
+
         // CGS Specific_Heat: erg/(g*K) -> / 1e4 = J/(kg*K)
         double[] cpArr = ParseMalNumberTokens(kv.GetValueOrDefault("Specific_Heat"), out _);
-        double? cgsCp = null;
-        double cpSi = 2000.0;
-        if (cpArr.Length >= 2 && cpArr[0] > 0)
-        {
-            cgsCp = cpArr[0] == 1 ? cpArr[1] : cpArr[^1];
-            cpSi = cgsCp.Value / 1e4;
-        }
+        double? cgsCp = PlasticsStudyFiles.EvaluateMalThermalProperty(cpArr, refTempC);
+        double cpSi = cgsCp.HasValue && cgsCp.Value > 0 ? cgsCp.Value / 1e4 : 2000.0;
 
         // CGS Conductivity: erg/(cm*s*K) -> / 1e5 = W/(m*K)
         double[] kArr = ParseMalNumberTokens(kv.GetValueOrDefault("Conductivity"), out _);
-        double? cgsK = null;
-        double kSi = 0.18;
-        if (kArr.Length >= 2 && kArr[0] > 0)
-        {
-            cgsK = kArr[0] == 1 ? kArr[1] : kArr[^1];
-            kSi = cgsK.Value / 1e5;
-        }
+        double? cgsK = PlasticsStudyFiles.EvaluateMalThermalProperty(kArr, refTempC);
+        double kSi = cgsK.HasValue && cgsK.Value > 0 ? cgsK.Value / 1e5 : 0.18;
 
         // Viscosity (Cross-WLF: 7 D1[poise] D2[K] D3[K/(dyn/cm2)] A1[-] A2[K] tau*[dyn/cm2] n[-])
         double[] visArr = ParseMalNumberTokens(kv.GetValueOrDefault("Viscosity"), out _);
@@ -948,10 +964,12 @@ public sealed partial class SwWorker
 
         int matNo = kv.TryGetValue("Material_No", out string? ms) && int.TryParse(ms, out int m) ? m : 1;
         double[] cpArr = ParseMalNumberTokens(kv.GetValueOrDefault("Specific_Heat"), out _);
-        double cpSi = cpArr.Length >= 2 && cpArr[0] > 0 ? cpArr[1] / 1e4 : 462.0;
+        double? auxCpCgs = PlasticsStudyFiles.EvaluateMalThermalProperty(cpArr, 50.0);
+        double cpSi = auxCpCgs is > 0 ? auxCpCgs.Value / 1e4 : 462.0;
 
         double[] kArr = ParseMalNumberTokens(kv.GetValueOrDefault("Conductivity"), out _);
-        double kSi = kArr.Length >= 2 && kArr[0] > 0 ? kArr[1] / 1e5 : 25.0;
+        double? auxKCgs = PlasticsStudyFiles.EvaluateMalThermalProperty(kArr, 50.0);
+        double kSi = auxKCgs is > 0 ? auxKCgs.Value / 1e5 : 25.0;
 
         double[] dArr = ParseMalNumberTokens(kv.GetValueOrDefault("Density"), out _);
         double dSi = dArr.Length >= 2 && dArr[0] > 0 ? dArr[1] * 1000.0 : 1000.0;
@@ -1256,167 +1274,205 @@ public sealed partial class SwWorker
         double[]? gateLocationMm,
         double? wallThicknessOverrideMm)
     {
-        var bodies = CollectSolidBodiesForPlastics(doc, bodyHandle);
-        PlasticsNeed(bodies.Length > 0, "当前文档未检测到可用于注塑分析的实体（swSolidBody）。");
-
-        double totalVolM3 = 0.0;
-        double totalAreaM2 = 0.0;
-        double weightedComX = 0.0, weightedComY = 0.0, weightedComZ = 0.0;
-
-        double minX = double.PositiveInfinity, minY = double.PositiveInfinity, minZ = double.PositiveInfinity;
-        double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity, maxZ = double.NegativeInfinity;
-
-        var bodyNames = new List<string>(bodies.Length);
-        var allFaces = new List<(IFace2 Face, double AreaM2, double[] CentroidM, int LoopCount, float[]? Tris)>();
-        int internalLoopCount = 0;
-
-        foreach (IBody2 body in bodies)
+        var tempCopies = new List<IBody2>();
+        var tempFaces = new List<IFace2>();
+        try
         {
-            bodyNames.Add(string.IsNullOrWhiteSpace(body.Name) ? $"Body_{bodyNames.Count + 1}" : body.Name);
-            if (body.GetMassProperties(1.0) is double[] mp && mp.Length >= 5 && double.IsFinite(mp[3]) && mp[3] > 0)
+            var collected = CollectSolidBodiesForPlastics(doc, bodyHandle, tempCopies);
+            var bodies = collected.Select(x => x.Body).ToArray();
+            PlasticsNeed(bodies.Length > 0, "当前文档未检测到可用于注塑分析的实体（swSolidBody）。");
+
+            double totalVolM3 = 0.0;
+            double totalAreaM2 = 0.0;
+            double weightedComX = 0.0, weightedComY = 0.0, weightedComZ = 0.0;
+
+            double minX = double.PositiveInfinity, minY = double.PositiveInfinity, minZ = double.PositiveInfinity;
+            double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity, maxZ = double.NegativeInfinity;
+
+            var bodyNames = new List<string>(collected.Length);
+            var allFaces = new List<(IFace2 Face, double AreaM2, double[] CentroidM, int LoopCount, float[]? Tris)>();
+            int internalLoopCount = 0;
+
+            foreach (var (body, displayName, isTempCopy) in collected)
             {
-                double v = mp[3];
-                totalVolM3 += v;
-                totalAreaM2 += Math.Max(0.0, mp[4]);
-                weightedComX += mp[0] * v;
-                weightedComY += mp[1] * v;
-                weightedComZ += mp[2] * v;
+                bodyNames.Add(string.IsNullOrWhiteSpace(displayName) ? $"Body_{bodyNames.Count + 1}" : displayName);
+                if (body.GetMassProperties(1.0) is double[] mp && mp.Length >= 5 && double.IsFinite(mp[3]) && mp[3] > 0)
+                {
+                    double v = mp[3];
+                    totalVolM3 += v;
+                    totalAreaM2 += Math.Max(0.0, mp[4]);
+                    weightedComX += mp[0] * v;
+                    weightedComY += mp[1] * v;
+                    weightedComZ += mp[2] * v;
+                }
+
+                if (body.GetBodyBox() is double[] bb && bb.Length >= 6)
+                {
+                    minX = Math.Min(minX, bb[0]); minY = Math.Min(minY, bb[1]); minZ = Math.Min(minZ, bb[2]);
+                    maxX = Math.Max(maxX, bb[3]); maxY = Math.Max(maxY, bb[4]); maxZ = Math.Max(maxZ, bb[5]);
+                }
+
+                foreach (IFace2 face in Items(body.GetFaces()).OfType<IFace2>())
+                {
+                    if (isTempCopy) tempFaces.Add(face);
+                    double areaM2 = Math.Max(0.0, face.GetArea());
+                    int loopCount = 1;
+                    try { loopCount = Math.Max(1, face.GetLoopCount()); } catch { }
+                    internalLoopCount += Math.Max(0, loopCount - 1);
+
+                    float[]? tris = null;
+                    try { tris = face.GetTessTriangles(true) as float[]; } catch { }
+
+                    double[] fCent = EstimateFaceCentroidFromTrisOrBox(face, tris);
+                    allFaces.Add((face, areaM2, fCent, loopCount, tris));
+                }
             }
 
-            if (body.GetBodyBox() is double[] bb && bb.Length >= 6)
+            PlasticsNeed(totalVolM3 > 1e-13 && totalAreaM2 > 1e-10, "实体体积或表面积为零，无法执行注塑成型分析。");
+            double[] comM = [weightedComX / totalVolM3, weightedComY / totalVolM3, weightedComZ / totalVolM3];
+
+            if (!double.IsFinite(minX) || !double.IsFinite(maxX))
             {
-                minX = Math.Min(minX, bb[0]); minY = Math.Min(minY, bb[1]); minZ = Math.Min(minZ, bb[2]);
-                maxX = Math.Max(maxX, bb[3]); maxY = Math.Max(maxY, bb[4]); maxZ = Math.Max(maxZ, bb[5]);
+                minX = comM[0] - 0.01; maxX = comM[0] + 0.01;
+                minY = comM[1] - 0.01; maxY = comM[1] + 0.01;
+                minZ = comM[2] - 0.01; maxZ = comM[2] + 0.01;
             }
 
-            foreach (IFace2 face in Items(body.GetFaces()).OfType<IFace2>())
+            double[] spanM = [Math.Max(1e-6, maxX - minX), Math.Max(1e-6, maxY - minY), Math.Max(1e-6, maxZ - minZ)];
+
+            // Determine mold opening direction unit vector (user vector or shortest bbox axis)
+            double[] dOpen = [0.0, 0.0, 1.0];
+            if (moldOpeningDirection != null)
             {
-                double areaM2 = Math.Max(0.0, face.GetArea());
-                int loopCount = 1;
-                try { loopCount = Math.Max(1, face.GetLoopCount()); } catch { }
-                internalLoopCount += Math.Max(0, loopCount - 1);
-
-                float[]? tris = null;
-                try { tris = face.GetTessTriangles(true) as float[]; } catch { }
-
-                double[] fCent = EstimateFaceCentroidFromTrisOrBox(face, tris);
-                allFaces.Add((face, areaM2, fCent, loopCount, tris));
+                PlasticsNeed(
+                    moldOpeningDirection.Length >= 3
+                    && moldOpeningDirection.Take(3).All(double.IsFinite)
+                    && InspGeo.TryNormalize([moldOpeningDirection[0], moldOpeningDirection[1], moldOpeningDirection[2]], out dOpen),
+                    "moldOpeningDirection 必须是长度至少为 3 的非零有限向量。");
             }
+            else
+            {
+                dOpen = spanM[2] <= spanM[0] && spanM[2] <= spanM[1]
+                    ? [0.0, 0.0, 1.0]
+                    : (spanM[1] <= spanM[0] ? [0.0, 1.0, 0.0] : [1.0, 0.0, 0.0]);
+            }
+
+            // Compute true projected silhouette area normal to dOpen via UV rasterization + normal integral cross-check
+            ComputeProjectedAreaM2(allFaces, dOpen, out double projectedAreaM2, out double bboxProjectedAreaM2);
+
+            // Ray-cast wall thickness measurement (unless explicitly overridden)
+            PlasticsRayThicknessMetrics thicknessMetrics = MeasurePlasticsWallThickness(
+                doc,
+                docId,
+                bodies,
+                allFaces,
+                totalVolM3,
+                totalAreaM2,
+                spanM,
+                wallThicknessOverrideMm);
+
+            // Gate placement & geodesic/Euclidean longest flow path
+            bool gateAutoSelected;
+            double[] gateM;
+            if (gateLocationMm != null)
+            {
+                PlasticsNeed(
+                    gateLocationMm.Length >= 3 && gateLocationMm.Take(3).All(double.IsFinite),
+                    "gateLocationMm 必须是包含 [x, y, z]（mm）的三维有限坐标数组。");
+                gateM = [gateLocationMm[0] * 1e-3, gateLocationMm[1] * 1e-3, gateLocationMm[2] * 1e-3];
+                gateAutoSelected = false;
+            }
+            else
+            {
+                var largestFace = allFaces.OrderByDescending(f => f.AreaM2).First();
+                gateM = largestFace.Face.GetClosestPointOn(comM[0], comM[1], comM[2]) is double[] cp && cp.Length >= 3
+                    ? [cp[0], cp[1], cp[2]]
+                    : largestFace.CentroidM;
+                gateAutoSelected = true;
+            }
+
+            double flowLengthM = EstimateMaxFlowLengthM(allFaces, gateM, thicknessMetrics.NominalThicknessMm, spanM);
+            double nominalThicknessM = Math.Max(1e-4, thicknessMetrics.NominalThicknessMm * 1e-3);
+            double effWidthM = Math.Clamp(totalVolM3 / Math.Max(flowLengthM * nominalThicknessM, 1e-10), nominalThicknessM, Math.Sqrt(totalAreaM2));
+            double ltRatio = flowLengthM / nominalThicknessM;
+            int estimatedObstructions = Math.Max(0, internalLoopCount / 2);
+
+            return new PlasticsBrepGeometryMetrics(
+                bodies.Length,
+                [.. bodyNames],
+                totalVolM3,
+                totalAreaM2,
+                comM,
+                [minX, minY, minZ],
+                [maxX, maxY, maxZ],
+                spanM,
+                dOpen,
+                projectedAreaM2,
+                bboxProjectedAreaM2,
+                gateM,
+                gateAutoSelected,
+                flowLengthM,
+                effWidthM,
+                ltRatio,
+                internalLoopCount,
+                estimatedObstructions,
+                thicknessMetrics);
         }
-
-        PlasticsNeed(totalVolM3 > 1e-13 && totalAreaM2 > 1e-10, "实体体积或表面积为零，无法执行注塑成型分析。");
-        double[] comM = [weightedComX / totalVolM3, weightedComY / totalVolM3, weightedComZ / totalVolM3];
-
-        if (!double.IsFinite(minX) || !double.IsFinite(maxX))
+        finally
         {
-            minX = comM[0] - 0.01; maxX = comM[0] + 0.01;
-            minY = comM[1] - 0.01; maxY = comM[1] + 0.01;
-            minZ = comM[2] - 0.01; maxZ = comM[2] + 0.01;
+            foreach (var face in tempFaces) SafeReleaseCom(face);
+            foreach (var copy in tempCopies) SafeReleaseCom(copy);
         }
-
-        double[] spanM = [Math.Max(1e-6, maxX - minX), Math.Max(1e-6, maxY - minY), Math.Max(1e-6, maxZ - minZ)];
-
-        // Determine mold opening direction unit vector (user vector or shortest bbox axis)
-        double[] dOpen = [0.0, 0.0, 1.0];
-        if (moldOpeningDirection != null)
-        {
-            PlasticsNeed(
-                moldOpeningDirection.Length >= 3
-                && moldOpeningDirection.Take(3).All(double.IsFinite)
-                && InspGeo.TryNormalize([moldOpeningDirection[0], moldOpeningDirection[1], moldOpeningDirection[2]], out dOpen),
-                "moldOpeningDirection 必须是长度至少为 3 的非零有限向量。");
-        }
-        else
-        {
-            dOpen = spanM[2] <= spanM[0] && spanM[2] <= spanM[1]
-                ? [0.0, 0.0, 1.0]
-                : (spanM[1] <= spanM[0] ? [0.0, 1.0, 0.0] : [1.0, 0.0, 0.0]);
-        }
-
-        // Compute true projected silhouette area normal to dOpen via UV rasterization + normal integral cross-check
-        ComputeProjectedAreaM2(allFaces, dOpen, out double projectedAreaM2, out double bboxProjectedAreaM2);
-
-        // Ray-cast wall thickness measurement (unless explicitly overridden)
-        PlasticsRayThicknessMetrics thicknessMetrics = MeasurePlasticsWallThickness(
-            doc,
-            docId,
-            bodies,
-            allFaces,
-            totalVolM3,
-            totalAreaM2,
-            spanM,
-            wallThicknessOverrideMm);
-
-        // Gate placement & geodesic/Euclidean longest flow path
-        bool gateAutoSelected;
-        double[] gateM;
-        if (gateLocationMm != null)
-        {
-            PlasticsNeed(
-                gateLocationMm.Length >= 3 && gateLocationMm.Take(3).All(double.IsFinite),
-                "gateLocationMm 必须是包含 [x, y, z]（mm）的三维有限坐标数组。");
-            gateM = [gateLocationMm[0] * 1e-3, gateLocationMm[1] * 1e-3, gateLocationMm[2] * 1e-3];
-            gateAutoSelected = false;
-        }
-        else
-        {
-            var largestFace = allFaces.OrderByDescending(f => f.AreaM2).First();
-            gateM = largestFace.Face.GetClosestPointOn(comM[0], comM[1], comM[2]) is double[] cp && cp.Length >= 3
-                ? [cp[0], cp[1], cp[2]]
-                : largestFace.CentroidM;
-            gateAutoSelected = true;
-        }
-
-        double flowLengthM = EstimateMaxFlowLengthM(allFaces, gateM, thicknessMetrics.NominalThicknessMm, spanM);
-        double nominalThicknessM = Math.Max(1e-4, thicknessMetrics.NominalThicknessMm * 1e-3);
-        double effWidthM = Math.Clamp(totalVolM3 / Math.Max(flowLengthM * nominalThicknessM, 1e-10), nominalThicknessM, Math.Sqrt(totalAreaM2));
-        double ltRatio = flowLengthM / nominalThicknessM;
-        int estimatedObstructions = Math.Max(0, internalLoopCount / 2);
-
-        return new PlasticsBrepGeometryMetrics(
-            bodies.Length,
-            [.. bodyNames],
-            totalVolM3,
-            totalAreaM2,
-            comM,
-            [minX, minY, minZ],
-            [maxX, maxY, maxZ],
-            spanM,
-            dOpen,
-            projectedAreaM2,
-            bboxProjectedAreaM2,
-            gateM,
-            gateAutoSelected,
-            flowLengthM,
-            effWidthM,
-            ltRatio,
-            internalLoopCount,
-            estimatedObstructions,
-            thicknessMetrics);
     }
 
-    IBody2[] CollectSolidBodiesForPlastics(IModelDoc2 doc, string? bodyHandle)
+    (IBody2 Body, string DisplayName, bool IsTempCopy)[] CollectSolidBodiesForPlastics(
+        IModelDoc2 doc,
+        string? bodyHandle,
+        List<IBody2> tempCopiesToRelease)
     {
         if (!string.IsNullOrWhiteSpace(bodyHandle))
         {
             var b = Resolve(bodyHandle) as IBody2
                 ?? throw new ArgumentException("bodyHandle 必须是有效的 IBody2 句柄。");
-            return [b];
+            return [(b, b.Name ?? "Body_1", false)];
         }
 
         if (doc is IPartDoc part)
         {
-            return Items(part.GetBodies2((int)swBodyType_e.swSolidBody, true)).OfType<IBody2>().ToArray();
+            return Items(part.GetBodies2((int)swBodyType_e.swSolidBody, true))
+                .OfType<IBody2>()
+                .Select((b, idx) => (b, string.IsNullOrWhiteSpace(b.Name) ? $"Body_{idx + 1}" : b.Name, false))
+                .ToArray();
         }
 
         if (doc is IAssemblyDoc asm)
         {
-            var list = new List<IBody2>();
+            var list = new List<(IBody2 Body, string DisplayName, bool IsTempCopy)>();
             foreach (IComponent2 comp in Items(asm.GetComponents(false)).OfType<IComponent2>())
             {
                 if (comp.IsSuppressed()) continue;
+                var compXform = comp.Transform2;
+                string compName = comp.Name2 ?? "Component";
                 foreach (IBody2 b in Items(comp.GetBodies3((int)swBodyType_e.swSolidBody, out _)).OfType<IBody2>())
-                    list.Add(b);
+                {
+                    string displayName = string.IsNullOrWhiteSpace(b.Name) ? compName : $"{compName}:{b.Name}";
+                    object? copiedObj = null;
+                    try { copiedObj = b.Copy2(true); } catch { }
+                    if (copiedObj is IBody2 copy)
+                    {
+                        tempCopiesToRelease.Add(copy);
+                        if (compXform != null)
+                        {
+                            try { copy.ApplyTransform(compXform); }
+                            catch { /* 保持单位变换回退，不修改原模型实体 */ }
+                        }
+                        list.Add((copy, displayName, true));
+                    }
+                    else
+                    {
+                        list.Add((b, displayName, false));
+                    }
+                }
             }
             return [.. list];
         }

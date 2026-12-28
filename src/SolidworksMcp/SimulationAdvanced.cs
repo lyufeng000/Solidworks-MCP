@@ -93,12 +93,58 @@ public sealed partial class SwWorker
         public OptimizationIterationRecord? OptimalIteration { get; set; }
         public OptimizationIterationRecord? InitialIteration { get; set; }
         public bool Executed { get; set; }
+        public bool FinalPlacementVerified { get; set; }
+        public string? FinalPlacementError { get; set; }
     }
 
     readonly Dictionary<(string DocId, string StudyName), FatigueConfigRecord> fatigueConfigs = new();
     readonly Dictionary<(string DocId, string StudyName), PressureVesselConfigRecord> pressureVesselConfigs = new();
     readonly Dictionary<(string DocId, string StudyName), TopologyConfigRecord> topologyConfigs = new();
     readonly Dictionary<(string DocId, string StudyName), OptimizationStudyRecord> optimizationRecords = new();
+
+    void ForgetSimulationStudy(string documentId, string studyName)
+    {
+        foreach (var key in fatigueConfigs.Keys
+            .Where(k => k.DocId == documentId && string.Equals(k.StudyName, studyName, StringComparison.OrdinalIgnoreCase))
+            .ToArray())
+            fatigueConfigs.Remove(key);
+        foreach (var key in pressureVesselConfigs.Keys
+            .Where(k => k.DocId == documentId && string.Equals(k.StudyName, studyName, StringComparison.OrdinalIgnoreCase))
+            .ToArray())
+            pressureVesselConfigs.Remove(key);
+        foreach (var key in topologyConfigs.Keys
+            .Where(k => k.DocId == documentId && string.Equals(k.StudyName, studyName, StringComparison.OrdinalIgnoreCase))
+            .ToArray())
+            topologyConfigs.Remove(key);
+        foreach (var key in optimizationRecords
+            .Where(kv => kv.Key.DocId == documentId
+                && (string.Equals(kv.Key.StudyName, studyName, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(kv.Value.StudyName, studyName, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(kv.Value.BaseStudyName, studyName, StringComparison.OrdinalIgnoreCase)))
+            .Select(kv => kv.Key)
+            .ToArray())
+            optimizationRecords.Remove(key);
+    }
+
+    void ForgetSimulationDocument(string documentId)
+    {
+        foreach (var key in fatigueConfigs.Keys.Where(k => k.DocId == documentId).ToArray())
+            fatigueConfigs.Remove(key);
+        foreach (var key in pressureVesselConfigs.Keys.Where(k => k.DocId == documentId).ToArray())
+            pressureVesselConfigs.Remove(key);
+        foreach (var key in topologyConfigs.Keys.Where(k => k.DocId == documentId).ToArray())
+            topologyConfigs.Remove(key);
+        foreach (var key in optimizationRecords.Keys.Where(k => k.DocId == documentId).ToArray())
+            optimizationRecords.Remove(key);
+    }
+
+    void ClearSimulationAdvancedState()
+    {
+        fatigueConfigs.Clear();
+        pressureVesselConfigs.Clear();
+        topologyConfigs.Clear();
+        optimizationRecords.Clear();
+    }
 
     public object SimulationAdvanced(
         string document,
@@ -1467,8 +1513,6 @@ public sealed partial class SwWorker
         string? thicknessName = null;
 
         topoMgr.BeginEdit();
-        bool endEditCalled = false;
-        try
         {
             int goalErr = topoMgr.CreateGoal(goalCode);
             Need(goalErr == 0, $"设置拓扑优化目标失败：{EnumLabel<swsTopologyStudyError_e>(goalErr)}。");
@@ -1668,18 +1712,10 @@ public sealed partial class SwWorker
                 thicknessName = thCtrl.GetName();
             }
 
-            // 确保粘滞错误码归零后提交 EndEdit，防止 cosworks.dll 因 Get*Constraint 探测残留非零码跳过提交
+            // 确保粘滞错误码归零后仅在正常配置路径提交 EndEdit；发生异常时不再强行提交半成品。
             topoMgr.BeginEdit();
             int topoEndErr = topoMgr.EndEdit();
-            endEditCalled = true;
             Need(topoEndErr == 0, $"提交拓扑优化目标与约束失败：{EnumLabel<swsTopologyStudyError_e>(topoEndErr)}。");
-        }
-        finally
-        {
-            if (!endEditCalled)
-            {
-                try { topoMgr.EndEdit(); } catch { }
-            }
         }
 
         // 拓扑算例求解控制 (迭代上限与默认保留载荷/夹具区域)
@@ -2142,44 +2178,73 @@ public sealed partial class SwWorker
 
         // 先评估初始尺寸基准（Iteration 0）
         var initialMap = rec.Variables.ToDictionary(v => v.LocalName, v => v.InitialValue);
-        rec.InitialIteration = EvaluateSingleOptimizationCandidate(doc, documentId, sm, baseIdx, baseStudy, rec, 0, initialMap, elemMm, tolMm, qualityCode);
-
-        var history = new List<OptimizationIterationRecord>();
-        for (int idx = 0; idx < candidates.Count; idx++)
+        try
         {
-            var pt = candidates[idx];
-            var varValues = new Dictionary<string, double>();
-            for (int v = 0; v < rec.Variables.Count; v++)
-                varValues[rec.Variables[v].LocalName] = pt[v];
+            rec.InitialIteration = EvaluateSingleOptimizationCandidate(doc, documentId, sm, baseIdx, baseStudy, rec, 0, initialMap, elemMm, tolMm, qualityCode);
 
-            var iterRec = EvaluateSingleOptimizationCandidate(doc, documentId, sm, baseIdx, baseStudy, rec, idx + 1, varValues, elemMm, tolMm, qualityCode);
-            history.Add(iterRec);
-        }
-
-        rec.Iterations = history;
-        rec.Executed = true;
-
-        var feasible = history.Where(x => x.Feasible && x.ObjectiveValue.HasValue).ToList();
-        OptimizationIterationRecord? best = null;
-        if (feasible.Count > 0)
-        {
-            best = rec.ObjectiveGoal switch
+            var history = new List<OptimizationIterationRecord>();
+            for (int idx = 0; idx < candidates.Count; idx++)
             {
-                "maximize" => feasible.OrderByDescending(x => x.ObjectiveValue!.Value).First(),
-                "target" => feasible.OrderBy(x => Math.Abs(x.ObjectiveValue!.Value - (rec.ObjectiveTarget ?? 0.0))).First(),
-                _ => feasible.OrderBy(x => x.ObjectiveValue!.Value).First()
-            };
+                var pt = candidates[idx];
+                var varValues = new Dictionary<string, double>();
+                for (int v = 0; v < rec.Variables.Count; v++)
+                    varValues[rec.Variables[v].LocalName] = pt[v];
+
+                var iterRec = EvaluateSingleOptimizationCandidate(doc, documentId, sm, baseIdx, baseStudy, rec, idx + 1, varValues, elemMm, tolMm, qualityCode);
+                history.Add(iterRec);
+            }
+
+            rec.Iterations = history;
+            rec.Executed = true;
+
+            var feasible = history.Where(x => x.Feasible && x.ObjectiveValue.HasValue).ToList();
+            OptimizationIterationRecord? best = null;
+            if (feasible.Count > 0)
+            {
+                best = rec.ObjectiveGoal switch
+                {
+                    "maximize" => feasible.OrderByDescending(x => x.ObjectiveValue!.Value).First(),
+                    "target" => feasible.OrderBy(x => Math.Abs(x.ObjectiveValue!.Value - (rec.ObjectiveTarget ?? 0.0))).First(),
+                    _ => feasible.OrderBy(x => x.ObjectiveValue!.Value).First()
+                };
+            }
+            rec.OptimalIteration = best;
+
+            // 将 CAD 模型与 Simulation 算例落位到最优解（无可行解或 applyOptimal=false 时恢复初始值）
+            var finalVars = (rec.ApplyOptimal && best != null) ? best.Variables : initialMap;
+            ApplyDimensionVector(doc, documentId, rec.Variables, finalVars);
+            bool finalRebuildOk = doc.ForceRebuild3(false);
+            sm.ActiveStudy = baseIdx;
+            if (!finalRebuildOk)
+            {
+                rec.FinalPlacementVerified = false;
+                rec.FinalPlacementError = "最终落位 CAD 重建失败。";
+            }
+            else
+            {
+                var (finalOk, finalErr) = MeshAndSolveBaselineForOptimization(baseStudy, elemMm, tolMm, qualityCode);
+                rec.FinalPlacementVerified = finalOk;
+                rec.FinalPlacementError = finalOk ? null : $"最终落位基准算例求解失败：{finalErr ?? "未知错误"}";
+            }
+
+            return BuildOptimizationResultsObject(rec);
         }
-        rec.OptimalIteration = best;
-
-        // 将 CAD 模型与 Simulation 算例落位到最优解（无可行解或 applyOptimal=false 时恢复初始值）
-        var finalVars = (rec.ApplyOptimal && best != null) ? best.Variables : initialMap;
-        ApplyDimensionVector(doc, documentId, rec.Variables, finalVars);
-        doc.ForceRebuild3(false);
-        sm.ActiveStudy = baseIdx;
-        MeshAndSolveBaselineForOptimization(baseStudy, elemMm, tolMm, qualityCode);
-
-        return BuildOptimizationResultsObject(rec);
+        catch (Exception primaryError)
+        {
+            try
+            {
+                ApplyDimensionVector(doc, documentId, rec.Variables, initialMap);
+                doc.ForceRebuild3(false);
+            }
+            catch (Exception restoreError)
+            {
+                throw new AggregateException(
+                    $"优化迭代发生异常，且恢复初始 CAD 尺寸失败：{restoreError.Message}",
+                    primaryError,
+                    restoreError);
+            }
+            throw;
+        }
     }
 
     static List<double[]> BuildCartesianCandidates(List<double[]> grids, int maxCandidates)
@@ -2259,7 +2324,7 @@ public sealed partial class SwWorker
     {
         ApplyDimensionVector(doc, documentId, rec.Variables, varValues);
         bool rebuildOk = doc.ForceRebuild3(false);
-        bool hasFeatureError = Features(doc).Any(f => f.GetErrorCode2(out _) != 0);
+        bool hasFeatureError = Features(doc).Any(f => f.GetErrorCode2(out bool isWarning) != 0 && !isWarning);
         if (!rebuildOk || hasFeatureError)
         {
             return new OptimizationIterationRecord(
@@ -2283,10 +2348,13 @@ public sealed partial class SwWorker
         double? maxDisp = TryReadScalarMaxDisplacementMm(res, (int)swsDisplacementComponent_e.swsDisplacementComponentURES, 1);
         double? minFos = TryReadScalarMinFos(res, (int)swsFOS_NonCompositeCriterion_e.swsFOSNonCompositeCriterion_VonMisesHencky, 1);
         double? firstFreq = TryReadFirstFrequencyHz(res);
-        double? minBuck = TryReadFirstBucklingFactor(res);
+        double? minBuck = TryReadFirstBucklingFactor(res, SafeBucklingModeCount(baseStudy));
         double? maxTemp = TryReadMaxTemperatureC(res, 1);
 
         var constraintVals = new Dictionary<string, double>();
+        var metricCounts = rec.Constraints
+            .GroupBy(x => x.Metric, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
         bool feasible = true;
         foreach (var c in rec.Constraints)
         {
@@ -2296,7 +2364,26 @@ public sealed partial class SwWorker
                 feasible = false;
                 continue;
             }
-            constraintVals[c.Metric] = actual.Value;
+            string key;
+            if (metricCounts.TryGetValue(c.Metric, out int count) && count <= 1 && !constraintVals.ContainsKey(c.Metric))
+            {
+                key = c.Metric;
+            }
+            else
+            {
+                string? qualifier = !string.IsNullOrWhiteSpace(c.StressComponent) ? c.StressComponent
+                    : !string.IsNullOrWhiteSpace(c.DisplacementComponent) ? c.DisplacementComponent
+                    : !string.IsNullOrWhiteSpace(c.FosCriterion) ? c.FosCriterion
+                    : null;
+                string baseKey = string.IsNullOrWhiteSpace(qualifier)
+                    ? $"{c.Metric}_{c.Comparator}"
+                    : $"{c.Metric}_{qualifier}_{c.Comparator}";
+                key = baseKey;
+                int suffix = 2;
+                while (constraintVals.ContainsKey(key))
+                    key = $"{baseKey}#{suffix++}";
+            }
+            constraintVals[key] = actual.Value;
             bool pass = c.Comparator == "le" ? actual.Value <= c.Limit + 1e-9 : actual.Value >= c.Limit - 1e-9;
             if (!pass) feasible = false;
         }
@@ -2440,7 +2527,9 @@ public sealed partial class SwWorker
             totalIterations = rec.Iterations.Count,
             feasibleIterations = rec.Iterations.Count(x => x.Feasible),
             objective = new { metric = rec.ObjectiveMetric, goal = rec.ObjectiveGoal, target = rec.ObjectiveTarget },
-            appliedToModel = rec.ApplyOptimal && rec.OptimalIteration != null,
+            appliedToModel = rec.ApplyOptimal && rec.OptimalIteration != null && rec.FinalPlacementVerified,
+            finalPlacementVerified = rec.FinalPlacementVerified,
+            finalPlacementError = rec.FinalPlacementError,
             massReductionPercent = massReductionPct,
             initial = rec.InitialIteration,
             optimal = rec.OptimalIteration,
@@ -2898,6 +2987,16 @@ public sealed partial class SwWorker
         return false;
     }
 
+    internal sealed record SimulationCoreReadout(
+        object? StressMpa,
+        object? DisplacementMm,
+        object? Strain,
+        object? FactorOfSafety,
+        object? ResonantFrequencies,
+        string StressComponent,
+        string DisplacementComponent,
+        string FosCriterion);
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal object? ExtractAdvancedResultsForStudy(
         IModelDoc2 doc,
@@ -2908,7 +3007,8 @@ public sealed partial class SwWorker
         int step,
         string stressComponent,
         string displacementComponent,
-        string fosCriterion)
+        string fosCriterion,
+        SimulationCoreReadout? precomputed = null)
     {
         int atype = study.AnalysisType;
         var mesh = study.Mesh;
@@ -2922,9 +3022,9 @@ public sealed partial class SwWorker
             {
                 int maxSteps = SafeSteps(res);
                 double[] stepTimes = ReadStepTimesOrFrequencies(res, maxSteps);
-                var stressAtStep = ParseNodeMinMax(mesh, res.GetMinMaxStress(stressCode, 0, step, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int sErr), sErr, stressComponent, "MPa");
+                var stressAtStep = precomputed?.StressMpa ?? ParseNodeMinMax(mesh, res.GetMinMaxStress(stressCode, 0, step, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int sErr), sErr, stressComponent, "MPa");
                 var contactPressure = ParseNodeMinMax(mesh, res.GetMinMaxStress((int)swsStressComponent_e.swsStressComponentCP, 0, step, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int cpErr), cpErr, "contact_pressure", "MPa");
-                var dispAtStep = ParseNodeMinMax(mesh, res.GetMinMaxDisplacement(dispCode, step, null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out int dErr), dErr, displacementComponent, "mm");
+                var dispAtStep = precomputed?.DisplacementMm ?? ParseNodeMinMax(mesh, res.GetMinMaxDisplacement(dispCode, step, null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out int dErr), dErr, displacementComponent, "mm");
                 var velAtStep = ParseNodeMinMax(mesh, res.GetMinMaxVelocity((int)swsVelocityComponent_e.swsVelocityComponentVRES, step, null, (int)swsVelocityUnit_e.swsVelocityUnit_MetersPerSec, out int vErr), vErr, "VRES", "m/s");
                 var accAtStep = ParseNodeMinMax(mesh, res.GetMinMaxAcceleration((int)swsAccelerationComponent_e.swsAccelerationComponentARES, step, null, (int)swsAccelerationUnit_e.swsAccelerationUnit_MetersPerSquareSec, out int aErr), aErr, "ARES", "m/s²");
                 var (history, peaks) = CollectMultiStepEnvelope(res, maxSteps, stepTimes, stressCode, dispCode, includeKinematics: true, harmonic: false);
@@ -2948,11 +3048,16 @@ public sealed partial class SwWorker
             {
                 int maxSteps = SafeSteps(res);
                 double[] stepTimes = ReadStepTimesOrFrequencies(res, maxSteps);
-                var stressAtStep = ParseNodeMinMax(mesh, res.GetMinMaxStress(stressCode, 0, step, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int sErr), sErr, stressComponent, "MPa");
-                var dispAtStep = ParseNodeMinMax(mesh, res.GetMinMaxDisplacement(dispCode, step, null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out int dErr), dErr, displacementComponent, "mm");
-                var strainAtStep = ParseElementMinMax(mesh, res.GetMinMaxStrain((int)swsStrainComponent_e.swsStrainComponentESTRN, 0, step, null, out int eErr), eErr, "ESTRN", "dimensionless");
-                var fosRaw = res.GetMinMaxFactorOfSafety2(true, null, fosCode, 0, step, out int fosErr);
-                if (fosErr != 0) fosRaw = res.GetMinMaxFactorOfSafety(true, null, fosCode, 0, out fosErr);
+                var stressAtStep = precomputed?.StressMpa ?? ParseNodeMinMax(mesh, res.GetMinMaxStress(stressCode, 0, step, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int sErr), sErr, stressComponent, "MPa");
+                var dispAtStep = precomputed?.DisplacementMm ?? ParseNodeMinMax(mesh, res.GetMinMaxDisplacement(dispCode, step, null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out int dErr), dErr, displacementComponent, "mm");
+                var strainAtStep = precomputed?.Strain ?? ParseElementMinMax(mesh, res.GetMinMaxStrain((int)swsStrainComponent_e.swsStrainComponentESTRN, 0, step, null, out int eErr), eErr, "ESTRN", "dimensionless");
+                object? fosObj = precomputed?.FactorOfSafety;
+                if (fosObj == null)
+                {
+                    var fosRaw = res.GetMinMaxFactorOfSafety2(true, null, fosCode, 0, step, out int fosErr);
+                    if (fosErr != 0) fosRaw = res.GetMinMaxFactorOfSafety(true, null, fosCode, 0, out fosErr);
+                    fosObj = ParseFos(fosRaw, fosErr, fosCriterion);
+                }
                 var (history, peaks) = CollectMultiStepEnvelope(res, maxSteps, stepTimes, stressCode, dispCode, includeKinematics: study.NonlinearAnalysisSubType == 1, harmonic: false);
 
                 return new
@@ -2964,7 +3069,7 @@ public sealed partial class SwWorker
                     stressMpa = stressAtStep,
                     displacementMm = dispAtStep,
                     strain = strainAtStep,
-                    factorOfSafety = ParseFos(fosRaw, fosErr, fosCriterion),
+                    factorOfSafety = fosObj,
                     peakAcrossSteps = peaks,
                     stepHistory = history
                 };
@@ -2973,14 +3078,18 @@ public sealed partial class SwWorker
             case (int)swsAnalysisStudyType_e.swsAnalysisStudyTypeDynamic:
             {
                 int sub = study.DynamicAnalysisSubType;
-                var freqRaw = res.GetResonantFrequencies(out int fErr);
-                var massRaw = res.GetMassParticipation(out int mErr);
-                var modes = ParseFrequencies(freqRaw, fErr, massRaw, mErr);
+                object? modes = precomputed?.ResonantFrequencies;
+                if (modes == null)
+                {
+                    var freqRaw = res.GetResonantFrequencies(out int fErr);
+                    var massRaw = res.GetMassParticipation(out int mErr);
+                    modes = ParseFrequencies(freqRaw, fErr, massRaw, mErr);
+                }
 
                 if (sub == (int)swsDynamicAnalysisSubType_e.swsDynamicAnalysisSubTypeRandom)
                 {
-                    var rmsStress = ParseNodeMinMax(mesh, res.GetMinMaxStressRMS(stressCode, 0, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int rsErr), rsErr, stressComponent, "MPa (RMS)");
-                    var rmsDisp = ParseNodeMinMax(mesh, res.GetMinMaxDisplacementRMS(dispCode, null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out int rdErr), rdErr, displacementComponent, "mm (RMS)");
+                    var rmsStress = precomputed?.StressMpa ?? ParseNodeMinMax(mesh, res.GetMinMaxStressRMS(stressCode, 0, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int rsErr), rsErr, stressComponent, "MPa (RMS)");
+                    var rmsDisp = precomputed?.DisplacementMm ?? ParseNodeMinMax(mesh, res.GetMinMaxDisplacementRMS(dispCode, null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out int rdErr), rdErr, displacementComponent, "mm (RMS)");
                     return new
                     {
                         mode = "dynamic",
@@ -2995,22 +3104,30 @@ public sealed partial class SwWorker
                 int maxSteps = SafeSteps(res);
                 double[] stepX = ReadStepTimesOrFrequencies(res, maxSteps);
 
-                object? stressAtStep;
-                object? dispAtStep;
-                if (isHarmonic)
+                object? stressAtStep = precomputed?.StressMpa;
+                object? dispAtStep = precomputed?.DisplacementMm;
+                if (stressAtStep == null || dispAtStep == null)
                 {
-                    var hsRaw = res.GetMinMaxStressForHarmonic2(stressCode, false, true, step, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int hsErr);
-                    if (hsErr != 0) hsRaw = res.GetMinMaxStress(stressCode, 0, step, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out hsErr);
-                    stressAtStep = ParseNodeMinMax(mesh, hsRaw, hsErr, stressComponent, "MPa");
-
-                    var hdRaw = res.GetMinMaxDisplacementForHarmonic(dispCode, step, null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out int hdErr);
-                    if (hdErr != 0) hdRaw = res.GetMinMaxDisplacement(dispCode, step, null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out hdErr);
-                    dispAtStep = ParseNodeMinMax(mesh, hdRaw, hdErr, displacementComponent, "mm");
-                }
-                else
-                {
-                    stressAtStep = ParseNodeMinMax(mesh, res.GetMinMaxStress(stressCode, 0, step, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int sErr), sErr, stressComponent, "MPa");
-                    dispAtStep = ParseNodeMinMax(mesh, res.GetMinMaxDisplacement(dispCode, step, null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out int dErr), dErr, displacementComponent, "mm");
+                    if (isHarmonic)
+                    {
+                        if (stressAtStep == null)
+                        {
+                            var hsRaw = res.GetMinMaxStressForHarmonic2(stressCode, false, true, step, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int hsErr);
+                            if (hsErr != 0) hsRaw = res.GetMinMaxStress(stressCode, 0, step, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out hsErr);
+                            stressAtStep = ParseNodeMinMax(mesh, hsRaw, hsErr, stressComponent, "MPa");
+                        }
+                        if (dispAtStep == null)
+                        {
+                            var hdRaw = res.GetMinMaxDisplacementForHarmonic(dispCode, step, null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out int hdErr);
+                            if (hdErr != 0) hdRaw = res.GetMinMaxDisplacement(dispCode, step, null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out hdErr);
+                            dispAtStep = ParseNodeMinMax(mesh, hdRaw, hdErr, displacementComponent, "mm");
+                        }
+                    }
+                    else
+                    {
+                        stressAtStep ??= ParseNodeMinMax(mesh, res.GetMinMaxStress(stressCode, 0, step, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int sErr), sErr, stressComponent, "MPa");
+                        dispAtStep ??= ParseNodeMinMax(mesh, res.GetMinMaxDisplacement(dispCode, step, null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out int dErr), dErr, displacementComponent, "mm");
+                    }
                 }
 
                 var velAtStep = ParseNodeMinMax(mesh, res.GetMinMaxVelocity((int)swsVelocityComponent_e.swsVelocityComponentVRES, step, null, (int)swsVelocityUnit_e.swsVelocityUnit_MetersPerSec, out int vErr), vErr, "VRES", "m/s");
@@ -3060,12 +3177,18 @@ public sealed partial class SwWorker
 
             case (int)swsAnalysisStudyType_e.swsAnalysisStudyTypePressureVessel:
             {
-                var vonMises = ParseNodeMinMax(mesh, res.GetMinMaxStress((int)swsStressComponent_e.swsStressComponentVON, 0, step, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int vErr), vErr, "von_mises", "MPa");
+                var vonMises = (precomputed != null && ParseStressComponent(precomputed.StressComponent) == (int)swsStressComponent_e.swsStressComponentVON ? precomputed.StressMpa : null)
+                    ?? ParseNodeMinMax(mesh, res.GetMinMaxStress((int)swsStressComponent_e.swsStressComponentVON, 0, step, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int vErr), vErr, "von_mises", "MPa");
                 var intensity = ParseNodeMinMax(mesh, res.GetMinMaxStress((int)swsStressComponent_e.swsStressComponentINT, 0, step, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int iErr), iErr, "stress_intensity", "MPa");
                 var p1 = ParseNodeMinMax(mesh, res.GetMinMaxStress((int)swsStressComponent_e.swsStressComponentP1, 0, step, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int p1Err), p1Err, "p1", "MPa");
                 var p3 = ParseNodeMinMax(mesh, res.GetMinMaxStress((int)swsStressComponent_e.swsStressComponentP3, 0, step, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int p3Err), p3Err, "p3", "MPa");
-                var disp = ParseNodeMinMax(mesh, res.GetMinMaxDisplacement(dispCode, step, null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out int dErr), dErr, displacementComponent, "mm");
-                var fosRaw = res.GetMinMaxFactorOfSafety(true, null, fosCode, 0, out int fosErr);
+                var disp = precomputed?.DisplacementMm ?? ParseNodeMinMax(mesh, res.GetMinMaxDisplacement(dispCode, step, null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out int dErr), dErr, displacementComponent, "mm");
+                object? fosObj = precomputed?.FactorOfSafety;
+                if (fosObj == null)
+                {
+                    var fosRaw = res.GetMinMaxFactorOfSafety(true, null, fosCode, 0, out int fosErr);
+                    fosObj = ParseFos(fosRaw, fosErr, fosCriterion);
+                }
 
                 object? linearizedScl = null;
                 if (pressureVesselConfigs.TryGetValue((documentId, study.Name), out var pvCfg)
@@ -3097,7 +3220,7 @@ public sealed partial class SwWorker
                     firstPrincipalStressMpa = p1,
                     thirdPrincipalStressMpa = p3,
                     displacementMm = disp,
-                    factorOfSafety = ParseFos(fosRaw, fosErr, fosCriterion),
+                    factorOfSafety = fosObj,
                     linearizedScl
                 };
             }
@@ -3106,6 +3229,11 @@ public sealed partial class SwWorker
             {
                 var plotNames = SafePlotNames(res);
                 var plotSummaries = new List<object>();
+                var materialPlots = new List<object>();
+                // SW 2026 (major 34, verified on 34.5.2) reports 53 for mesh quality and 70 for material mass.
+                // Neither code is named in this release's swsPlotResultTypes_e.
+                // Do not rely on localized, user-editable plot titles.
+                bool filterMass = SwCompatibility.BuildMajor == 34;
                 foreach (var pName in plotNames)
                 {
                     var plot = res.GetPlot(pName, out int pErr);
@@ -3114,12 +3242,23 @@ public sealed partial class SwWorker
                     try { isoVal = plot.IsoValue; } catch { }
                     var mmRaw = plot.GetMinMaxResultValues(out int mmErr) as Array;
                     double[]? mmVals = mmErr == 0 && mmRaw != null ? mmRaw.Cast<object>().Select(Convert.ToDouble).ToArray() : null;
-                    plotSummaries.Add(new
+                    int? plotType = null;
+                    string? componentName = null;
+                    if (filterMass)
                     {
-                        name = pName,
-                        isoValue = isoVal,
-                        minMaxValues = mmVals
-                    });
+                        try
+                        {
+                            if (res.GetPlotDefinition(pName, out int kind, out string component, out _, out _, out _) == 0)
+                            {
+                                plotType = kind;
+                                componentName = component;
+                            }
+                        }
+                        catch (System.Runtime.InteropServices.COMException) { /* Keep the unclassified entry. */ }
+                    }
+                    var summary = new { name = pName, plotType, componentName, isoValue = isoVal, minMaxValues = mmVals };
+                    plotSummaries.Add(summary);
+                    if (!filterMass || plotType == 70) materialPlots.Add(summary);
                 }
 
                 var (origMassKg, origVolMm3) = ReadModelMassAndVolume(doc, study);
@@ -3128,20 +3267,27 @@ public sealed partial class SwWorker
                     ?? (origMassKg.HasValue && topoCfg?.ReduceMassPercentage is double pct ? origMassKg.Value * (1.0 - pct / 100.0) : null);
 
                 int maxSteps = SafeSteps(res);
-                var stress = ParseNodeMinMax(mesh, res.GetMinMaxStress(stressCode, 0, Math.Max(1, maxSteps), null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int sErr), sErr, stressComponent, "MPa");
-                var disp = ParseNodeMinMax(mesh, res.GetMinMaxDisplacement(dispCode, Math.Max(1, maxSteps), null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out int dErr), dErr, displacementComponent, "mm");
+                int topoStep = maxSteps > 0 ? Math.Clamp(step, 1, maxSteps) : 1;
+                var stress = precomputed?.StressMpa ?? ParseNodeMinMax(mesh, res.GetMinMaxStress(stressCode, 0, topoStep, null, (int)swsStrengthUnit_e.swsStrengthUnitNewtonPerSquareMillimeter, out int sErr), sErr, stressComponent, "MPa");
+                var disp = precomputed?.DisplacementMm ?? ParseNodeMinMax(mesh, res.GetMinMaxDisplacement(dispCode, topoStep, null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out int dErr), dErr, displacementComponent, "mm");
 
                 return new
                 {
                     mode = "topology",
-                    converged = plotSummaries.Count > 0,
+                    step = topoStep,
+                    // Compatibility indicator only. The API exposes result steps, not solver convergence history.
+                    converged = materialPlots.Count > 0 && (!filterMass || maxSteps > 0),
+                    convergenceBasis = filterMass ? "material_mass_plot_and_result_step" : "plot_present",
+                    solverConvergenceVerified = false,
                     convergenceIterations = maxSteps,
                     originalMassKg = origMassKg,
                     originalVolumeMm3 = origVolMm3,
                     targetReducedMassKg = expectedTargetMassKg,
                     configuredGoal = topoCfg?.Goal ?? "best_stiffness_to_weight",
                     reduceMassPercentage = topoCfg?.ReduceMassPercentage,
-                    materialMassPlots = plotSummaries,
+                    plotSummaries,
+                    materialMassPlots = materialPlots,
+                    materialMassPlotsFiltered = filterMass,
                     stressMpa = stress,
                     displacementMm = disp
                 };
@@ -3355,13 +3501,13 @@ public sealed partial class SwWorker
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static double? TryReadFirstBucklingFactor(ICWResults res)
+    static double? TryReadFirstBucklingFactor(ICWResults res, int? expectedModeCount = null)
     {
         var raw = res.GetBucklingLoadFactors(out int err);
         if (err != 0 || raw is not Array arr || arr.Length < 1) return null;
-        if (arr.Length >= 2 && Math.Abs(Convert.ToDouble(arr.GetValue(0)) - 1.0) < 1e-9)
-            return Convert.ToDouble(arr.GetValue(1));
-        return Convert.ToDouble(arr.GetValue(0));
+        var vals = new double[arr.Length];
+        for (int i = 0; i < arr.Length; i++) vals[i] = Convert.ToDouble(arr.GetValue(i));
+        return EngineeringMath.IsBucklingFactorArrayPaired(vals, expectedModeCount) ? vals[1] : vals[0];
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

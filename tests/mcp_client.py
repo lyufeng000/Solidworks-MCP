@@ -57,19 +57,19 @@ class Client:
             except queue.Empty:
                 if can_monitor and time.monotonic() >= next_monitor and not self.monitor_requests:
                     self.seq += 1
-                    self.monitor_requests[self.seq] = params.get("name")
+                    self.monitor_requests[self.seq] = (params.get("name"), seq)
                     self.send({"jsonrpc":"2.0","id":self.seq,"method":"tools/call","params":{"name":"sw_session_status","arguments":{}}})
                     next_monitor = time.monotonic() + 3
                 continue
             if "eof" in response or "readerError" in response:
                 raise RuntimeError(f"MCP 进程退出或协议损坏：{response}")
             if response.get("id") in self.monitor_requests:
-                observed_call = self.monitor_requests.pop(response["id"])
+                observed_call, observed_id = self.monitor_requests.pop(response["id"])
                 payload = response.get("result", {})
                 state = payload.get("structuredContent", {}).get("data", {})
                 if state:
                     self.calls.append({"tool":"sw_session_status","arguments":{},"response":payload["structuredContent"],"isError":payload.get("isError",False),"backgroundObservation":True})
-                    event = {"waitingFor":observed_call,"status":state}
+                    event = {"waitingFor":observed_call, "requestId":observed_id, "status":state}
                     self.monitor_events.append(event)
                     if state.get("potentiallyBlocked"):
                         signature = repr(state.get("windows"))
@@ -93,12 +93,31 @@ class Client:
         started_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
         started = time.monotonic()
         # B-rep ray tracing can take several minutes. Keep reporting modal dialogs while waiting.
-        timeout = 300 if tool_name in {"sw_dfm_check", "sw_undercut_check", "sw_symmetry_check"} else 90
+        timeout = 300 if tool_name in {"sw_dfm_check", "sw_undercut_check", "sw_symmetry_check", "sw_dfmxpress"} else 90
+        if tool_name == "sw_plastics_study" and arguments.get("action") in {"prepare", "mesh"}:
+            timeout = 300
+        if tool_name == "sw_flow_results":
+            timeout = 600
+        if tool_name == "sw_cam" and arguments.get("action") in {"simulate","post"}:
+            timeout = 360
+        if tool_name == "sw_scanto3d":
+            timeout = 360
+        if tool_name == "sw_featureworks" and arguments.get("action") == "recognize":
+            timeout = int(arguments.get("timeoutSeconds",120)) + 120
+        if tool_name == "sw_visualize" and arguments.get("action") == "animation":
+            timeout = 120 + int(arguments.get("settings", {}).get("frames", 12))*180
+        if tool_name == "sw_visualize" and arguments.get("action") in {"render", "project"}:
+            timeout = 360
+        if tool_name == "sw_flow_project" and arguments.get("action") == "build-mesh":
+            timeout = 900
+        if tool_name == "sw_flow_run" and arguments.get("nativeExistingProject"):
+            timeout = 900
+        request_id = self.seq + 1
         result = self.request("tools/call", {"name": tool_name, "arguments": arguments}, timeout=timeout)
         body = result.get("structuredContent")
         if body is None:
             body = json.loads(result["content"][0]["text"])
-        self.calls.append({"tool": tool_name, "arguments": arguments, "response": body,
+        self.calls.append({"tool": tool_name, "requestId": request_id, "arguments": arguments, "response": body,
             "isError": result.get("isError", False), "startedAt": started_at,
             "completedAt":datetime.datetime.now(datetime.timezone.utc).isoformat(),"elapsedMs":(time.monotonic()-started)*1000})
         if expect_error:

@@ -52,6 +52,7 @@ public sealed partial class SwWorker
         Need((direction2 != null) == (count2 > 1), "二维阵列必须同时指定 direction2 和 count2>1。");
         double spacing2 = direction2 != null ? Positive(spacing2Mm) : 0;
         if (direction2 != null) LocalEntity(document, direction2);
+        Exception? primaryError = null;
         try
         {
             Select(document, features, 4, false); Select(document, [direction], 1, true);
@@ -63,7 +64,8 @@ public sealed partial class SwWorker
             return FinishedFeature(document, d.FeatureManager.CreateFeature(data), "线性阵列", name,
                 new { count, spacingMm, reverse, count2, spacing2Mm, reverse2, geometryPattern });
         }
-        finally { d.ClearSelection2(true); }
+        catch (Exception ex) { primaryError = ex; throw; }
+        finally { RunCleanup(primaryError, () => d.ClearSelection2(true), "线性阵列后清除选择失败"); }
     }
 
     public object CircularPattern(string document, string[] features, string axis, int count, double angleDeg,
@@ -73,6 +75,7 @@ public sealed partial class SwWorker
         Need(count is >= 2 and <= 1000, "count=2..1000，包含种子。");
         Need(double.IsFinite(angleDeg) && angleDeg > 0 && angleDeg <= 360, "angleDeg 范围 (0,360]。");
         Need(equalSpacing || angleDeg * (count - 1) < 360, "逐项角度模式不能重叠整圈种子。");
+        Exception? primaryError = null;
         try
         {
             Select(document, features, 4, false); Select(document, [axis], 1, true);
@@ -82,7 +85,8 @@ public sealed partial class SwWorker
             return FinishedFeature(document, d.FeatureManager.CreateFeature(data), "圆周阵列", name,
                 new { count, angleDeg, equalSpacing, reverse, geometryPattern });
         }
-        finally { d.ClearSelection2(true); }
+        catch (Exception ex) { primaryError = ex; throw; }
+        finally { RunCleanup(primaryError, () => d.ClearSelection2(true), "圆周阵列后清除选择失败"); }
     }
 
     public object ReferencePlane(string document, string reference, double offsetMm, bool reverse, string? name)
@@ -90,6 +94,7 @@ public sealed partial class SwWorker
         var d = FeaturePart(document); var entity = LocalEntity(document, reference); double offset = Positive(offsetMm);
         Need(entity is IFace2 face && ((ISurface)face.GetSurface()).IsPlane() ||
             entity is IFeature f && f.GetTypeName2() == "RefPlane", "reference 需要平面面或基准面特征。");
+        Exception? primaryError = null;
         try
         {
             Select(document, [reference], 0, false);
@@ -98,7 +103,8 @@ public sealed partial class SwWorker
             return FinishedFeature(document, d.FeatureManager.InsertRefPlane(constraint, offset, 0, 0, 0, 0), "偏置基准面", name,
                 new { offsetMm, reverse });
         }
-        finally { d.ClearSelection2(true); }
+        catch (Exception ex) { primaryError = ex; throw; }
+        finally { RunCleanup(primaryError, () => d.ClearSelection2(true), "创建基准面后清除选择失败"); }
     }
 
     public object Sweep(string document, string path, string? profile, double? diameterMm, bool cut, bool merge,
@@ -123,6 +129,7 @@ public sealed partial class SwWorker
             Need(profile != null && !cut && merge && twistAngleDeg==0, "解析扫描要求显式圆截面、cut=false、merge=true、twistAngleDeg=0。");
             return AnalyticGuided(document, [profile!], guides, path, false, name);
         }
+        Exception? primaryError = null;
         try
         {
             d.ClearSelection2(true);
@@ -151,13 +158,15 @@ public sealed partial class SwWorker
             return FinishedFeature(document, feature, "扫描", name,
                 new { cut, merge, diameterMm, guideCount, twistAngleDeg, definitionVerified = true });
         }
-        finally { d.ClearSelection2(true); }
+        catch (Exception ex) { primaryError = ex; throw; }
+        finally { RunCleanup(primaryError, () => d.ClearSelection2(true), "扫描操作后清除选择失败"); }
     }
 
     public object Loft(string document, string[] profiles, string[]? guides, bool cut, bool merge, bool closed, string mode, int guideInfluence, string? name)
     {
         var d = FeaturePart(document);
         Need(profiles.Length is >= 2 and <= 100 && profiles.Distinct().Count() == profiles.Length, "放样需要 2..100 个不重复的有序轮廓草图。");
+        Need(!closed || profiles.Length >= 3, "闭合放样（closed=true）至少需要 3 个不重复的轮廓草图。");
         foreach (var p in profiles) SketchFeature(document, p);
         guides ??= []; Need(guides.Length <= 20 && guides.Distinct().Count() == guides.Length, "导引草图最多 20 条，不能重复。");
         foreach (var g in guides) { SketchFeature(document, g); Need(!profiles.Contains(g), "导引草图不能复用截面。"); }
@@ -170,6 +179,7 @@ public sealed partial class SwWorker
             Need(!cut && merge && guideInfluence == 0, "解析放样要求 cut=false、merge=true、guideInfluence=0；它不使用插值影响范围。");
             return AnalyticGuided(document, profiles, guides, null, closed, name);
         }
+        Exception? primaryError = null;
         try
         {
             // 逐段模式明确改变截面间插值规则；保留每个截面的参数依赖，不跳过中间草图。
@@ -202,7 +212,8 @@ public sealed partial class SwWorker
             return new { feature = Pack(last!, document), features, name = last!.Name, type = last.GetTypeName2(),
                 parameters = new { cut, merge, closed, mode, guideInfluence, profileCount = profiles.Length, guideCount = guides.Length, definitionVerified = true }, validation = Validate(document) };
         }
-        finally { d.ClearSelection2(true); }
+        catch (Exception ex) { primaryError = ex; throw; }
+        finally { RunCleanup(primaryError, () => d.ClearSelection2(true), "放样操作后清除选择失败"); }
     }
 
     public object CurveCheck(string document, string[] sketches, double toleranceMm, int samplesPerSegment, string target)
@@ -227,14 +238,47 @@ public sealed partial class SwWorker
                 var curve = (ICurve)segment.GetCurve();
                 // GetCurve 返回未裁剪底层曲线：直线可能无限延伸，圆弧可能是整圆。
                 ISketchPoint? a = null, b = null;
+                ISketchArc? nonCircleArc = null;
                 if (segment is ISketchLine line) { a = (ISketchPoint)line.GetStartPoint2(); b = (ISketchPoint)line.GetEndPoint2(); }
-                else if (segment is ISketchArc arc && arc.IsCircle() == 0) { a = (ISketchPoint)arc.GetStartPoint2(); b = (ISketchPoint)arc.GetEndPoint2(); }
+                else if (segment is ISketchArc arc && arc.IsCircle() == 0) { a = (ISketchPoint)arc.GetStartPoint2(); b = (ISketchPoint)arc.GetEndPoint2(); nonCircleArc = arc; }
                 else Need(segment is ISketchArc or ISketchSpline, "目前只支持直线、圆、圆弧、样条草图段。");
                 if (a != null && b != null)
                 {
                     var trimmed = (ICurve)curve.CreateTrimmedCurve2(a.X, a.Y, a.Z, b.X, b.Y, b.Z);
                     Need(trimmed.GetEndParams(out double lo, out double hi, out _, out _), "无法读取裁剪曲线范围。");
-                    if (Math.Abs(trimmed.GetLength3(lo, hi) - segment.GetLength()) > 1e-10)
+                    bool needFlip = Math.Abs(trimmed.GetLength3(lo, hi) - segment.GetLength()) > 1e-10;
+                    // 对 180° 半圆弧（正反两段弧长相等），通过弧中点与旋转方向/法向叉积判别正确分支
+                    if (!needFlip && nonCircleArc != null)
+                    {
+                        double radius = nonCircleArc.GetRadius();
+                        if (radius > 1e-12 && Math.Abs(segment.GetLength() - Math.PI * radius) <= 1e-6 * Math.Max(1.0, radius))
+                        {
+                            var center = (ISketchPoint)nonCircleArc.GetCenterPoint2();
+                            double ux = a.X - center.X, uy = a.Y - center.Y, uz = a.Z - center.Z;
+                            double ax = 0, ay = 0, az = nonCircleArc.GetRotationDir() < 0 ? -1.0 : 1.0;
+                            if (sk.Is3D() && nonCircleArc.GetNormalVector() is double[] nv && nv.Length >= 3)
+                            {
+                                double nLen = Math.Sqrt(nv[0] * nv[0] + nv[1] * nv[1] + nv[2] * nv[2]);
+                                if (nLen > 1e-12)
+                                {
+                                    ax = nv[0] / nLen;
+                                    ay = nv[1] / nLen;
+                                    az = nv[2] / nLen;
+                                }
+                            }
+                            // 绕旋转轴逆时针（或顺时针）旋转 90° 得到半圆弧预期中点方向：axis × u
+                            double ex = ay * uz - az * uy;
+                            double ey = az * ux - ax * uz;
+                            double ez = ax * uy - ay * ux;
+                            if (trimmed.Evaluate2(0.5 * (lo + hi), 0) is double[] mid && mid.Length >= 3)
+                            {
+                                double wx = mid[0] - center.X, wy = mid[1] - center.Y, wz = mid[2] - center.Z;
+                                if (wx * ex + wy * ey + wz * ez < 0)
+                                    needFlip = true;
+                            }
+                        }
+                    }
+                    if (needFlip)
                         trimmed = (ICurve)curve.CreateTrimmedCurve2(b.X, b.Y, b.Z, a.X, a.Y, a.Z);
                     curve = trimmed;
                 }

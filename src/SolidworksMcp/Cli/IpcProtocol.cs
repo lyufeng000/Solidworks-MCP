@@ -31,6 +31,14 @@ internal static class IpcProtocol
     public static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
     public const int DefaultIdleMinutes = 30;
     public const int AutoStartTimeoutMs = 15000;
+    public const int MaxPipeNameLength = 128;
+
+    internal static int TargetYear =>
+#if OFFLINE_TESTS
+        SwProfile.For(34).Year;
+#else
+        SwCompatibility.Profile.Year;
+#endif
 
     public static string SanitizeUser(string? user)
     {
@@ -47,19 +55,41 @@ internal static class IpcProtocol
         return string.IsNullOrEmpty(s) ? "default" : s;
     }
 
-    public static string GetPipeName(string? overridePipe = null)
+    public static string ValidatePipeName(string? pipeName)
     {
-        if (!string.IsNullOrWhiteSpace(overridePipe)) return overridePipe.Trim();
-        var env = Environment.GetEnvironmentVariable("SW_CLI_PIPE");
-        if (!string.IsNullOrWhiteSpace(env)) return env.Trim();
-        return "solidworks-cli-" + SanitizeUser(Environment.UserName);
+        if (string.IsNullOrWhiteSpace(pipeName))
+            throw new ArgumentException("管道名称不能为空。", nameof(pipeName));
+        string trimmed = pipeName.Trim();
+        if (trimmed.Length > MaxPipeNameLength)
+            throw new ArgumentException($"管道名称长度不能超过 {MaxPipeNameLength} 个字符。", nameof(pipeName));
+        if (trimmed.Contains('\\') || trimmed.Contains('/') || trimmed.Contains("..", StringComparison.Ordinal))
+            throw new ArgumentException($"管道名称不能包含反斜杠、斜杠或 \"..\"：{trimmed}", nameof(pipeName));
+        foreach (char c in trimmed)
+        {
+            if (char.IsControl(c))
+                throw new ArgumentException("管道名称不能包含控制字符。", nameof(pipeName));
+        }
+        return trimmed;
     }
 
-    public static string GetMutexName(string pipeName) => @"Local\SolidworksCli.Daemon." + pipeName;
+    public static string GetPipeName(string? overridePipe = null)
+    {
+        if (overridePipe != null) return ValidatePipeName(overridePipe);
+        var env = Environment.GetEnvironmentVariable("SW_CLI_PIPE");
+        if (!string.IsNullOrWhiteSpace(env)) return ValidatePipeName(env);
+        return ValidatePipeName($"solidworks-cli-sw{TargetYear}-{SanitizeUser(Environment.UserName)}");
+    }
+
+    public static string GetMutexName(string pipeName) => @"Local\SolidworksCli.Daemon." + ValidatePipeName(pipeName);
 
     public static async Task<IpcResponse?> TrySendOnceAsync(string pipeName, IpcRequest req, int connectTimeoutMs, CancellationToken ct = default)
     {
-        using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        pipeName = ValidatePipeName(pipeName);
+        using var client = new NamedPipeClientStream(
+            ".",
+            pipeName,
+            PipeDirection.InOut,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         try
         {
             await client.ConnectAsync(connectTimeoutMs, ct);
@@ -73,7 +103,7 @@ internal static class IpcProtocol
             return null;
         }
 
-        int timeoutMs = req.Type is "invoke" or "batch" ? ExecutionTimeoutMs() : 5000;
+        int timeoutMs = req.Type is "invoke" or "batch" ? ExecutionTimeoutMs(req) : 5000;
         req.DeadlineTick = Environment.TickCount64 + timeoutMs;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(timeoutMs);
@@ -98,10 +128,41 @@ internal static class IpcProtocol
         }
     }
 
-    static int ExecutionTimeoutMs()
+    // Each Visualize frame starts a separate OfflineRenderer process. A short
+    // motion sequence can exceed ten minutes even when no COM call is stalled.
+    internal static int DefaultExecutionTimeoutMs(IpcRequest request)
+    {
+        static string? Text(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        static long RenderSeconds(string? command, JsonObject? args)
+        {
+            if (command == null || !string.Equals(Text(args?["action"]), "animation", StringComparison.OrdinalIgnoreCase))
+                return 0;
+            var cmd = command.Trim();
+            if (cmd.StartsWith("sw ", StringComparison.OrdinalIgnoreCase)) cmd = cmd[3..].Trim();
+            var words = cmd.Split([' ', '\t', '.', '/', ':'], StringSplitOptions.RemoveEmptyEntries);
+            if (!cmd.Equals("sw_visualize", StringComparison.OrdinalIgnoreCase) &&
+                !string.Join(" ",words).Equals("view visualize", StringComparison.OrdinalIgnoreCase)) return 0;
+            int count = 12;
+            if (args?["settings"] is JsonObject settings && settings["frames"] is JsonValue frames &&
+                frames.TryGetValue<int>(out var parsed) && parsed is >= 2 and <= 1800) count = parsed;
+            return 120L + count * 180L;
+        }
+
+        long seconds = RenderSeconds(request.Cmd, request.Args);
+        if (request.Batch is { } batch)
+        {
+            var steps = batch is JsonObject container ? container["steps"] as JsonArray : batch as JsonArray;
+            if (steps != null)
+                foreach (var step in steps.OfType<JsonObject>())
+                    seconds += RenderSeconds(Text(step["cmd"]),step["args"] as JsonObject);
+        }
+        return (int)Math.Clamp(seconds,600,86400)*1000;
+    }
+
+    static int ExecutionTimeoutMs(IpcRequest req)
     {
         string? value = Environment.GetEnvironmentVariable("SW_CLI_TIMEOUT_SECONDS");
-        if (string.IsNullOrWhiteSpace(value)) return 600_000;
+        if (string.IsNullOrWhiteSpace(value)) return DefaultExecutionTimeoutMs(req);
         if (!int.TryParse(value, out int seconds) || seconds is < 1 or > 86400)
             throw new ArgumentException("SW_CLI_TIMEOUT_SECONDS 必须是 1 至 86400 的整数。");
         return seconds * 1000;
@@ -174,6 +235,7 @@ internal static class IpcProtocol
 
     public static int SpawnDetachedDaemon(string pipeName, int idleMinutes)
     {
+        pipeName = ValidatePipeName(pipeName);
         var baseDir = AppContext.BaseDirectory;
         var appHostExe = Path.Combine(baseDir, "SolidworksMcp.exe");
         var currentProcess = Environment.ProcessPath;
@@ -204,8 +266,9 @@ internal static class IpcProtocol
         uint flags = CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
 
         var cmdBuf = new StringBuilder(cmdLine);
+        string? applicationName = !string.IsNullOrEmpty(exePath) && Path.IsPathFullyQualified(exePath) ? exePath : null;
         bool ok = CreateProcessW(
-            lpApplicationName: null,
+            lpApplicationName: applicationName,
             lpCommandLine: cmdBuf,
             lpProcessAttributes: IntPtr.Zero,
             lpThreadAttributes: IntPtr.Zero,
@@ -233,11 +296,51 @@ internal static class IpcProtocol
         }
     }
 
-    static string QuoteArg(string arg)
+    // 标准 Windows MSVCRT CommandLineToArgvW 转义规则：
+    // 仅在双引号前或字符串结尾闭合引号前倍增连续反斜杠，绝不对普通路径分隔符加倍。
+    internal static string QuoteArg(string arg)
     {
         if (string.IsNullOrEmpty(arg)) return "\"\"";
-        if (!arg.Any(c => char.IsWhiteSpace(c) || c == '"')) return arg;
-        return "\"" + arg.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+        bool needsQuotes = false;
+        foreach (char c in arg)
+        {
+            if (char.IsWhiteSpace(c) || c == '"')
+            {
+                needsQuotes = true;
+                break;
+            }
+        }
+        if (!needsQuotes) return arg;
+
+        var sb = new StringBuilder(arg.Length + 8);
+        sb.Append('"');
+        int backslashes = 0;
+        foreach (char c in arg)
+        {
+            if (c == '\\')
+            {
+                backslashes++;
+            }
+            else if (c == '"')
+            {
+                sb.Append('\\', backslashes * 2 + 1);
+                sb.Append('"');
+                backslashes = 0;
+            }
+            else
+            {
+                if (backslashes > 0)
+                {
+                    sb.Append('\\', backslashes);
+                    backslashes = 0;
+                }
+                sb.Append(c);
+            }
+        }
+        if (backslashes > 0)
+            sb.Append('\\', backslashes * 2);
+        sb.Append('"');
+        return sb.ToString();
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

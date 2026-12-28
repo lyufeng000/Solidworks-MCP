@@ -3,7 +3,9 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+#if !OFFLINE_TESTS
 using ModelContextProtocol.Server;
+#endif
 
 namespace SolidworksMcp.Cli;
 
@@ -46,21 +48,34 @@ internal static class ToolRegistry
     public static readonly GroupInfo[] Groups =
     [
         new("daemon", "守护进程", "管理热驻留命名管道守护进程（status / start / stop / restart / serve）"),
-        new("doc", "会话与文档", "连接 SOLIDWORKS 实例、查询会话与文档、新建/打开/激活/保存/关闭文档"),
-        new("sketch", "二维草图", "创建草图几何、样条曲线、几何关系、驱动尺寸与完全定义"),
-        new("feature", "三维特征", "特征树查询、参考基准面、拉伸/旋转/圆角/倒角/阵列/扫描/放样"),
-        new("asm", "装配体", "插入组件、查询装配状态、精确定位变换、装配上下文实体、配合与干涉检查"),
-        new("view", "视图与核验", "标准视图截图（PNG 落盘）、几何拓扑分页查询、重建验证与曲线偏差核验"),
+        new("doc", "会话与文档", "会话、插件、文档、工程图视图和标注、事件与覆盖统计"),
+        new("sketch", "草图", "二维草图与三维点线、样条曲线、几何关系、驱动尺寸与完全定义"),
+        new("feature", "三维特征", "特征树、基准面、实体建模、ScanTo3D 网格重建与 FeatureWorks 特征识别"),
+        new("asm", "装配体", "组件、定位、配合、干涉检查、Toolbox 标准件与 Routing 管路和线束"),
+        new("view", "视图与核验", "视图截图、几何查询、重建验证、曲线偏差和 Visualize 渲染与动画"),
         new("select", "选择与底层 API", "读写选择集、持久引用创建/恢复，以及原生 COM API 检索/描述/调用逃生舱"),
-        new("inspect", "工艺与质量分析", "DFM、倒扣、对称性、几何缺陷、壁厚、对比、拔模、孔对齐、曲率、规范与公差链"),
-        new("sim", "仿真与工程核算", "Simulation FEA（静力/模态/屈曲/热/高级）、Motion、Flow、Plastics、Costing 与 Sustainability"),
+        new("inspect", "工艺与质量分析", "DFM、DFMXpress、Inspection、几何分析、规范、DimXpert 与 TolAnalyst"),
+        new("sim", "仿真与工程核算", "Simulation FEA、Motion、Flow、Plastics、CAM、Costing 与 Sustainability"),
         new("batch", "声明式批处理", "单次管道往返连续执行多步建模/核验流程，支持 $stepId.path 返回值插值")
     ];
 
+#if !OFFLINE_TESTS
     static readonly Dictionary<string, (string Group, string Action, string Summary)> LegacyMap = new(StringComparer.OrdinalIgnoreCase)
     {
-        // doc (9)
+        ["sw_drawing"] = ("doc", "drawing", "工程图视图、剖视、局部放大、自动排版与尺寸"),
+        ["sw_drawing_annotation"] = ("doc", "drawing-annotation", "明细表、技术要求与模型尺寸公差"),
+        ["sw_events"] = ("doc", "events", "订阅或读取文档与应用事件"),
+        ["sw_coverage"] = ("doc", "coverage", "查询当前服务的工具调用成功与失败统计"),
+        ["sw_inspection_project"] = ("inspect", "inspection", "创建 Inspection 项目、提取特征并生成气泡"),
+        ["sw_cam"] = ("sim", "cam", "查 CAM 技术数据库、换刀、设置毛坯和工序、仿真过切与未切、离线后处理"),
+        ["sw_visualize"] = ("view", "visualize", "编辑 Visualize 外观/场景/灯光/相机，导出工程、图像和动画"),
+        ["sw_dfmxpress"] = ("inspect", "dfmxpress", "运行 DFMXpress 原生规则，读取通过项、失败项和实例"),
+        ["sw_flow_feature"] = ("sim", "flow-feature", "按面句柄添加 Flow 边界、局部网格和面目标"),
+        ["sw_flow_results"] = ("sim", "flow-results", "读取 FLD 场量与目标历史、核对判据，提取测点和规则网格"),
+        ["sw_flow_project"] = ("sim", "flow-project", "用模板创建或克隆 Flow 工程，调整网格、边界和计算域"),
+        // doc
         ["sw_capabilities"] = ("doc", "capabilities", "读取本机接口库覆盖统计、单位约定与协作规范"),
+        ["sw_addins"] = ("doc", "addins", "查询和连接插件、请求 Simulation 许可、查询或临时停用与恢复 CAM"),
         ["sw_connect"] = ("doc", "connect", "连接或按需启动 SOLIDWORKS 实例（支持多实例寻址）"),
         ["sw_session_status"] = ("doc", "status", "独立于 COM 队列查看进程、全部实例与可见弹窗"),
         ["sw_documents"] = ("doc", "list", "列出打开文档、活动草图、选中数与会话句柄"),
@@ -71,7 +86,7 @@ internal static class ToolRegistry
         ["sw_document_close"] = ("doc", "close", "关闭指定文档（可选 release-process 释放空闲进程）"),
 
         // sketch (8)
-        ["sw_sketch_begin"] = ("sketch", "begin", "在基准面或平面面句柄上进入二维草图"),
+        ["sw_sketch_begin"] = ("sketch", "begin", "进入二维草图或模型坐标系三维草图"),
         ["sw_sketch_entities"] = ("sketch", "entities", "按局部 mm 坐标批量创建直线/中心线/矩形/圆/圆弧"),
         ["sw_sketch_spline"] = ("sketch", "spline", "在活动草图创建三次非有理 B-spline 样条曲线"),
         ["sw_sketch_relation"] = ("sketch", "relation", "添加几何约束关系（水平/竖直/重合/相切/同心/对称等）"),
@@ -127,6 +142,12 @@ internal static class ToolRegistry
         ["sw_curvature_check"] = ("inspect", "curvature", "曲面主曲率与最小加工圆角半径检查"),
         ["sw_design_checker"] = ("inspect", "design-checker", "ISO/GB/ANSI 工程规范与模型合规检查"),
         ["sw_dimxpert"] = ("inspect", "dimxpert", "DimXpert 智能基准、尺寸与形位公差管理"),
+        ["sw_routing"] = ("asm", "routing", "管路、线束、连接点、导线自动布设和 PCF 导出"),
+        ["sw_toolbox"] = ("asm", "toolbox", "Toolbox 标准与规格查询、独立配置、识别安装孔及自动配合"),
+        ["sw_featureworks"] = ("feature", "recognize", "FeatureWorks 实体特征识别与几何核对"),
+        ["sw_scanto3d"] = ("feature", "scan", "ScanTo3D 网格导入、读取、自动重建与规则曲面拟合"),
+        ["sw_motion_legacy"] = ("sim", "motion-legacy", "读取旧版 Motion 运行对象、活动装配体和机构状态"),
+        ["sw_tolanalyst_study"] = ("inspect", "tol-study", "创建并求解原生 TolAnalyst 研究，读取间隙与贡献率"),
         ["sw_tolanalyst"] = ("inspect", "tolanalyst", "1D/3D 公差链叠加、最坏偏差与良率估算"),
 
         // sim (14)
@@ -141,6 +162,7 @@ internal static class ToolRegistry
         ["sw_flow"] = ("sim", "flow", "管理与配置 Flow Simulation CFD 算例与流体物性"),
         ["sw_flow_setup"] = ("sim", "flow-setup", "配置 CFD 边界条件、工程目标（Goals）与网格"),
         ["sw_flow_run"] = ("sim", "flow-run", "执行 CFD 网格与求解并提取压降/流速/传热结果"),
+        ["sw_plastics_study"] = ("sim", "plastics-study", "原生 Plastics 算例、冷却水路、网格、分阶段求解与结果回读"),
         ["sw_plastics"] = ("sim", "plastics", "Plastics 注塑填充/保压/冷却/翘曲仿真与材料库检索"),
         ["sw_costing"] = ("sim", "costing", "Costing 加工/钣金/注塑/3D 打印制造成本核算"),
         ["sw_sustainability"] = ("sim", "sustainability", "Sustainability 生命周期碳足迹与环保 LCA 评估")
@@ -226,6 +248,34 @@ internal static class ToolRegistry
         }
         return total;
     }
+#else
+    static readonly Dictionary<string, ToolDescriptor> OfflineCommands = new(StringComparer.OrdinalIgnoreCase);
+
+    public static void RegisterOfflineTools(IEnumerable<ToolDescriptor> tools)
+    {
+        OfflineCommands.Clear();
+        foreach (var tool in tools)
+        {
+            OfflineCommands[tool.FullCommand] = tool;
+            if (!string.IsNullOrWhiteSpace(tool.LegacyName))
+                OfflineCommands[tool.LegacyName] = tool;
+        }
+    }
+
+    public static ToolDescriptor? ResolveCommandString(string cmd)
+    {
+        if (string.IsNullOrWhiteSpace(cmd)) return null;
+        var trimmed = cmd.Trim();
+        if (trimmed.StartsWith("sw ", StringComparison.OrdinalIgnoreCase))
+            trimmed = trimmed[3..].Trim();
+        if (OfflineCommands.TryGetValue(trimmed, out var exact))
+            return exact;
+        var parts = trimmed.Split([' ', '\t', '.', '/', ':'], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 2 && OfflineCommands.TryGetValue($"{parts[0]} {parts[1]}", out var found))
+            return found;
+        return null;
+    }
+#endif
 
     public static JsonObject BuildSchemaJson(ToolDescriptor tool)
     {
@@ -284,6 +334,8 @@ internal static class ToolRegistry
             return JsonValue.Create(true)!;
         if (p.ClrType == typeof(int) || p.ClrType == typeof(int?))
             return JsonValue.Create(1)!;
+        if (p.ClrType == typeof(long) || p.ClrType == typeof(long?))
+            return JsonValue.Create(1L)!;
         if (p.ClrType == typeof(double) || p.ClrType == typeof(double?))
             return JsonValue.Create(10.0)!;
         if (p.ClrType == typeof(double[]))
@@ -294,6 +346,8 @@ internal static class ToolRegistry
             return new JsonArray(2, 4);
         if (p.ClrType == typeof(string[]))
             return new JsonArray("sw:<session>:2");
+        if (p.ClrType == typeof(string[][]))
+            return new JsonArray(new JsonArray("A", "B"));
         if (p.IsJsonElement)
             return p.Name.Equals("entities", StringComparison.OrdinalIgnoreCase)
                 ? new JsonArray(new JsonObject { ["kind"] = "rectangle", ["start"] = new JsonArray(-10, -10), ["end"] = new JsonArray(10, 10) })
@@ -311,6 +365,8 @@ internal static class ToolRegistry
             return "true";
         if (p.ClrType == typeof(int) || p.ClrType == typeof(int?))
             return "1";
+        if (p.ClrType == typeof(long) || p.ClrType == typeof(long?))
+            return "1";
         if (p.ClrType == typeof(double) || p.ClrType == typeof(double?))
             return "10";
         if (p.ClrType == typeof(double[]))
@@ -319,6 +375,8 @@ internal static class ToolRegistry
             return "\"[[0,0],[10,5],[20,0]]\"";
         if (p.ClrType == typeof(string[]))
             return "sw:<session>:2";
+        if (p.ClrType == typeof(string[][]))
+            return "\"[[\\\"A\\\",\\\"B\\\"]]\"";
         if (p.IsJsonElement)
             return p.Name.Equals("entities", StringComparison.OrdinalIgnoreCase)
                 ? "'[{\"kind\":\"rectangle\",\"start\":[-10,-10],\"end\":[10,10]}]'"
@@ -326,6 +384,7 @@ internal static class ToolRegistry
         return $"<{p.Name}>";
     }
 
+#if !OFFLINE_TESTS
     static RegistryCache BuildCache()
     {
         var methods = typeof(SwTools).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
@@ -396,8 +455,9 @@ internal static class ToolRegistry
         new("width", "--width", NormalizeKey("width"), typeof(int), "int", false, true, 1280, "输出图像宽度像素 256..2048（默认 1280）", []),
         new("height", "--height", NormalizeKey("height"), typeof(int), "int", false, true, 960, "输出图像高度像素 256..2048（默认 960）", [])
     ];
+#endif
 
-    static ParamDescriptor[] BuildMethodParameters(MethodInfo method, string legacyName)
+    internal static ParamDescriptor[] BuildMethodParameters(MethodInfo method, string legacyName)
     {
         var result = new List<ParamDescriptor>();
         foreach (var p in method.GetParameters())
@@ -488,8 +548,10 @@ internal static class ToolRegistry
         if (t == typeof(string)) return "string";
         if (t == typeof(bool)) return "bool";
         if (t == typeof(int)) return "int";
+        if (t == typeof(long)) return "long";
         if (t == typeof(double)) return "number";
         if (t == typeof(string[])) return "string[]";
+        if (t == typeof(string[][])) return "string[][]";
         if (t == typeof(int[])) return "int[]";
         if (t == typeof(double[])) return "number[]";
         if (t == typeof(double[][])) return "number[][]";

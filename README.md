@@ -8,11 +8,11 @@
 
 <p>
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D4?style=flat-square" alt="Windows x64" />
-  <img src="https://img.shields.io/badge/SOLIDWORKS-2025%20%7C%202026%20(Exp)-DA291C?style=flat-square" alt="SOLIDWORKS 2025 | 2026" />
+  <img src="https://img.shields.io/badge/SOLIDWORKS-2026%20(Baseline)%20%7C%202025%20(Legacy)-DA291C?style=flat-square" alt="SOLIDWORKS 2026 | 2025 Legacy" />
   <img src="https://img.shields.io/badge/.NET-10%20Desktop-512BD4?style=flat-square" alt=".NET 10 Desktop" />
-  <img src="https://img.shields.io/badge/Tools-70%20Commands%20%C2%B7%2010%20Groups-0F766E?style=flat-square" alt="70 Tools" />
-  <img src="https://img.shields.io/badge/COM%20Catalog-694%20Interfaces-1E293B?style=flat-square" alt="694 COM Interfaces" />
-  <img src="https://img.shields.io/badge/Verified-1%2C323%2F1%2C323%20Checks-16A34A?style=flat-square" alt="1,323 Verified Checks" />
+  <img src="https://img.shields.io/badge/Tools-89%20Commands%20%C2%B7%2010%20Groups-0F766E?style=flat-square" alt="89 Tools" />
+  <img src="https://img.shields.io/badge/COM%20Catalog-Local%20Interop%20%2B%20TLB-1E293B?style=flat-square" alt="Local COM catalog" />
+  <img src="https://img.shields.io/badge/v1.1.0%20Archive-1%2C323%2F1%2C323%20Checks-16A34A?style=flat-square" alt="v1.1.0 Historical Checks" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-B91C1C?style=flat-square" alt="MITNC-1.0 License" /></a>
 </p>
 
@@ -36,7 +36,7 @@
 
 ## 快速安装
 
-[v1.1.1](https://github.com/lyufeng000/Solidworks-MCP/releases/tag/v1.1.1) 适用于 Windows x64 和已授权的 SOLIDWORKS 2025。2026 尚未实机验收，请勿混用 2025 安装包。
+当前主线面向 Windows x64 和已授权的 **SOLIDWORKS 2026**（共 89 项工具）。SOLIDWORKS 2025 已弃用并归档于 [v1.1.1](https://github.com/lyufeng000/Solidworks-MCP/releases/tag/v1.1.1)，请勿混用 2025 与 2026 安装包。
 
 **只选一种方式。** 已装过 `sw` 的用户先运行 `sw doctor` 和 `sw skill status`。
 
@@ -84,7 +84,7 @@ irm https://raw.githubusercontent.com/lyufeng000/Solidworks-MCP/main/scripts/ins
 **源码安装**需要 .NET 10 SDK。在仓库根目录运行以下命令。
 
 ```powershell
-.\scripts\install-cli.ps1 -TargetYear 2025
+.\scripts\install-cli.ps1 -TargetYear 2026
 ```
 
 已有外部工具管理的 Skill 时，加 `-SkipSkillSync` 只装 CLI。使用本地 ZIP 时，参见[安装脚本说明](skills/solidworks/references/installation.md)。
@@ -118,11 +118,11 @@ sw skill status
 
 ## 架构演进
 
-当 CAD 工具扩展至 70 项时，传统 MCP 将全部 JSON Schema 常驻注入上下文并逐次工具往返，会带来显著的 Token 消耗与交互延迟。本项目采用 **CLI + Daemon + Skill** 分层架构解决这一瓶颈，同时保持对传统 MCP 客户端的完整兼容：
+当 CAD 工具扩展至 89 项时，传统 MCP 将全部 JSON Schema 常驻注入上下文并逐次工具往返，会带来显著的 Token 消耗与交互延迟。本项目采用 **CLI + Daemon + Skill** 分层架构解决这一瓶颈，同时保持对传统 MCP 客户端的完整兼容：
 
 | 对比维度 | 传统常驻 MCP Server | `sw` CLI + 热守护进程 + 渐进式 Skill |
 |---|---|---|
-| **上下文开销** | 启动即注入全部 70 份工具 Schema，持续占用窗口 | **零常驻开销**；通过 `sw --help` / `sw schema` / `sw search` 三层按需披露 |
+| **上下文开销** | 启动即注入全部 89 份工具 Schema，持续占用窗口 | **零常驻开销**；通过 `sw --help` / `sw schema` / `sw search` 三层按需披露 |
 | **建模吞吐** | 每步几何操作独立往返，反复触发 LLM 推理轮次 | 原生 `sw.exe` 直连热命名管道 Daemon；`sw batch` 单次提交多步流水线 |
 | **视图截图** | Base64 图像直出易撑爆模型上下文 | `sw view capture` 默认落盘 `%TEMP%\sw-captures\` PNG，stdout 仅返回精简 JSON |
 | **版本隔离** | 多版本 Interop 混用易在运行期崩溃 | 构建、启动、连接三阶段校验 9 个 Interop 主版本（`33` → 2025 / `34` → 2026） |
@@ -232,7 +232,7 @@ Get-Content -Raw .\plate.json | sw batch --stdin
 ### 3. 调用约定与退出码
 
 句柄仅在当前服务会话有效。重启后重新连接并读取句柄。截图只能写入新 PNG 文件。
-CLI 业务请求默认等待 600 秒，可用 `SW_CLI_TIMEOUT_SECONDS` 设置 1 到 86400 秒。
+CLI 业务请求默认等待 600 秒。Visualize 动画按每项 120 秒加每帧 180 秒估算等待时间，批处理累加各动画任务，最短 600 秒，最长 86400 秒。用 `SW_CLI_TIMEOUT_SECONDS` 明确设置 1 到 86400 秒时优先使用指定值。
 超时或断连时客户端不会自动重发。正在执行的 COM 操作仍可能完成，先核对文档状态。
 
 | 项目 | 约定说明 |
@@ -253,26 +253,54 @@ CLI 业务请求默认等待 600 秒，可用 `SW_CLI_TIMEOUT_SECONDS` 设置 1 
 | 命令组 | 工具数 | 领域与职责 |
 |---|---:|---|
 | `daemon` | — | 热命名管道守护进程管理：`status` / `start [--idle-minutes N]` / `stop` / `restart` / `serve` |
-| `doc` | 9 | 会话连接、多实例状态探针、文档新建 / 打开 / 激活 / 保存 / 导出 / 受控关闭 |
-| `sketch` | 8 | 二维草图开关、基础图元（支持 `--infer-relations`）、三次 B-spline、几何关系、驱动尺寸与完全定义 |
-| `feature` | 10 | 特征树查询、参考基准面、拉伸、旋转、圆角、倒角、一/二维阵列、扫描与放样 |
-| `asm` | 6 | 装配组件插入、位姿列表、变换矩阵、上下文实体映射、基础配合与全装配干涉检查 |
-| `view` | 4 | 落盘 PNG 截图（无 Base64 刷屏）、实体/面/边分页枚举、重建与精确体积包围盒核验、曲线偏差采样 |
-| `select` | 7 | 只读/写入选择集（快捷 `sw select`）、持久引用、`api-search/describe/invoke` 通用 COM 逃生舱与大数组分页 |
-| `inspect` | 12 | DFM、倒扣、对称、几何缺陷、壁厚、双零件对比、拔模、孔同轴、曲率、Design Checker、DimXpert、TolAnalyst |
-| `sim` | 14 | Simulation 有限元与高级算例、Motion 多体动力学、Flow 估算与受控参数同步、Plastics 估算与 PRC 读写、Costing、Sustainability |
+| `doc` | 14 | 会话与文档、插件、工程图和标注、事件与工具调用记录 |
+| `sketch` | 8 | 二维草图、三维点线、样条、几何关系、驱动尺寸和完全定义 |
+| `feature` | 12 | 三维特征、ScanTo3D 网格重建与 FeatureWorks 识别 |
+| `asm` | 8 | 组件定位、配合与干涉检查、Toolbox、Routing |
+| `view` | 5 | 视图、几何与精度核验、Visualize 渲染与动画 |
+| `select` | 7 | 选择集、持久引用与通用 COM 查询及调用 |
+| `inspect` | 15 | Inspection、DFMXpress、几何与工艺分析、DimXpert、TolAnalyst |
+| `sim` | 20 | Simulation、Motion、Flow、Plastics、CAM、Costing、Sustainability |
 | `batch` | — | 声明式多步批处理与 `$stepId.field` / `$prev.field` / `${stepId.field}` 动态插值 |
 
-> 底层 `ApiCatalog` 在 SW 2025 SP5 下接入主 API 及七大官方分析插件 Interop（`cosworks`、`swmotionstudy`、`gtswutilities`、`sldcostingapi`、`sustainability`、`dsgnchk`、`swdimxpert`），为通用 COM 逃生舱提供 **694 接口 / 10,835 方法 / 4,481 属性 / 1,409 枚举**元数据索引。
+### SW 2026 原生工作流
+
+先读[工程图、原生插件与事件](skills/solidworks/references/native-workflows.md)，再用 `sw schema <组> <命令>` 核对参数。本机插件、语言、许可、模型和版本影响可执行范围。工具数量只统计入口。
+
+- 工程图可创建剖视、局部视图及明细表，排版后添加技术要求和公差。DFMXpress、TolAnalyst 和 Plastics 使用独立的原厂工作流。
+- CAM 支持技术数据库查刀、文档刀库、毛坯、工序、原生差异仿真和离线后处理。NC 文件须人工复核，禁止直接上机。
+- Flow 可从模板建工程、按面配置边界与目标、控制网格、求解并读回场数据。另有独立的估算命令。
+- Routing、Toolbox、ScanTo3D、FeatureWorks 和 Visualize 的输入、确认条件和回读要求各不相同。旧版 Motion 诊断与现代 Motion 算例使用不同接口。
+
+简体中文前台工作流会操作目标窗口。运行时请保持桌面解锁，避免切换文档或操作鼠标。完整实机验收见[原生专项](docs/tools.md#原生专项验收)。
+
+### 查询本机接口与插件
+
+`sw doc capabilities` 列出本机加载的 Interop 库和可检索的原生类型库。除 9 个必需库外，还按安装情况索引 FeatureWorks、Toolbox、3D 打印、Browser、命令枚举、Document Manager、发布接口、Routing 和 Inspection。`sw doc addins` 列出注册项，连接后还能查看 Simulation 命令及 CAM 状态。注册记录不保证插件已加载或已取得许可。
+
+```powershell
+sw doc addins
+sw select api-search --library SWRoutingLib --query IRouteManager
+sw select api-search --library camworks --query "ICWApp5 GetVersion"
+```
+
+`metadataOnly=true` 的库仅供检索。其他库仍需正确的 COM 对象、签名和许可。详见[工具接口](docs/tools.md#插件和版本保护)。
+
+**SW 2026 SP5.2 注意事项**　加载 CAM 时，自动重开文件或新建装配可能导致 SW 退出。CLI 默认在空实例创建或打开首个文档前临时停用 CAM，通过同一会话关闭最后一个文档后恢复。保留 CAM 的交互式操作请先阅读上述保护说明。
 
 <details>
-<summary><strong>展开查看全部 44 项核心建模、装配、核验与通用 COM API 命令映射</strong></summary>
+<summary><strong>展开查看全部 54 项核心建模、装配、核验与通用 COM API 命令映射</strong></summary>
 
 <br />
 
 | 分组 | CLI 命令 | 兼容旧名 | 能力说明 |
 |---|---|---|---|
+| `doc` | `sw doc drawing` | `sw_drawing` | 工程图视图、剖视、局部放大、自动排版与尺寸 |
+| `doc` | `sw doc drawing-annotation` | `sw_drawing_annotation` | 明细表、技术要求与模型尺寸公差 |
+| `doc` | `sw doc events` | `sw_events` | 订阅或读取文档与应用事件 |
+| `doc` | `sw doc coverage` | `sw_coverage` | 查询当前服务的工具调用成功与失败统计 |
 | `doc` | `sw doc capabilities` | `sw_capabilities` | 查询能力规模、单位规范、目标版本兼容性与 Interop 加载统计 |
+| `doc` | `sw doc addins` | `sw_addins` | 查询或绑定插件、选择 Simulation 许可、读取 CAM 版本与控制临时停用 |
 | `doc` | `sw doc connect` | `sw_connect` | 按 ROT/Z-order 连接已有 SW（跳过空窗口）或按需启动新实例 |
 | `doc` | `sw doc status` | `sw_session_status` | 绕过 COM 队列只读查看 SW 进程列表（`allProcesses`）与弹窗状态 |
 | `doc` | `sw doc list` | `sw_documents` | 列出当前打开文档、活动状态、`activeSketch` 与 `selectionCount` |
@@ -289,6 +317,8 @@ CLI 业务请求默认等待 600 秒，可用 `SW_CLI_TIMEOUT_SECONDS` 设置 1 
 | `sketch` | `sw sketch dim-set` | `sw_dimension_set` | 修改已有驱动尺寸数值并触发重建（`mm` / `deg`） |
 | `sketch` | `sw sketch fully-define` | `sw_sketch_fully_define` | 自动补齐欠约束草图尺寸与可选几何关系 |
 | `sketch` | `sw sketch end` | `sw_sketch_end` | 退出草图编辑并返回草图特征句柄（`feature.ref`） |
+| `feature` | `sw feature recognize` | `sw_featureworks` | FeatureWorks 实体特征识别与几何核对 |
+| `feature` | `sw feature scan` | `sw_scanto3d` | ScanTo3D 网格导入、读取、自动重建与规则曲面拟合 |
 | `feature` | `sw feature list` | `sw_features` | 读回特征树、子特征、驱动尺寸（含 `localName`）与重建错误 |
 | `feature` | `sw feature plane` | `sw_reference_plane` | 相对基准面或平面面创建带偏置距离的参考基准面（`mm`） |
 | `feature` | `sw feature extrude` | `sw_extrude` | 创建拉伸凸台或拉伸切除（`mm`） |
@@ -299,12 +329,15 @@ CLI 业务请求默认等待 600 秒，可用 `SW_CLI_TIMEOUT_SECONDS` 设置 1 
 | `feature` | `sw feature circular-pattern` | `sw_circular_pattern` | 绕基准轴创建圆周特征阵列（`deg`） |
 | `feature` | `sw feature sweep` | `sw_sweep` | 创建扫描特征，支持 `native` / `analytic` / `polynomial` 扭转构造 |
 | `feature` | `sw feature loft` | `sw_loft` | 创建整体放样、逐段放样（`sectionwise`）或 `analytic` 解析构造 |
+| `asm` | `sw asm routing` | `sw_routing` | 管路、线束、连接点、导线自动布设和 PCF 导出 |
+| `asm` | `sw asm toolbox` | `sw_toolbox` | Toolbox 标准与规格查询、独立配置、识别安装孔及自动配合 |
 | `asm` | `sw asm add` | `sw_component_add` | 向装配体插入零件/子装配并按平移与固定选项定位（`mm`） |
 | `asm` | `sw asm list` | `sw_components` | 读取装配体组件列表、固定状态、真实约束状态与变换矩阵 |
 | `asm` | `sw asm transform` | `sw_component_transform` | 设置组件平移与旋转变换矩阵并读回验证（`mm`） |
 | `asm` | `sw asm entity` | `sw_component_entity` | 将源零件几何实体映射至装配体对应组件实例上下文句柄 |
 | `asm` | `sw asm mate` | `sw_mate_add` | 添加重合/同心（含锁转）/垂直/平行/相切/距离（含反转）/角度配合 |
 | `asm` | `sw asm interference` | `sw_interference` | 核对当前配置、组件清单、干涉体积（`mm³`）、解析完整性及指定实例间隙 |
+| `view` | `sw view visualize` | `sw_visualize` | 编辑 Visualize 外观/场景/灯光/相机，导出工程、图像和动画 |
 | `view` | `sw view capture` | `sw_view_capture` | 捕获标准视角/等轴测视图并落盘 PNG，stdout 仅输出精简 JSON |
 | `view` | `sw view geometry` | `sw_geometry` | 分页枚举零件实体、面或边线，读取面积、法向与拓扑信息 |
 | `view` | `sw view validate` | `sw_validate` | 重建、草图分类、配置与单位、体积估计、整体极值包围盒，可按目标核对关键尺寸和孔位 |
@@ -320,12 +353,15 @@ CLI 业务请求默认等待 600 秒，可用 `SW_CLI_TIMEOUT_SECONDS` 设置 1 
 </details>
 
 <details>
-<summary><strong>展开查看全部 26 项工艺检查、公差链、仿真与工程核算命令映射</strong></summary>
+<summary><strong>展开查看全部 35 项工艺检查、公差链、仿真与工程核算命令映射</strong></summary>
 
 <br />
 
 | 分组 | CLI 命令 | 兼容旧名 | 核心能力与引擎 |
 |---|---|---|---|
+| `inspect` | `sw inspect inspection` | `sw_inspection_project` | 创建 Inspection 项目、提取特征并生成气泡 |
+| `inspect` | `sw inspect dfmxpress` | `sw_dfmxpress` | 运行 DFMXpress 原生规则，读取通过项、失败项和实例 |
+| `inspect` | `sw inspect tol-study` | `sw_tolanalyst_study` | 创建并求解原生 TolAnalyst 研究，读取间隙与贡献率 |
 | `inspect` | `sw inspect dfm` | `sw_dfm_check` | 工艺筛查（`cnc` / `injection_mold` / `sheet_metal` / `fdm`），`all` 只汇总跨工艺风险 |
 | `inspect` | `sw inspect undercut` | `sw_undercut_check` | 双向 `RayIntersections` 射线定量检测倒扣与 6 向候选开模方向评估 |
 | `inspect` | `sw inspect symmetry` | `sw_symmetry_check` | 平面镜像重合体积对比与旋转对称检查（临时副本零污染释放） |
@@ -338,6 +374,12 @@ CLI 业务请求默认等待 600 秒，可用 `SW_CLI_TIMEOUT_SECONDS` 设置 1 
 | `inspect` | `sw inspect design-checker` | `sw_design_checker` | 核查单位/草图/特征/属性/工程图并导出报告（`dsgnchk` / `native_standards`） |
 | `inspect` | `sw inspect dimxpert` | `sw_dimxpert` | DimXpert `inspect` / `auto_scheme` 自动尺寸方案、基准与形位公差标注 |
 | `inspect` | `sw inspect tolanalyst` | `sw_tolanalyst` | 1D/3D 公差叠加，区分合成偏差与上界、分布模型及良率估计 |
+| `sim` | `sw sim cam` | `sw_cam` | 查 CAM 技术数据库、换刀、设置毛坯和工序、仿真过切与未切、离线后处理 |
+| `sim` | `sw sim flow-feature` | `sw_flow_feature` | 按面句柄添加 Flow 边界、局部网格和面目标 |
+| `sim` | `sw sim flow-results` | `sw_flow_results` | 读取 FLD 场量与目标历史、核对判据，提取测点和规则网格 |
+| `sim` | `sw sim flow-project` | `sw_flow_project` | 用模板创建或克隆 Flow 工程，调整网格、边界和计算域 |
+| `sim` | `sw sim motion-legacy` | `sw_motion_legacy` | 读取旧版 Motion 运行对象、活动装配体和机构状态 |
+| `sim` | `sw sim plastics-study` | `sw_plastics_study` | 原生 Plastics 算例、冷却水路、网格、分阶段求解与结果回读 |
 | `sim` | `sw sim fea` | `sw_simulation` | 读取 Simulation 算例列表、网格统计、材料、约束/载荷、云图与句柄 |
 | `sim` | `sw sim fea-setup` | `sw_simulation_setup` | 创建/激活/删除静力、模态、屈曲、热算例并配置材料与边界 |
 | `sim` | `sw sim fea-run` | `sw_simulation_run` | 划分网格（`solid`/`shell`/`beam`/`mixed`）并执行 FEA 求解 |
@@ -361,7 +403,7 @@ CLI 业务请求默认等待 600 秒，可用 `SW_CLI_TIMEOUT_SECONDS` 设置 1 
 
 [solidworks Skill](skills/solidworks/SKILL.md) 负责指导 Agent，实际建模由本机 `sw` 执行。
 
-- 用 `npx skills` 安装的 Skill，按[检查和更新](#检查和更新)维护。
+- 用 `npx skills` 安装的 Skill，按[更新与更多方式](#更新与更多方式)维护。
 - 用 `sw` 安装的 Skill，运行 `sw skill sync --target auto` 同步未修改的受管副本。
 - 需要指定宿主或处理旧副本，见[安装与迁移指南](docs/modeling-skill.md)。
 
@@ -374,7 +416,8 @@ CLI 业务请求默认等待 600 秒，可用 `SW_CLI_TIMEOUT_SECONDS` 设置 1 
 | [references/3d-print.md](skills/solidworks/references/3d-print.md) | FDM 成形方向、用户提供的打印尺寸、壁厚与悬垂、配合试片和交付 |
 | [references/parts-and-batch.md](skills/solidworks/references/parts-and-batch.md) | 机械零件、草图样条、解析导引/扭转、`sw batch` 实战与精密验收阈值 |
 | [references/assemblies.md](skills/solidworks/references/assemblies.md) | 装配插入、组件上下文映射、配合自由度、变换矩阵与完整干涉检查 |
-| [references/analysis-and-sim.md](skills/solidworks/references/analysis-and-sim.md) | `inspect`（12 项）与 `sim`（14 项）分析仿真命令速查、双引擎与估算/原生边界 |
+| [references/native-workflows.md](skills/solidworks/references/native-workflows.md) | 工程图与插件的输入、执行顺序、实机复核和限制 |
+| [references/analysis-and-sim.md](skills/solidworks/references/analysis-and-sim.md) | `inspect`（15 项）与 `sim`（20 项）分析仿真命令速查、双引擎与估算/原生边界 |
 | [references/api-escape-hatch.md](skills/solidworks/references/api-escape-hatch.md) | 只读选集、持久引用、底层 COM `api-search/describe/invoke`、SI 单位陷阱与弹窗恢复 |
 
 ---
@@ -387,10 +430,10 @@ CLI 业务请求默认等待 600 秒，可用 `SW_CLI_TIMEOUT_SECONDS` 设置 1 
 
 | 目标版本 | Interop 主版本 | ProgID 后缀 | 状态 |
 |---|:---:|:---:|---|
-| **SOLIDWORKS 2025** | `33` | `.33` | **基线支持**（SW Premium 2025 SP5.0 `33.5.0.53` 全量 14 套件实机通过） |
-| **SOLIDWORKS 2026** | `34` | `.34` | **实验支持**（同源码分版本构建与 Interop 强校验，须在目标机独立复验） |
+| **SOLIDWORKS 2026** | `34` | `.34` | **当前主线基线**（89 项工具与原生工作流面向 SW 2026 构建；完整实机回归状态见 [docs/verification.md](docs/verification.md)） |
+| **SOLIDWORKS 2025** | `33` | `.33` | **已弃用 / 历史归档**（`v1.1.1` 为最终 SW 2025 归档版，曾在 SW 2025 SP5.0 完成 70 工具 14 套件实机验收） |
 
-### v1.1.0 实测结果
+### v1.1.0 历史实测结果
 
 在 SOLIDWORKS 2025 SP5 上，14 套测试的 **1,323** 项断言全部通过，覆盖 **70/70** 个工具，共调用 11,326 次。跌落仿真期间 SOLIDWORKS 曾退出，换用空白实例后，分析插件套件 57 项全部通过。
 
@@ -434,7 +477,7 @@ python tests/cli_e2e.py
 
 | 分类 | 文档 | 内容简介 |
 |---|---|---|
-| **架构与工具** | [docs/architecture.md](docs/architecture.md) · [docs/tools.md](docs/tools.md) | STA COM 调度、句柄生命周期、数据流与 70 项工具详细定义 |
+| **架构与工具** | [docs/architecture.md](docs/architecture.md) · [docs/tools.md](docs/tools.md) | STA COM 调度、句柄生命周期、数据流与 89 项工具详细定义 |
 | **工程验收** | [docs/engineering.md](docs/engineering.md) | 配置与尺寸目标、孔位、装配间隙、工艺筛查、公差链与批处理条件 |
 | **兼容与验证** | [docs/compatibility.md](docs/compatibility.md) · [docs/verification.md](docs/verification.md) · [docs/production-readiness.md](docs/production-readiness.md) | SW 2025/2026 分版本策略、完整实机证据与正式准入范围 |
 | **高级建模与精度** | [docs/precision.md](docs/precision.md) · [docs/guided-modeling.md](docs/guided-modeling.md) · [docs/freeform-modeling.md](docs/freeform-modeling.md) | 细分积分、解析导引、三次样条与受控扭转的算法边界 |
@@ -449,7 +492,7 @@ Solidworks-MCP/
 │   ├── SolidworksMcp/        # C# 薄 CLI（含 doctor/skill）、热命名管道 Daemon、批处理引擎、SW 2025/2026 兼容层与 COM 调度
 │   └── SwLauncher/           # ~27 KB 零外部依赖原生 Win32 启动器源码（sw_launcher.c）
 ├── skills/
-│   └── solidworks/           # 渐进式披露 Agent Skill 源码（SKILL.md + 5 份按需参考文档）
+│   └── solidworks/           # 渐进式披露 Agent Skill 源码（SKILL.md + 7 份按需参考文档）
 ├── scripts/
 │   ├── install-cli.ps1       # 源码一键构建、部署统一应用目录、注册 sw.exe 并多宿主同步 Skill
 │   ├── install-remote.ps1    # GitHub Releases 一键在线 / 离线安装器（自动探测年份与 .NET 10，校验 SHA-256）
@@ -457,10 +500,10 @@ Solidworks-MCP/
 │   ├── build.ps1             # 按目标年份（2025/2026）与锁定依赖编译至 artifacts/server/
 │   ├── build-launcher.ps1    # 编译并校验 x64 原生 sw.exe 启动器
 │   ├── verify.ps1            # 顺序执行真实实机多套件回归测试
-│   └── audit-release.py      # 发布审计脚本（校验二进制、源码、实测产物与文档链接）
+│   └── audit-release.py      # 发布审计脚本（校验服务端/启动器二进制、源码、实测产物与文档链接/#anchor）
 ├── deployment/               # 独立分发目录导出脚本与面向终端用户的双击安装/卸载器
 ├── docs/                     # 架构、兼容性、工具规范、精度边界、实机证据与故障排除文档
-├── tests/                    # Offline 离线单测、cli_e2e.py 端到端测试及 14 套实机回归套件
+├── tests/                    # Offline 离线单测、cli_e2e.py 端到端测试、常规回归与原生专项
 └── startup-optimization/     # SOLIDWORKS 主程序冷启动提速实验与原始数据（独立资料）
 ```
 

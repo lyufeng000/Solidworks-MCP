@@ -87,7 +87,6 @@ public sealed partial class SwWorker
         string swDir = SustainabilityUtil.ResolveSwInstallDir();
         int swMajor = typeof(ISldWorks).Assembly.GetName().Version!.Major;
         int swYear = swMajor + 1992;
-        SustainabilityUtil.EnsureNonInteractiveRegistryPrefs(swYear);
         var envProbe = SustainabilityUtil.ProbeEnvironment(swDir, swYear);
 
         string currentLang = "";
@@ -133,24 +132,8 @@ public sealed partial class SwWorker
             int? loadAddInCode = null;
             if (swConnected && envProbe.SldGreenInstalled)
             {
-                SustainabilityUtil.EnsureNonInteractiveRegistryPrefs(swYear);
                 var existingSwg = GetSwgAppObject(swMajor);
-                if (existingSwg == null)
-                {
-                    try
-                    {
-                        int rc = App.LoadAddIn(envProbe.SldGreenDllPath);
-                        loadAddInCode = rc;
-                        addInLoadedInSession = rc is 0 or 2;
-                        SustainabilityUtil.PumpMessages(80);
-                        existingSwg = GetSwgAppObject(swMajor);
-                    }
-                    catch { }
-                }
-                else
-                {
-                    addInLoadedInSession = true;
-                }
+                addInLoadedInSession = existingSwg != null;
                 swgAppAvailable = existingSwg != null;
             }
 
@@ -215,7 +198,7 @@ public sealed partial class SwWorker
             document = Ref(activeFallback);
         }
 
-        var doc = Document(document, active: true);
+        var doc = Document(document, active: act == "analyze");
         int docType = doc.GetType();
         Need(docType is (int)swDocumentTypes_e.swDocPART or (int)swDocumentTypes_e.swDocASSEMBLY,
             "Sustainability 仅支持零件（part）和装配体（assembly），不支持工程图。");
@@ -226,7 +209,7 @@ public sealed partial class SwWorker
         {
             string? explicitLib = string.IsNullOrWhiteSpace(materialLibrary) ? null : Absolute(materialLibrary!);
             resolvedMat = SustainabilityUtil.ResolveMaterial(swDir, currentLang, explicitLib, materialName!, materialClass);
-            if (isPart && doc is IPartDoc partDocForSet)
+            if (act == "analyze" && isPart && doc is IPartDoc partDocForSet)
             {
                 SustainabilityUtil.ApplyPartMaterialOnModel(partDocForSet, doc, resolvedMat);
             }
@@ -258,6 +241,64 @@ public sealed partial class SwWorker
             EnsureSustainabilityInterop();
 
         bool tryFullAddIn = interopLoaded && envProbe.SldGreenInstalled;
+
+        if (act == "status")
+        {
+            object? existingSwg = envProbe.SldGreenInstalled ? GetSwgAppObject(swMajor) : null;
+            if (tryFullAddIn)
+            {
+                var statusAddInResult = TryReadSustainabilityStatusReadOnly(
+                    doc,
+                    document,
+                    act,
+                    existingSwg,
+                    isPart,
+                    envProbe,
+                    interopLoaded,
+                    resolvedMat,
+                    massKg,
+                    surfaceAreaMm2,
+                    partAppliedMaterial,
+                    partAppliedLibrary);
+                if (statusAddInResult != null)
+                    return statusAddInResult;
+            }
+
+            string statusDiag = !interopLoaded
+                ? "未加载 SolidWorks.Interop.sustainability.dll 接口库。"
+                : !envProbe.EnvironmentReady
+                    ? envProbe.Diagnostic
+                    : existingSwg == null
+                        ? "SOLIDWORKS Sustainability 插件尚未加载（status 严格只读，不自动加载插件、不写入注册表、不修改零件材料）。"
+                        : "Sustainability 插件已加载，但当前文档尚未绑定活动环境评估接口（status 严格只读，未触发 UI 唤醒）。";
+
+            return new
+            {
+                engine = "lca_native",
+                document,
+                title = doc.GetTitle() ?? "",
+                documentType = isPart ? "part" : "assembly",
+                action = act,
+                interopLoaded,
+                ready = false,
+                nativeEngineReady = true,
+                sustainabilityAppAvailable = false,
+                environmentalImpactAvailable = false,
+                swgAppAvailable = existingSwg != null,
+                environment = SustainabilityUtil.FormatProbePayload(envProbe, interopLoaded),
+                wakeTrace = new[] { "ReadOnlyStatus" },
+                material = new
+                {
+                    partMaterial = partAppliedMaterial,
+                    library = partAppliedLibrary,
+                    hasEnvironmentalData = resolvedMat?.HasEnvironmentalData,
+                    massKg
+                },
+                surfaceAreaMm2,
+                diagnostic = statusDiag
+            };
+        }
+
         object? swgAppFallback = null;
         var wakeTrace = new List<string>();
         string? addInDiagReason = null;
@@ -302,35 +343,6 @@ public sealed partial class SwWorker
 
         string diagReason = addInDiagReason ?? envProbe.Diagnostic;
 
-        if (act == "status")
-        {
-            return new
-            {
-                engine = "lca_native",
-                document,
-                title = doc.GetTitle() ?? "",
-                documentType = isPart ? "part" : "assembly",
-                action = act,
-                interopLoaded,
-                ready = false,
-                nativeEngineReady = true,
-                sustainabilityAppAvailable = false,
-                environmentalImpactAvailable = false,
-                swgAppAvailable = swgAppFallback != null,
-                environment = SustainabilityUtil.FormatProbePayload(envProbe, interopLoaded),
-                wakeTrace,
-                material = new
-                {
-                    partMaterial = partAppliedMaterial,
-                    library = partAppliedLibrary,
-                    hasEnvironmentalData = resolvedMat?.HasEnvironmentalData,
-                    massKg
-                },
-                surfaceAreaMm2,
-                diagnostic = diagReason
-            };
-        }
-
         if (requireAddIn)
             throw new InvalidOperationException(diagReason);
 
@@ -358,6 +370,61 @@ public sealed partial class SwWorker
             diagReason,
             Absolute);
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    object? TryReadSustainabilityStatusReadOnly(
+        IModelDoc2 doc,
+        string document,
+        string act,
+        object? swgApp,
+        bool isPart,
+        SustainabilityUtil.EnvironmentProbe envProbe,
+        bool interopLoaded,
+        SustainabilityUtil.ResolvedSldMaterial? resolvedMat,
+        double? massKg,
+        double? surfaceAreaMm2,
+        string partAppliedMaterial,
+        string partAppliedLibrary)
+    {
+        var (sustain, envImpact) = TryResolveLiveSustainability(doc, swgApp);
+        if (sustain == null || envImpact == null)
+            return null;
+
+        return new
+        {
+            engine = "sustainability_addin",
+            document,
+            title = doc.GetTitle() ?? "",
+            documentType = isPart ? "part" : "assembly",
+            action = act,
+            interopLoaded,
+            ready = true,
+            nativeEngineReady = true,
+            sustainabilityAppAvailable = true,
+            environmentalImpactAvailable = true,
+            swgAppAvailable = swgApp != null,
+            sustainabilityApp = Pack(sustain, document),
+            environmentalImpactHandle = Pack(envImpact, document),
+            environment = SustainabilityUtil.FormatProbePayload(envProbe, interopLoaded),
+            wakeTrace = new[] { "ReadOnlyStatus" },
+            material = new
+            {
+                partMaterial = partAppliedMaterial,
+                library = partAppliedLibrary,
+                hasEnvironmentalData = resolvedMat?.HasEnvironmentalData,
+                massKg
+            },
+            surfaceAreaMm2,
+            diagnostic = "SOLIDWORKS Sustainability 接口已就绪。"
+        };
+    }
+
+    const string FallbackSustainability2026Clsid = "{D6A25270-A29D-492D-B603-A94540871473}";
+
+    static string ResolveSustainabilityClsid(int swMajor) =>
+        SwCompatibility.RegisteredClass($"sldgreen.swgApp.{swMajor}")?.ToUpperInvariant()
+        ?? SwCompatibility.RegisteredClass("sldgreen.swgApp")?.ToUpperInvariant()
+        ?? FallbackSustainability2026Clsid;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     object? TryRunSustainabilityAddIn(
@@ -511,7 +578,7 @@ public sealed partial class SwWorker
 
         if (swgApp == null)
         {
-            int loadErr = App.LoadAddIn(greenDll);
+            int loadErr = LoadOptionalAddIn(ResolveSustainabilityClsid(swMajor), greenDll);
             trace.Add($"LoadAddIn(swGreenU)={loadErr}");
             SustainabilityUtil.PumpMessages(100);
             SustainabilityUtil.DismissSustainabilitySplash(swPid);
@@ -626,17 +693,23 @@ public sealed partial class SwWorker
 
     object? GetSwgAppObject(int swMajor)
     {
-        string[] ids =
-        [
-            $"sldgreen.swgApp.{swMajor}",
+        string versionedProgId = $"sldgreen.swgApp.{swMajor}";
+        string? versionedClsid = SwCompatibility.RegisteredClass(versionedProgId)?.ToUpperInvariant();
+        string? unversionedClsid = SwCompatibility.RegisteredClass("sldgreen.swgApp")?.ToUpperInvariant();
+        var ids = new[]
+        {
+            versionedProgId,
+            versionedClsid,
             "sldgreen.swgApp",
-            "{7842FAC4-CE5B-42FD-91B8-2F787F035E24}"
-        ];
+            unversionedClsid
+        }
+            .Where(static id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
         foreach (var id in ids)
         {
             try
             {
-                var obj = App.GetAddInObject(id);
+                var obj = App.GetAddInObject(id!);
                 if (obj != null) return obj;
             }
             catch { }
@@ -1105,7 +1178,9 @@ internal static class SustainabilityUtil
         bool ProcessDataInstalled,
         string ProcessDataPath,
         bool ExtrasSldmatInstalled,
+        string ExtrasSldmatPath,
         bool SwgAppComRegistered,
+        string? SwgAppClsid,
         bool GabiComRegistered,
         bool EnvironmentReady,
         string Diagnostic);
@@ -1161,6 +1236,32 @@ internal static class SustainabilityUtil
         ("none", "None", "无", "")
     ];
 
+    internal static (bool Exists, string Path) ResolveSustainabilityDataFile(
+        string swDir,
+        int swYear,
+        string fileName,
+        params string[] extraFallbacks)
+    {
+        string primary = Path.GetFullPath(Path.Combine(swDir, "data", "resources", "swgreen", fileName));
+        if (File.Exists(primary)) return (true, primary);
+
+        string commonAppData = System.Environment.GetFolderPath(System.Environment.SpecialFolder.CommonApplicationData);
+        if (!string.IsNullOrWhiteSpace(commonAppData))
+        {
+            string legacy = Path.GetFullPath(Path.Combine(commonAppData, "SOLIDWORKS", $"SOLIDWORKS {swYear}", "Sustainability", fileName));
+            if (File.Exists(legacy)) return (true, legacy);
+        }
+
+        foreach (var extra in extraFallbacks)
+        {
+            if (string.IsNullOrWhiteSpace(extra)) continue;
+            string full = Path.GetFullPath(extra);
+            if (File.Exists(full)) return (true, full);
+        }
+
+        return (false, primary);
+    }
+
     internal static EnvironmentProbe ProbeEnvironment(string swDir, int swYear)
     {
         string greenDll = Path.Combine(swDir, "swGreenU.dll");
@@ -1168,24 +1269,43 @@ internal static class SustainabilityUtil
         string greenMatDll = Path.Combine(swDir, "swGreenMatU.dll");
         string gabiExe = Path.Combine(swDir, "gabiswengine.exe");
         string gabiGbm = Path.Combine(swDir, "gabiswengine.gbm");
-        string progDataDir = Path.Combine(@"C:\ProgramData\SOLIDWORKS", $"SOLIDWORKS {swYear}", "Sustainability");
-        string procDat = Path.Combine(progDataDir, "materials process.dat");
-        string extrasSldmat = Path.Combine(progDataDir, "Sustainability Extras.sldmat");
+        var (hasProcDat, procDat) = ResolveSustainabilityDataFile(swDir, swYear, "materials process.dat");
+        var (hasExtras, extrasSldmat) = ResolveSustainabilityDataFile(
+            swDir,
+            swYear,
+            "Sustainability Extras.sldmat",
+            Path.Combine(swDir, "lang", "english", "sldmaterials", "sustainability extras.sldmat"));
 
         bool hasGreen = File.Exists(greenDll);
         bool hasTp = File.Exists(greenTpDll);
         bool hasMat = File.Exists(greenMatDll);
         bool hasGabiExe = File.Exists(gabiExe);
         bool hasGabiGbm = File.Exists(gabiGbm);
-        bool hasProcDat = File.Exists(procDat);
-        bool hasExtras = File.Exists(extrasSldmat);
 
+        int swMajor = swYear - 1992;
         bool swgCom = false;
+        string? swgAppClsid = null;
         bool gabiCom = false;
         try
         {
-            using var k1 = Registry.ClassesRoot.OpenSubKey(@"CLSID\{7842FAC4-CE5B-42FD-91B8-2F787F035E24}\InprocServer32");
-            swgCom = k1 != null;
+            foreach (var progId in new[] { $"sldgreen.swgApp.{swMajor}", "sldgreen.swgApp" })
+            {
+                var clsid = SwCompatibility.RegisteredClass(progId)?.ToUpperInvariant();
+                if (string.IsNullOrWhiteSpace(clsid)) continue;
+                using var k1 = Registry.ClassesRoot.OpenSubKey($@"CLSID\{clsid}\InprocServer32");
+                var rawServer = (k1?.GetValue("") as string)?.Trim().Trim('"');
+                if (string.IsNullOrWhiteSpace(rawServer)) continue;
+                string expanded = System.Environment.ExpandEnvironmentVariables(rawServer);
+                string resolved = Path.IsPathRooted(expanded)
+                    ? Path.GetFullPath(expanded)
+                    : Path.GetFullPath(Path.Combine(swDir, expanded));
+                if (File.Exists(resolved))
+                {
+                    swgCom = true;
+                    swgAppClsid = clsid;
+                    break;
+                }
+            }
         }
         catch { }
         try
@@ -1223,7 +1343,9 @@ internal static class SustainabilityUtil
             hasProcDat,
             procDat,
             hasExtras,
+            extrasSldmat,
             swgCom,
+            swgAppClsid,
             gabiCom,
             ready,
             diag);
@@ -1247,7 +1369,9 @@ internal static class SustainabilityUtil
         processDataInstalled = p.ProcessDataInstalled,
         processDataPath = p.ProcessDataPath,
         extrasSldmatInstalled = p.ExtrasSldmatInstalled,
+        extrasSldmatPath = p.ExtrasSldmatPath,
         swgAppComRegistered = p.SwgAppComRegistered,
+        swgAppClsid = p.SwgAppClsid,
         gabiComRegistered = p.GabiComRegistered
     };
 
@@ -1518,9 +1642,9 @@ internal static class SustainabilityUtil
         }
 
         int swYear = typeof(ISldWorks).Assembly.GetName().Version!.Major + 1992;
-        string progDataExtras = Path.Combine(@"C:\ProgramData\SOLIDWORKS", $"SOLIDWORKS {swYear}", "Sustainability", "Sustainability Extras.sldmat");
-        if (File.Exists(progDataExtras))
-            candidates.Add(("english", progDataExtras));
+        var (extrasExists, extrasPath) = ResolveSustainabilityDataFile(swDir, swYear, "Sustainability Extras.sldmat");
+        if (extrasExists && !candidates.Any(c => string.Equals(c.path, extrasPath, StringComparison.OrdinalIgnoreCase)))
+            candidates.Add(("english", extrasPath));
 
         foreach (var (lang, file) in candidates)
         {
@@ -1633,7 +1757,7 @@ internal static class SustainabilityUtil
     {
         try
         {
-            var xdoc = XDocument.Load(path);
+            var xdoc = SafeXml.LoadFile(path);
             var entries = new List<(string ClassName, string MatName, string? MatId, bool HasEnvData, double? DensityKgM3)>();
             foreach (var cls in xdoc.Descendants("classification"))
             {
@@ -1675,7 +1799,7 @@ internal static class SustainabilityUtil
     {
         try
         {
-            var xdoc = XDocument.Load(path);
+            var xdoc = SafeXml.LoadFile(path);
             foreach (var cls in xdoc.Descendants("classification"))
             {
                 string clsName = cls.Attribute("name")?.Value ?? "";
@@ -2367,9 +2491,21 @@ internal static class SustainabilityNativeLcaEngine
                 || filterSet.Contains(baseCompName)
                 || filterSet.Contains(stemCompName));
 
+            string refCfg = "";
+            try { refCfg = cp.ReferencedConfiguration ?? ""; } catch { }
+
             string appliedMat = "";
             string appliedLib = "";
-            try { appliedMat = cpPart.GetMaterialPropertyName2("", out appliedLib) ?? ""; } catch { }
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(refCfg))
+                    appliedMat = cpPart.GetMaterialPropertyName2(refCfg, out appliedLib) ?? "";
+            }
+            catch { }
+            if (string.IsNullOrWhiteSpace(appliedMat))
+            {
+                try { appliedMat = cpPart.GetMaterialPropertyName2("", out appliedLib) ?? ""; } catch { }
+            }
 
             bool hasAssigned = !string.IsNullOrWhiteSpace(appliedMat);
             if (!hasAssigned && !matchesOverride)
@@ -2387,18 +2523,58 @@ internal static class SustainabilityNativeLcaEngine
             double volMm3 = 0.0;
             double areaMm2 = 0.0;
             double massKg = 0.0;
+            bool readFromComponentBodies = false;
             try
             {
-                if (cpDoc is IModelDoc2 cpModel && cpModel.Extension.CreateMassProperty2() is IMassProperty2 mp)
+                var compBodies = SwWorker.Items(cp.GetBodies2((int)swBodyType_e.swSolidBody)).OfType<IBody2>().ToArray();
+                if (compBodies.Length == 0)
+                    compBodies = SwWorker.Items(cp.GetBodies3((int)swBodyType_e.swSolidBody, out _)).OfType<IBody2>().ToArray();
+                if (compBodies.Length > 0)
                 {
-                    massKg = mp.Mass;
-                    volMm3 = mp.Volume * 1e9;
-                    areaMm2 = mp.SurfaceArea * 1e6;
+                    foreach (var body in compBodies)
+                    {
+                        if (body.GetMassProperties(1.0) is double[] bmp && bmp.Length >= 5 && double.IsFinite(bmp[3]) && bmp[3] > 0)
+                        {
+                            volMm3 += bmp[3] * 1e9;
+                            areaMm2 += Math.Max(0.0, bmp[4]) * 1e6;
+                            readFromComponentBodies = true;
+                        }
+                    }
                 }
             }
             catch { }
 
-            if (resolved?.DensityKgM3 is > 0 && volMm3 > 0 && (!hasAssigned || matchesOverride))
+            if (!readFromComponentBodies)
+            {
+                try
+                {
+                    if (cpDoc is IModelDoc2 cpModel && cpModel.Extension.CreateMassProperty2() is IMassProperty2 mp)
+                    {
+                        massKg = mp.Mass;
+                        volMm3 = mp.Volume * 1e9;
+                        areaMm2 = mp.SurfaceArea * 1e6;
+                    }
+                }
+                catch { }
+            }
+            else if (cpDoc is IModelDoc2 cpModel)
+            {
+                // 若底层零件当前活动配置与组件引用配置一致且未覆盖材料，可优先复用模型真实质量属性
+                string activePartCfg = "";
+                try { activePartCfg = cpModel.ConfigurationManager?.ActiveConfiguration?.Name ?? ""; } catch { }
+                if (!matchesOverride && hasAssigned
+                    && (string.IsNullOrWhiteSpace(refCfg) || string.Equals(activePartCfg, refCfg, StringComparison.OrdinalIgnoreCase)))
+                {
+                    try
+                    {
+                        if (cpModel.Extension.CreateMassProperty2() is IMassProperty2 mp && mp.Mass > 0)
+                            massKg = mp.Mass;
+                    }
+                    catch { }
+                }
+            }
+
+            if (resolved?.DensityKgM3 is > 0 && volMm3 > 0 && (readFromComponentBodies && massKg <= 0 || !hasAssigned || matchesOverride))
             {
                 massKg = volMm3 * 1e-9 * resolved.DensityKgM3.Value;
             }
@@ -2736,38 +2912,8 @@ internal static class SustainabilityNativeLcaEngine
 
     static EmbodiedFactors ResolveEmbodiedFactors(string matName, string matClass)
     {
-        string text = $"{matClass} {matName}".ToLowerInvariant();
-        if (text.Contains("stainless") || text.Contains("aisi 3") || text.Contains("304") || text.Contains("316") || text.Contains("不锈钢"))
-            return MaterialFamilies["steel_stainless"];
-        if (text.Contains("iron") || text.Contains("铸铁"))
-            return MaterialFamilies["iron"];
-        if (text.Contains("steel") || text.Contains("aisi") || text.Contains("1020") || text.Contains("1045") || text.Contains("钢"))
-            return MaterialFamilies["steel_carbon"];
-        if (text.Contains("alumin") || text.Contains("alloy") && !text.Contains("titanium") && !text.Contains("magnesium") || text.Contains("铝"))
-            return MaterialFamilies["aluminum"];
-        if (text.Contains("copper") || text.Contains("brass") || text.Contains("bronze") || text.Contains("铜"))
-            return MaterialFamilies["copper"];
-        if (text.Contains("titanium") || text.Contains("ti-") || text.Contains("ti6") || text.Contains("钛"))
-            return MaterialFamilies["titanium"];
-        if (text.Contains("magnesium") || text.Contains("镁"))
-            return MaterialFamilies["magnesium"];
-        if (text.Contains("zinc") || text.Contains("锌"))
-            return MaterialFamilies["zinc"];
-        if (text.Contains("abs"))
-            return MaterialFamilies["abs"];
-        if (text.Contains("nylon") || text.Contains("pa6") || text.Contains("polyamide") || text.Contains("尼龙"))
-            return MaterialFamilies["nylon"];
-        if (text.Contains("polypropylene") || text.Contains("polyethylene") || text.Contains("hdpe") || text.Contains("ldpe") || text.Contains("pp") || text.Contains("pe"))
-            return MaterialFamilies["polyolefin"];
-        if (text.Contains("rubber") || text.Contains("silicone") || text.Contains("elastomer") || text.Contains("tpu") || text.Contains("橡胶"))
-            return MaterialFamilies["elastomer"];
-        if (text.Contains("plastic") || text.Contains("polycarbonate") || text.Contains("acetal") || text.Contains("pom") || text.Contains("pet") || text.Contains("peek") || text.Contains("塑料") || text.Contains("聚合物"))
-            return MaterialFamilies["eng_plastic"];
-        if (text.Contains("glass") || text.Contains("ceramic") || text.Contains("玻璃") || text.Contains("陶瓷"))
-            return MaterialFamilies["glass"];
-        if (text.Contains("wood") || text.Contains("oak") || text.Contains("pine") || text.Contains("木"))
-            return MaterialFamilies["wood"];
-        return MaterialFamilies["steel_carbon"];
+        string key = MaterialClassification.ClassifySustainabilityFamily(matName, matClass);
+        return MaterialFamilies.TryGetValue(key, out var fam) ? fam : MaterialFamilies["steel_carbon"];
     }
 
     static MaterialProcessInventory? FindMaterialInventory(Dictionary<string, MaterialProcessInventory> dict, string engName, string rawName)
@@ -2791,7 +2937,7 @@ internal static class SustainabilityNativeLcaEngine
             var map = new Dictionary<string, MaterialProcessInventory>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                var doc = XDocument.Load(path);
+                var doc = SafeXml.LoadFile(path);
                 foreach (var g in doc.Descendants("Grouping"))
                 {
                     string? matAlias = g.Attribute("Alias")?.Value;
@@ -2911,7 +3057,7 @@ internal static class SustainabilityNativeLcaEngine
             };
             File.WriteAllText(absPath, JsonSerializer.Serialize(obj, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
         }
-        else if (ext is ".csv" or ".xlsx")
+        else if (ext == ".csv")
         {
             var sb = new StringBuilder();
             sb.AppendLine("Stage,CarbonFootprint(kg CO2e),TotalEnergy(MJ),AirAcidification(kg SO2e),WaterEutrophication(kg PO4e)");
@@ -2922,6 +3068,26 @@ internal static class SustainabilityNativeLcaEngine
             sb.AppendLine($"EndOfLife,{stages.EndOfLife.CarbonKgCo2e:F6},{stages.EndOfLife.EnergyMj:F6},{stages.EndOfLife.AirKgSo2e:F8},{stages.EndOfLife.WaterKgPo4e:F8}");
             sb.AppendLine($"Total,{tot.CarbonKgCo2e:F6},{tot.EnergyMj:F6},{tot.AirKgSo2e:F8},{tot.WaterKgPo4e:F8}");
             File.WriteAllText(absPath, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        }
+        else if (ext == ".xlsx")
+        {
+            SustainabilityXlsx.WriteMinimalXlsx(
+                absPath,
+                docTitle,
+                docType,
+                matName,
+                massKg,
+                mfgRegion,
+                useRegion,
+                procKey,
+                [
+                    new("Material", stages.Material.CarbonKgCo2e, stages.Material.EnergyMj, stages.Material.AirKgSo2e, stages.Material.WaterKgPo4e),
+                    new("Manufacturing", stages.Manufacturing.CarbonKgCo2e, stages.Manufacturing.EnergyMj, stages.Manufacturing.AirKgSo2e, stages.Manufacturing.WaterKgPo4e),
+                    new("Transportation", stages.Transportation.CarbonKgCo2e, stages.Transportation.EnergyMj, stages.Transportation.AirKgSo2e, stages.Transportation.WaterKgPo4e),
+                    new("Use", stages.Use.CarbonKgCo2e, stages.Use.EnergyMj, stages.Use.AirKgSo2e, stages.Use.WaterKgPo4e),
+                    new("EndOfLife", stages.EndOfLife.CarbonKgCo2e, stages.EndOfLife.EnergyMj, stages.EndOfLife.AirKgSo2e, stages.EndOfLife.WaterKgPo4e),
+                    new("Total", tot.CarbonKgCo2e, tot.EnergyMj, tot.AirKgSo2e, tot.WaterKgPo4e)
+                ]);
         }
         else if (ext is ".xml" or ".gabi")
         {

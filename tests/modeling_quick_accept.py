@@ -194,6 +194,7 @@ class SwCliRunner:
         self.before_docs: list[dict[str, Any]] = []
         self.described_apis: set[tuple[str, str]] = set()
         self.calls = 0
+        self.successful_commands: set[str] = set()
 
     def run_raw(self, args: list[str], *, stdin_text: str | None = None, timeout: int = 120) -> tuple[int, str, str, float]:
         t0 = time.perf_counter()
@@ -231,6 +232,7 @@ class SwCliRunner:
             return body
         if rc != 0 or body.get("ok") is not True:
             raise QuickAcceptError(f"sw {' '.join(args)} 失败 (rc={rc}): {body} | stderr={err[:400]}")
+        self.successful_commands.add(" ".join(args[:2]))
         return body["data"] if "data" in body else body
 
     def batch(self, steps: list[dict[str, Any]], *, stop_on_error: bool = True, timeout: int = 120) -> dict[str, dict[str, Any]]:
@@ -243,6 +245,8 @@ class SwCliRunner:
         data = body.get("data", body)
         if rc != 0 or body.get("ok") is not True or data.get("ok") is not True:
             raise QuickAcceptError(f"sw batch 失败 (rc={rc}): {body} | stderr={err[:400]}")
+        if data.get("completed") == len(steps):
+            self.successful_commands.update(step["cmd"] for step in steps)
         return {row["id"]: row["data"] for row in data["results"]}
 
     def check(self, name: str, ok: bool, details: Any = None) -> None:
@@ -1108,6 +1112,7 @@ def main() -> int:
         "checksPassed": passed_count,
         "checksTotal": total_count,
         "cliCalls": runner.calls,
+        "successfulCommands": sorted(runner.successful_commands),
         "solidworks": {
             "revision": runner.conn_info.get("revision"),
             "processId": runner.conn_info.get("processId"),

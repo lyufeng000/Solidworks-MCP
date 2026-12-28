@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 # Default to a read-only probe. Only the full installer manages Agent directories.
 param(
     [switch]$Check, [switch]$Install, [switch]$FullInstall, [switch]$Json,
@@ -176,26 +176,44 @@ function Install-SwBundle {
 function Get-SwState {
     $exe = Join-Path $BinDir 'sw.exe'
     if (!$customBin -and !(Test-Path -LiteralPath $exe -PathType Leaf)) {
-        $exe = (Get-Command sw.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+        $cmd = Get-Command sw.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        $exe = if ($cmd) { $cmd.Source } else { $null }
     }
     $found = $exe -and (Test-Path -LiteralPath $exe -PathType Leaf)
     $doc = $null
     $diagnostic = $null
     if ($found) {
+        $stderrFile = Join-Path ([IO.Path]::GetTempPath()) ('sw-doctor-err-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.log')
+        $oldEap = $ErrorActionPreference
         try {
             $doctorArgs = @('doctor')
             if ($SwInstallDir) { $doctorArgs += @('--sw-install-dir', $SwInstallDir) }
-            $raw = & $exe @doctorArgs 2>&1
-            $doc = ($raw -join "`n") | ConvertFrom-Json
+            $ErrorActionPreference = 'Continue'
+            $raw = & $exe @doctorArgs 2>$stderrFile
+            $ErrorActionPreference = $oldEap
+            $stdoutText = (@($raw) -join "`n").Trim()
+            if (-not $stdoutText) {
+                $errText = if (Test-Path -LiteralPath $stderrFile -PathType Leaf) {
+                    (Get-Content -LiteralPath $stderrFile -Raw -Encoding UTF8).Trim()
+                } else { '' }
+                throw $(if ($errText) { "sw doctor returned no JSON output: $errText" } else { 'sw doctor returned empty output.' })
+            }
+            $doc = $stdoutText | ConvertFrom-Json
             if (!$doc.data.cli.targetYear -or $doc.data.cli.name -ne 'sw') { throw 'Unexpected sw doctor response.' }
-        } catch { $diagnostic = $_.Exception.Message }
+        } catch {
+            $diagnostic = $_.Exception.Message
+        } finally {
+            $ErrorActionPreference = $oldEap
+            Remove-Item -LiteralPath $stderrFile -Force -ErrorAction SilentlyContinue
+        }
     }
-    $year = if ($TargetYear) { [int]$TargetYear }
-    if (!$year -and $doc.data.cli.targetYear -in $years) { $year = $doc.data.cli.targetYear }
-    if (!$year -and $years.Count -eq 1) { $year = $years[0] }
-    $installedVersion = $doc.data.skill.bundledVersion
-    $action = if (!$years.Count) { 'install_solidworks' }
-        elseif (!$year -or $year -notin $years) { 'select_year' }
+    $year = if ($TargetYear) { [int]$TargetYear } elseif ($supportedYears.Count -gt 0) { 2026 } else { $null }
+    $installedVersion = if ($doc) {
+        if ($doc.data.skill -and $doc.data.skill.bundledVersion) { $doc.data.skill.bundledVersion } else { $doc.data.cli.version }
+    } else { $null }
+    $action = if ($hasLegacy2025Only) { 'use_legacy_v1_1_1' }
+        elseif (!$supportedYears.Count) { 'install_solidworks' }
+        elseif (!$year -or $year -notin $supportedYears) { 'select_year' }
         elseif (!$found) { 'install_cli' }
         elseif ($diagnostic -or !$doc.data.passed -or !$doc.ok) { 'repair_cli' }
         elseif ($doc.data.cli.targetYear -ne $year) { 'switch_year' }
@@ -207,16 +225,25 @@ function Get-SwState {
         ok = $true
         ready = $action -eq 'ready'
         platform = 'windows-x64'
-        solidworks = @{ installed = $years.Count -gt 0; years = $years; selectedYear = $year }
-        cli = @{ installed = [bool]$found; path = $exe; version = $doc.data.cli.version; targetYear = $doc.data.cli.targetYear
-                 bundleVersion = $installedVersion; passed = $doc.data.passed; diagnostic = $diagnostic; errors = $doc.data.errors }
-        skill = @{ version = $skillVersion; duplicate = [bool]($doc.data.skill.codexDuplicate -or $doc.data.skill.antigravityDuplicate); drift = $doc.data.skill.outOfSyncHostCount }
+        solidworks = @{
+            installed = $detectedYears.Count -gt 0
+            years = $detectedYears
+            supportedYears = $supportedYears
+            selectedYear = $year
+            legacy2025Only = $hasLegacy2025Only
+            hint = if ($hasLegacy2025Only) { $sw2025LegacyHint } else { $null }
+        }
+        cli = @{ installed = [bool]$found; path = $exe; version = if ($doc) { $doc.data.cli.version } else { $null }; targetYear = if ($doc) { $doc.data.cli.targetYear } else { $null }
+                 bundleVersion = $installedVersion; passed = if ($doc) { $doc.data.passed } else { $null }; diagnostic = $diagnostic; errors = if ($doc) { $doc.data.errors } else { $null } }
+        skill = @{ version = $skillVersion; duplicate = [bool]($doc -and ($doc.data.skill.codexDuplicate -or $doc.data.skill.antigravityDuplicate)); drift = if ($doc) { $doc.data.skill.outOfSyncHostCount } else { $null } }
         runtime = @{ desktop10 = $hasDesktop }
         recommendedPackage = $resolvedMode
         nextAction = $action
     }
 }
 
+$state = $null
+$sw2025LegacyHint = '当前主干仅支持 SOLIDWORKS 2026；SOLIDWORKS 2025 请使用历史归档版本 v1.1.1（https://github.com/lyufeng000/Solidworks-MCP/releases/tag/v1.1.1）。'
 try {
     $isWin = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
     $osArch = if ($PSVersionTable.PSEdition -eq 'Core') { [string][Runtime.InteropServices.RuntimeInformation]::OSArchitecture } else { $env:PROCESSOR_ARCHITECTURE }
@@ -227,7 +254,10 @@ try {
         throw 'Choose one operation and one package source.'
     }
     if (!$FullInstall -and ($SkipDoctor -or $FromDir)) { throw 'Use a verified ZIP and keep doctor enabled for Skill setup.' }
-    if ($TargetYear -and $TargetYear -notin '2025','2026') { throw 'Invalid -TargetYear.' }
+    if ($TargetYear) {
+        if ($TargetYear -eq '2025') { throw $sw2025LegacyHint }
+        if ($TargetYear -ne '2026') { throw 'Invalid -TargetYear. Only 2026 is supported on main.' }
+    }
     $customBin = [bool]$BinDir
     if (!$BinDir) { $BinDir = Join-Path $env:USERPROFILE '.local\bin' }
     $skillVersion = $null
@@ -238,13 +268,16 @@ try {
     }
     if (!$Version) { $Version = if ($skillVersion) { "v$skillVersion" } else { 'latest' } }
     if ($Version -notmatch '^(latest|v\d+\.\d+\.\d+)$') { throw 'Use -Version vX.Y.Z or latest.' }
-    $years = @(Get-InstalledSwYears)
+    $detectedYears = @(Get-InstalledSwYears)
+    $supportedYears = @($detectedYears | Where-Object { $_ -eq 2026 })
+    $hasLegacy2025Only = ($supportedYears.Count -eq 0) -and ($detectedYears -contains 2025)
     $hasDesktop = Test-HasDotnet10Desktop
     $resolvedMode = if ($Mode -ne 'auto') { $Mode } elseif ($hasDesktop) { 'lite' } else { 'standalone' }
     $state = Get-SwState
     $resolvedYear = $state.solidworks.selectedYear
     if ($FullInstall -or ($Install -and !$state.ready)) {
-        if ($state.nextAction -in 'install_solidworks','select_year') { throw "Check SOLIDWORKS registration and -TargetYear. Detected: $years" }
+        if ($state.nextAction -eq 'use_legacy_v1_1_1') { throw $sw2025LegacyHint }
+        if ($state.nextAction -in 'install_solidworks','select_year') { throw "Check SOLIDWORKS 2026 registration and -TargetYear. Detected: $detectedYears" }
         if (!$FullInstall -and $state.cli.installed -and $state.cli.path -ine (Join-Path $BinDir 'sw.exe')) {
             throw 'A custom sw.exe is on PATH. Use its original installer or specify its -BinDir and -AppDir.'
         }
@@ -259,6 +292,7 @@ try {
     elseif (!$FullInstall) { $state | ConvertTo-Json -Depth 7 }
 } catch {
     if (!$Json) { throw }
-    @{ ok = $false; ready = $false; nextAction = $state.nextAction; error = $_.Exception.Message } | ConvertTo-Json -Compress
+    $nextAct = if ($state) { $state.nextAction } else { $null }
+    @{ ok = $false; ready = $false; nextAction = $nextAct; error = $_.Exception.Message } | ConvertTo-Json -Compress
     exit 1
 }

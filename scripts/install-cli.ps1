@@ -1,6 +1,6 @@
 ﻿param(
     [string]$SwInstallDir = $env:SW_INSTALL_DIR,
-    [ValidateSet('2025','2026')][string]$TargetYear,
+    [string]$TargetYear,
     [string]$PackageSource = '',
     [string]$BinDir = (Join-Path $env:USERPROFILE '.local\bin'),
     [string]$AppDir = (Join-Path $env:USERPROFILE '.local\apps\solidworks'),
@@ -15,9 +15,20 @@
 
 $ErrorActionPreference = 'Stop'
 
+$sw2025Message = '当前主干仅支持 SOLIDWORKS 2026；SOLIDWORKS 2025 请使用历史归档版本 v1.1.1。'
+if ($TargetYear) {
+    if ($TargetYear -eq '2025') { throw $sw2025Message }
+    if ($TargetYear -ne '2026') { throw "不支持的 -TargetYear '$TargetYear'；$sw2025Message" }
+}
+
 if (-not $SwInstallDir) {
-    $progId = if ($TargetYear) { "SldWorks.Application.$([int]$TargetYear - 1992)" } else { 'SldWorks.Application' }
-    $clsidKey = Get-Item -LiteralPath "Registry::HKEY_CLASSES_ROOT\$progId\CLSID" -ErrorAction SilentlyContinue
+    $clsidKey = Get-Item -LiteralPath 'Registry::HKEY_CLASSES_ROOT\SldWorks.Application.34\CLSID' -ErrorAction SilentlyContinue
+    if (-not $clsidKey) {
+        if (Test-Path -LiteralPath 'Registry::HKEY_CLASSES_ROOT\SldWorks.Application.33\CLSID') {
+            throw $sw2025Message
+        }
+        $clsidKey = Get-Item -LiteralPath 'Registry::HKEY_CLASSES_ROOT\SldWorks.Application\CLSID' -ErrorAction SilentlyContinue
+    }
     $clsid = if ($clsidKey) { $clsidKey.GetValue('') } else { $null }
     $serverKey = if ($clsid) { Get-Item -LiteralPath "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\LocalServer32" -ErrorAction SilentlyContinue } else { $null }
     $command = if ($serverKey) { $serverKey.GetValue('') } else { $null }
@@ -28,7 +39,7 @@ if (-not $SwInstallDir) {
     }
 }
 if (Test-Path -LiteralPath $SwInstallDir) {
-    $SwInstallDir = (Resolve-Path -LiteralPath $SwInstallDir).ProviderPath
+    $SwInstallDir = (Get-Item -LiteralPath $SwInstallDir -ErrorAction Stop).FullName
 }
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
@@ -39,6 +50,8 @@ $serverDir = if ($ServerDirectory) { (Resolve-Path -LiteralPath $ServerDirectory
 if ($SkipBuild) {
     $built = Get-Content -Raw -LiteralPath (Join-Path $serverDir 'sw-target.json') | ConvertFrom-Json
     $interop = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $SwInstallDir 'api\redist\SolidWorks.Interop.sldworks.dll'))
+    if ($built.year -eq 2025 -or $interop.Version.Major -eq 33) { throw $sw2025Message }
+    if ($built.year -ne 2026 -or $interop.Version.Major -ne 34) { throw "构建产物或本机 Interop 版本不受支持；$sw2025Message" }
     if (($TargetYear -and $built.year -ne [int]$TargetYear) -or $built.year -ne ($interop.Version.Major + 1992)) {
         throw '构建产物与 SOLIDWORKS 年份不匹配。'
     }

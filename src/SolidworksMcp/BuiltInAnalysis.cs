@@ -344,20 +344,29 @@ public sealed partial class SwWorker
         Need(doc is IAssemblyDoc, "sw_hole_alignment 仅支持装配体文档（IAssemblyDoc）。");
         var asm = (IAssemblyDoc)doc;
 
-        if (asm.GetLightWeightComponentCount() > 0)
-        {
-            try { asm.ResolveAllLightWeightComponents(false); } catch { }
-        }
-
         var allComponents = Items(asm.GetComponents(false)).OfType<IComponent2>().ToArray();
         var math = (IMathUtility)App.GetMathUtility();
         var detectedHoles = new List<AssemblyHoleFeature>();
+        var unresolvedLightweightComponents = new List<object>();
         int partComponentCount = 0;
 
         for (int compIdx = 0; compIdx < allComponents.Length; compIdx++)
         {
             var comp = allComponents[compIdx];
             if (comp.IsSuppressed()) continue;
+            int supState = comp.GetSuppression2();
+            if (supState is (int)swComponentSuppressionState_e.swComponentLightweight
+                or (int)swComponentSuppressionState_e.swComponentFullyLightweight)
+            {
+                unresolvedLightweightComponents.Add(new
+                {
+                    componentHandle = Ref(comp, document),
+                    componentName = comp.Name2 ?? $"Component_{compIdx + 1}",
+                    path = comp.GetPathName() ?? "",
+                    suppressionState = supState
+                });
+                continue;
+            }
             if (comp.GetModelDoc2() is not IPartDoc partDoc) continue;
             partComponentCount++;
 
@@ -475,6 +484,12 @@ public sealed partial class SwWorker
             }
         }
 
+        int lightweightCount = Math.Max(unresolvedLightweightComponents.Count, asm.GetLightWeightComponentCount());
+        bool completeCheck = unresolvedLightweightComponents.Count == 0 && lightweightCount == 0;
+        string? incompleteReason = completeCheck
+            ? null
+            : $"装配体包含 {lightweightCount} 个未解析轻化组件；本次孔对齐检查仅覆盖已解析组件且未静默更改装配轻化状态，结果不完整。";
+
         return new
         {
             thresholds = new
@@ -484,6 +499,10 @@ public sealed partial class SwWorker
                 searchRadiusMm,
                 maxAxialGapMm
             },
+            completeCheck,
+            incompleteReason,
+            unresolvedLightweightCount = lightweightCount,
+            unresolvedLightweightComponents,
             totalComponents = allComponents.Length,
             partComponentCount,
             totalHolesDetected = detectedHoles.Count,

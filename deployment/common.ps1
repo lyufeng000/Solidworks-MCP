@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -22,12 +22,25 @@ function Assert-X64Exe([string]$Path) {
     } finally { $reader.Dispose(); $stream.Dispose() }
 }
 
+$script:Sw2025LegacyMessage = '当前主干仅支持 SOLIDWORKS 2026；SOLIDWORKS 2025 请使用历史归档版本 v1.1.1。'
+
 function Get-RegisteredSw([int]$TargetYear) {
+    if ($TargetYear -eq 2025) { throw $script:Sw2025LegacyMessage }
+    if ($TargetYear -and $TargetYear -ne 2026) { throw "不支持的目标年份 SW $TargetYear；$script:Sw2025LegacyMessage" }
     $classes = [Microsoft.Win32.RegistryKey]::OpenBaseKey('ClassesRoot', 'Registry64')
     try {
-        $progId=if ($TargetYear) { "SldWorks.Application.$($TargetYear-1992)" } else { 'SldWorks.Application' }
+        $progId = 'SldWorks.Application.34'
         $key = $classes.OpenSubKey("$progId\CLSID")
-        if (-not $key) { throw "未注册 64 位 $progId，请检查目标版本和本机安装。" }
+        if (-not $key) {
+            $k33 = $classes.OpenSubKey('SldWorks.Application.33\CLSID')
+            if ($k33) {
+                $k33.Dispose()
+                throw $script:Sw2025LegacyMessage
+            }
+            $progId = 'SldWorks.Application'
+            $key = $classes.OpenSubKey("$progId\CLSID")
+        }
+        if (-not $key) { throw "未注册 64 位 SldWorks.Application.34，请检查目标版本和本机安装。" }
         try { $id = [string]$key.GetValue('') } finally { $key.Dispose() }
         $key = $classes.OpenSubKey("CLSID\$id\LocalServer32")
         if (-not $key) { throw 'SldWorks.Application 缺少 LocalServer32。' }
@@ -36,6 +49,7 @@ function Get-RegisteredSw([int]$TargetYear) {
         $exe = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
         $exe = [Environment]::ExpandEnvironmentVariables($exe)
         if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "COM 指向不存在的文件：$exe" }
+        $exe = (Get-Item -LiteralPath $exe).FullName
         Assert-X64Exe $exe
         return [pscustomobject]@{ clsid=$id; exe=$exe; directory=(Split-Path -Parent $exe) }
     } finally { $classes.Dispose() }
@@ -47,7 +61,7 @@ function Resolve-SwInstallation([string]$SwInstallDir, [int]$TargetYear) {
     if ($SwInstallDir) { $source = '显式参数' }
     elseif ($env:SW_INSTALL_DIR) { $SwInstallDir=$env:SW_INSTALL_DIR; $source='SW_INSTALL_DIR' }
     else { $SwInstallDir=$registered.directory }
-    $SwInstallDir = (Resolve-Path -LiteralPath $SwInstallDir).ProviderPath
+    $SwInstallDir = (Get-Item -LiteralPath $SwInstallDir -ErrorAction Stop).FullName
     $exe = Join-Path $SwInstallDir 'SLDWORKS.exe'
     foreach ($name in @('SLDWORKS.exe','api\redist\SolidWorks.Interop.sldworks.dll','api\redist\SolidWorks.Interop.swconst.dll')) {
         if (-not (Test-Path -LiteralPath (Join-Path $SwInstallDir $name) -PathType Leaf)) { throw "安装目录缺少 $name ：$SwInstallDir" }
@@ -56,8 +70,11 @@ function Resolve-SwInstallation([string]$SwInstallDir, [int]$TargetYear) {
         throw '指定目录与默认 COM 注册的 SOLIDWORKS 可执行文件版本不一致。SW_INSTALL_DIR 只选择 Interop 来源，不能切换 COM 应用版本。'
     }
     $fileVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
-    $interop = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $SwInstallDir 'api\redist\SolidWorks.Interop.sldworks.dll')).Version.ToString()
-    return [pscustomobject]@{ directory=$SwInstallDir; detectedFrom=$source; registeredExe=$registered.exe; fileVersion=$fileVersion.FileVersion; interopVersion=$interop; stage1VersionMatch=([version]$fileVersion.FileVersion -eq [version]'33.5.0.53' -and [version]$interop -eq [version]'33.5.0.53') }
+    $interopVersionObj = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $SwInstallDir 'api\redist\SolidWorks.Interop.sldworks.dll')).Version
+    if ($interopVersionObj.Major -eq 33) { throw $script:Sw2025LegacyMessage }
+    if ($interopVersionObj.Major -ne 34) { throw "不支持的 SOLIDWORKS Interop 主版本 $($interopVersionObj.Major)；$script:Sw2025LegacyMessage" }
+    $interop = $interopVersionObj.ToString()
+    return [pscustomobject]@{ directory=$SwInstallDir; detectedFrom=$source; registeredExe=$registered.exe; fileVersion=$fileVersion.FileVersion; interopVersion=$interop; stage1VersionMatch=(([version]$fileVersion.FileVersion).Major -eq 34 -and $interopVersionObj.Major -eq 34) }
 }
 
 function Invoke-CapturedProcess([string]$File, [string[]]$Arguments, [hashtable]$EnvironmentVariables=@{}, [int]$TimeoutSeconds=30) {
@@ -120,6 +137,8 @@ function Get-DeploymentContext([string]$SwInstallDir, [string]$DotnetPath) {
     $root=Get-BundleRoot
     $manifest=Test-BundleIntegrity $root
     $year=if ($manifest.ContainsKey('targetYear')) { [int]$manifest.targetYear } else { 0 }
+    if ($year -eq 2025) { throw $script:Sw2025LegacyMessage }
+    if ($year -and $year -ne 2026) { throw "目标 SW $year 不受支持；$script:Sw2025LegacyMessage" }
     $sw=Resolve-SwInstallation $SwInstallDir $year
     if ($year -and ([version]$sw.interopVersion).Major+1992 -ne $year) { throw "目标 SW $year 与本机 Interop 不匹配。" }
     $runtime=Resolve-DotnetHost $root $DotnetPath

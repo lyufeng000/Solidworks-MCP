@@ -11,7 +11,17 @@ static void Check(bool condition, string test)
 }
 
 PipeTests.Run().GetAwaiter().GetResult();
+CliParserBatchTests.Run().GetAwaiter().GetResult();
 UtilitiesTests.Run();
+PlasticsTests.Run();
+ScanTests.Run();
+VisualTests.Run();
+ToolboxTests.Run();
+FlowGridTests.Run();
+LocalMetadataTests.Run();
+Batch4LogicTests.Run();
+Batch5ATests.Run().GetAwaiter().GetResult();
+Batch5BTests.Run();
 
 Check(EngineeringMath.PointSegmentDistance([25,4,0], [0,0,0], [100,0,0]) == 4 &&
       EngineeringMath.PointSegmentDistance([103,4,0], [0,0,0], [100,0,0]) == 5, "trimmed edge interior and endpoint");
@@ -25,17 +35,161 @@ Check(EngineeringMath.Status(["pass","unknown","warning"]) == "unknown" &&
       EngineeringMath.Status([]) == "notApplicable" && EngineeringMath.Status(["unknown","fail"]) == "fail",
       "no success from missing evidence");
 
-foreach (int major in new[] {33, 34})
+// =========================================================================
+// P1-2: DesignChecker standard probe must never hijack builtin standards
+// =========================================================================
 {
-    var profile = SwProfile.For(major);
-    Check(profile.Year == 1992 + major && profile.PlasticsProgId.EndsWith($".{major}")
-        && profile.WrapperProgId.EndsWith($".{major}") && profile.DataFolder == $"SOLIDWORKS {profile.Year}",
-        $"SW {profile.Year} profile");
+    string[] discovered = [@"C:\SW\dsgnchk\Data\ansi.swstd", @"C:\SW\dsgnchk\Data\iso.swstd"];
+    Check(DesignCheckerUtil.ResolveAddInOrNativeStandardForProbe("manufacturing_readiness", discovered, Path.GetFullPath) == "manufacturing_readiness",
+        "DesignChecker probe preserves requested builtin standard manufacturing_readiness instead of hijacking with ansi.swstd");
+    Check(DesignCheckerUtil.ResolveAddInOrNativeStandardForProbe("  gb  ", discovered, Path.GetFullPath) == "gb",
+        "DesignChecker probe trims and preserves unmatched requested standard name");
+    Check(DesignCheckerUtil.ResolveAddInOrNativeStandardForProbe("iso", discovered, Path.GetFullPath) == @"C:\SW\dsgnchk\Data\iso.swstd"
+        && DesignCheckerUtil.ResolveAddInOrNativeStandardForProbe("ANSI.swstd", discovered, Path.GetFullPath) == @"C:\SW\dsgnchk\Data\ansi.swstd",
+        "DesignChecker probe resolves matching discovered .swstd by stem or filename");
+    Check(DesignCheckerUtil.ResolveAddInOrNativeStandardForProbe(null, discovered, Path.GetFullPath) == @"C:\SW\dsgnchk\Data\ansi.swstd"
+        && DesignCheckerUtil.ResolveAddInOrNativeStandardForProbe("   ", discovered, Path.GetFullPath) == @"C:\SW\dsgnchk\Data\ansi.swstd"
+        && DesignCheckerUtil.ResolveAddInOrNativeStandardForProbe(null, [], Path.GetFullPath) == "iso",
+        "DesignChecker probe falls back to first discovered .swstd or iso only when requested is empty");
+    try
+    {
+        DesignCheckerUtil.ResolveAddInOrNativeStandardForProbe(@"C:\nonexistent-dir-xyz\custom.swstd", discovered, Path.GetFullPath);
+        throw new Exception("Missing explicit .swstd path accepted");
+    }
+    catch (ArgumentException)
+    {
+        Check(true, "DesignChecker probe rejects missing explicit standard path");
+    }
+}
+
+{
+    var p33 = SwProfile.For(33);
+    Check(p33.Year == 2025 && p33.Support == "deprecated" && p33.VerifiedRevision == "33.5.0"
+        && p33.PlasticsProgId == "SimpoePlastics.SimpoePlastics.33"
+        && p33.WrapperProgId == "SimpoeWrapper.SimpoeWrapperClass.33"
+        && p33.DataFolder == "SOLIDWORKS 2025"
+        && p33.MatchesVerifiedRevision("33.5.0") && !p33.MatchesVerifiedRevision("33.4.0"),
+        "SW 2025 profile marked deprecated with 33.5.0 verified revision");
+
+    var p34 = SwProfile.For(34);
+    Check(p34.Year == 2026 && p34.Support == "baseline" && p34.VerifiedRevision == "34.5.2"
+        && p34.PlasticsProgId == "SimpoePlastics.SimpoePlastics.34"
+        && p34.WrapperProgId == "SimpoeWrapper.SimpoeWrapperClass.34"
+        && p34.DataFolder == "SOLIDWORKS 2026"
+        && p34.MatchesVerifiedRevision("34.5.2") && !p34.MatchesVerifiedRevision("34.4.0")
+        && p34.RevisionWarning("34.5.2") is null && p34.RevisionWarning(null) is null
+        && p34.RevisionWarning("34.4.0") is { } warn34 && warn34.Contains("34.4.0") && warn34.Contains("34.5.2"),
+        "SW 2026 profile is baseline with 34.5.2 verified revision and non-blocking SP warning");
 }
 try { SwProfile.For(35); throw new Exception("Unknown version accepted"); }
 catch (NotSupportedException) { Check(true, "Unknown version rejected"); }
 
-static JsonElement Run(double inlet, double outlet, double power, bool history = true)
+// =========================================================================
+// P0-4: DimXpert/TolAnalyst tolerance status codes and signed bilateral offsets
+// =========================================================================
+{
+    static bool Close(double a, double b) => Math.Abs(a - b) <= 1e-12;
+    const int valid = EngineeringMath.SwTolValidForType; // 0 = swDimensionTolerance_ValidForType
+    const int notValid = 1;                              // 1 = swDimensionTolerance_NotValidForType
+
+    // Dual-positive interference tolerance (+0.035 / +0.022 mm): sign MUST be preserved, no legacy fallback called
+    int fbMinCalls = 0, fbMaxCalls = 0;
+    Check(EngineeringMath.ComputeSwToleranceOffsets(
+            EngineeringMath.SwTolBilateral, 0.020, valid, 0.000022, valid, 0.000035,
+            out double plus, out double minus,
+            () => { fbMinCalls++; return -99; }, () => { fbMaxCalls++; return 99; })
+        && Close(plus, 0.000035) && Close(minus, 0.000022) && fbMinCalls == 0 && fbMaxCalls == 0,
+        "Bilateral dual-positive interference (+0.035/+0.022) preserves sign and skips legacy fallback");
+
+    // Dual-negative clearance tolerance (-0.010 / -0.030 mm)
+    Check(EngineeringMath.ComputeSwToleranceOffsets(
+            EngineeringMath.SwTolBilateral, 0.020, valid, -0.000030, valid, -0.000010,
+            out plus, out minus)
+        && Close(plus, -0.000010) && Close(minus, -0.000030),
+        "Bilateral dual-negative clearance (-0.010/-0.030) preserves signed bounds");
+
+    // Standard signed bilateral (+0.050 / -0.020 mm) and fit-with-tol variants
+    Check(EngineeringMath.ComputeSwToleranceOffsets(
+            EngineeringMath.SwTolBilateral, 0.025, valid, -0.000020, valid, 0.000050,
+            out plus, out minus)
+        && Close(plus, 0.000050) && Close(minus, -0.000020),
+        "Bilateral signed (+0.050/-0.020) extracts offsets accurately");
+    Check(EngineeringMath.ComputeSwToleranceOffsets(
+            EngineeringMath.SwTolFitWithTol, 0.025, valid, 0.000022, valid, 0.000035,
+            out plus, out minus)
+        && Close(plus, 0.000035) && Close(minus, 0.000022),
+        "FITWITHTOL preserves dual-positive fit offsets");
+    Check(!EngineeringMath.ComputeSwToleranceOffsets(
+            EngineeringMath.SwTolBilateral, 0.025, valid, 0.000035, valid, 0.000022,
+            out _, out _),
+        "Bilateral rejects inverted bounds (plus < minus)");
+
+    // NotValidForType=1 rejected without fallback; partial fallback only fetches invalid side
+    Check(!EngineeringMath.ComputeSwToleranceOffsets(
+            EngineeringMath.SwTolBilateral, 0.025, notValid, -0.000020, valid, 0.000050,
+            out _, out _),
+        "Bilateral rejects NotValidForType=1 when no fallback provided");
+    fbMinCalls = 0; fbMaxCalls = 0;
+    Check(EngineeringMath.ComputeSwToleranceOffsets(
+            EngineeringMath.SwTolBilateral, 0.025, notValid, 0, valid, 0.000050,
+            out plus, out minus,
+            () => { fbMinCalls++; return 0.000010; }, () => { fbMaxCalls++; return 0.999; })
+        && Close(plus, 0.000050) && Close(minus, 0.000010) && fbMinCalls == 1 && fbMaxCalls == 0,
+        "Bilateral falls back only for NotValidForType side");
+
+    // Symmetric: valid max with invalid garbage min must NOT read min or call fallback
+    fbMinCalls = 0; fbMaxCalls = 0;
+    Check(EngineeringMath.ComputeSwToleranceOffsets(
+            EngineeringMath.SwTolSymmetric, 0.030, notValid, 999.0, valid, 0.000100,
+            out plus, out minus,
+            () => { fbMinCalls++; return 0.5; }, () => { fbMaxCalls++; return 0.5; })
+        && Close(plus, 0.000100) && Close(minus, -0.000100) && fbMinCalls == 0 && fbMaxCalls == 0,
+        "Symmetric ignores NotValidForType min garbage and skips fallback");
+    Check(EngineeringMath.ComputeSwToleranceOffsets(
+            EngineeringMath.SwTolSymmetric, 0.030, valid, -0.000150, notValid, 999.0,
+            out plus, out minus)
+        && Close(plus, 0.000150) && Close(minus, -0.000150),
+        "Symmetric works when only min is ValidForType");
+    Check(!EngineeringMath.ComputeSwToleranceOffsets(
+            EngineeringMath.SwTolSymmetric, 0.030, notValid, 0.0001, notValid, 0.0001,
+            out _, out _),
+        "Symmetric rejects when both min and max are NotValidForType without fallback");
+
+    // Unilateral MIN and MAX require only their respective side
+    fbMinCalls = 0; fbMaxCalls = 0;
+    Check(EngineeringMath.ComputeSwToleranceOffsets(
+            EngineeringMath.SwTolMin, 0.040, valid, -0.000050, notValid, 999.0,
+            out plus, out minus,
+            () => { fbMinCalls++; return -0.9; }, () => { fbMaxCalls++; return 0.9; })
+        && Close(plus, 0.0) && Close(minus, -0.000050) && fbMinCalls == 0 && fbMaxCalls == 0,
+        "Unilateral MIN requires only minValid and ignores max NotValidForType");
+    Check(EngineeringMath.ComputeSwToleranceOffsets(
+            EngineeringMath.SwTolMax, 0.040, notValid, -999.0, valid, 0.000080,
+            out plus, out minus,
+            () => { fbMinCalls++; return -0.9; }, () => { fbMaxCalls++; return 0.9; })
+        && Close(plus, 0.000080) && Close(minus, 0.0) && fbMinCalls == 0 && fbMaxCalls == 0,
+        "Unilateral MAX requires only maxValid and ignores min NotValidForType");
+    Check(!EngineeringMath.ComputeSwToleranceOffsets(
+            EngineeringMath.SwTolMin, 0.040, notValid, -0.000050, valid, 0.000050,
+            out _, out _),
+        "Unilateral MIN fails when min is NotValidForType without fallback");
+
+    // LIMIT tolerance converts absolute bounds relative to nominal
+    Check(EngineeringMath.ComputeSwToleranceOffsets(
+            EngineeringMath.SwTolLimit, 0.050, valid, 0.0499, valid, 0.0502,
+            out plus, out minus)
+        && Close(plus, 0.0002) && Close(minus, -0.0001),
+        "LIMIT tolerance computes signed offsets relative to nominal");
+    Check(!EngineeringMath.ComputeSwToleranceOffsets(
+            EngineeringMath.SwTolLimit, 0.050, valid, 0.0499, notValid, 0.0502,
+            out _, out _),
+        "LIMIT tolerance requires both minValid and maxValid");
+    Check(!EngineeringMath.ComputeSwToleranceOffsets(
+            0, 0.050, valid, -0.0001, valid, 0.0001, out _, out _),
+        "swTolNONE is rejected");
+}
+
+static JsonElement Run(double inlet, double outlet, double power, bool history = true, int maxIterations = 30)
 {
     var geometry = new FlowGeometryMetrics("part", 0,0,0, .04,.04,.2, .04,.04,.2,
         .00032,.00025,.035,.02,.2,Math.PI*.0001,.01257,.0016,.01,[0,0,1],null,"fixture");
@@ -46,7 +200,7 @@ static JsonElement Run(double inlet, double outlet, double power, bool history =
     if (power > 0)
         project.BoundaryConditions.Add(new("power", FlowBcKind.TotalHeatFlow, power, null,null,null,[]));
     return JsonSerializer.SerializeToElement(FlowHydraulicThermalSolver.Solve(
-        "fixture", project, geometry, FlowNativeProbeResult.Local, true, history));
+        "fixture", project, geometry, FlowNativeProbeResult.Local, true, history, maxIterations));
 }
 
 Check(Run(.1,.1,0).GetProperty("converged").GetBoolean(), "Balanced control");
@@ -56,12 +210,21 @@ var balance = Run(.1,.100000001,0).GetProperty("boundaryBalance");
 Check(balance.GetProperty("massImbalanceKgS").GetDouble() < 0, "Report signed imbalance below tolerance");
 foreach (double power in new[] {800d, 1400d})
 {
-    var result = Run(.001,.001,power,power == 800);
-    double residual = result.GetProperty("bulkTempResidualK").GetDouble();
-    Check(!result.GetProperty("converged").GetBoolean() && residual > .001 &&
-        result.GetProperty("stopReason").GetString() == "iteration_limit" &&
-        result.GetProperty("goals").EnumerateArray().All(g => !g.GetProperty("converged").GetBoolean()),
-        $"{power} W residual {residual:G6} K");
+    var converged = Run(.001,.001,power,power == 800);
+    double convResidual = converged.GetProperty("bulkTempResidualK").GetDouble();
+    int convIters = converged.GetProperty("iterations").GetInt32();
+    Check(converged.GetProperty("converged").GetBoolean() && convResidual <= .001 &&
+        converged.GetProperty("stopReason").GetString() == "tolerance" &&
+        convIters > 4 && convIters < 30 &&
+        converged.GetProperty("goals").EnumerateArray().All(g => g.GetProperty("converged").GetBoolean()),
+        $"{power} W converges early at iter {convIters} (residual {convResidual:G6} K)");
+
+    var capped = Run(.001,.001,power,power == 800, maxIterations: 3);
+    double residual = capped.GetProperty("bulkTempResidualK").GetDouble();
+    Check(!capped.GetProperty("converged").GetBoolean() && residual > .001 &&
+        capped.GetProperty("stopReason").GetString() == "iteration_limit" &&
+        capped.GetProperty("goals").EnumerateArray().All(g => !g.GetProperty("converged").GetBoolean()),
+        $"{power} W capped at 3 iters reports iteration_limit (residual {residual:G6} K)");
 }
 
 // =========================================================================
@@ -417,9 +580,13 @@ foreach (double power in new[] {800d, 1400d})
         && blockedAuto.Value.Error!.Contains("4242") && blockedAuto.Value.Error!.Contains("-Embedding")
         && blockedAuto.Value.Error!.Contains("FW03.dll"),
         "EvaluateAutomationLoadGuard blocks -Embedding with actionable diagnostic");
-    Check(FlowNativeComBridge.EvaluateAutomationLoadGuard(4242, "\"C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\sldworks.exe\"") is null
-        && FlowNativeComBridge.EvaluateAutomationLoadGuard(4242, null) is null,
-        "EvaluateAutomationLoadGuard allows normal SW and degrades gracefully on null cmdline");
+    Check(FlowNativeComBridge.EvaluateAutomationLoadGuard(4242, "\"C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS\\sldworks.exe\"") is null,
+        "EvaluateAutomationLoadGuard allows normal SW with readable non-automation cmdline");
+    var blockedNull = FlowNativeComBridge.EvaluateAutomationLoadGuard(4242, null);
+    Check(blockedNull.HasValue && blockedNull.Value.LoadRejected && !blockedNull.Value.LoadSucceeded
+        && blockedNull.Value.Error!.Contains("4242") && blockedNull.Value.Error!.Contains("FW03.dll")
+        && blockedNull.Value.Error!.Contains("权限"),
+        "EvaluateAutomationLoadGuard rejects blind auto-load when cmdline is null (e.g. elevated SW)");
 
     var autoConnect = FlowNativeComBridge.AcquireAndAttachWithRetry(
         () => blockedAuto!.Value,

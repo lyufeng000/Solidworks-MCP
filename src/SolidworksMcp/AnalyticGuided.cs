@@ -152,9 +152,12 @@ public sealed partial class SwWorker
         string kind=path!=null?"arc_revolution":closed?"annular_translation":"arc_translation";
         var plan=GRecognize(kind,profiles.Select(p=>SketchFeature(document,p)).ToArray(),guides.Select(g=>SketchFeature(document,g)).ToArray(),path==null?null:SketchFeature(document,path));
         var sm=d.SketchManager;bool add=sm.AddToDB;IFeature? helper=null;IFeature? result=null;
+        bool enteredSketch = false;
+        Exception? primaryError = null;
         try
         {
             Select(document,[Ref(plan.Support,document)],0,false);sm.InsertSketch(true);
+            enteredSketch = sm.ActiveSketch != null;
             var sk=Required<ISketch>(sm.ActiveSketch,"解析构造草图");helper=Required<IFeature>(sk,"解析构造草图特征");
             Select(document,plan.Project.Select(c=>Ref(c.Segment!,document)).ToArray(),0,false);
             Need(sm.SketchUseEdge3(false,false),"源曲线转换失败；请检查已创建的辅助草图。");
@@ -174,7 +177,9 @@ public sealed partial class SwWorker
                 }
             }
             Need(sk.GetConstrainedStatus()==3,"辅助草图必须通过源引用完全定义，拒绝添加独立补偿尺寸。");
-            sm.InsertSketch(true);helper.Name=(name??"解析导引")+"_关联截面";
+            sm.InsertSketch(true);
+            enteredSketch = sm.ActiveSketch != null;
+            helper.Name=(name??"解析导引")+"_关联截面";
             Select(document,[Ref(helper,document)],0,false);
             if(kind=="arc_revolution")
             {
@@ -197,7 +202,21 @@ public sealed partial class SwWorker
                 parameters=new { mode="analytic",algorithm=kind,profileCount=profiles.Length,guideCount=guides.Length,closed,inputGeometryVerified=true,nativeInterpolation=false },
                 validation=Validate(document),note="显式解析构造：原生关联草图加至面拉伸/旋转。所有输入保留；MCP 重建和保存检查持久化输入条件，不将其称为原生 Blend/Sweep。" };
         }
-        finally { sm.AddToDB=add;d.ClearSelection2(true); }
+        catch (Exception ex)
+        {
+            primaryError = ex;
+            throw;
+        }
+        finally
+        {
+            RunCleanup(primaryError, () =>
+            {
+                sm.AddToDB = add;
+                if (enteredSketch && sm.ActiveSketch != null)
+                    sm.InsertSketch(true);
+                d.ClearSelection2(true);
+            }, "解析导引退出草图/清理状态失败");
+        }
     }
 
     static string GPersist(IModelDoc2 d,object o) => Convert.ToBase64String((byte[])d.Extension.GetPersistReference3(o));

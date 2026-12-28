@@ -1,6 +1,6 @@
 # 首次部署和版本管理
 
-从本 Skill 根目录（或使用本 Skill 绝对路径）运行 64 位 Windows PowerShell 5.1 或 PowerShell 7。要求本机 Windows x64、授权的 SOLIDWORKS 2025 或 2026（实验性）。不安装 SOLIDWORKS，不改 COM 注册，不下载或复制专有 Interop。
+从本 Skill 根目录（或使用本 Skill 绝对路径）运行 64 位 Windows PowerShell 5.1 或 PowerShell 7。要求本机 Windows x64、授权的 SOLIDWORKS 2026（SOLIDWORKS 2025 请使用历史归档版本 v1.1.1）。不安装 SOLIDWORKS，不改 COM 注册，不下载或复制专有 Interop。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Check -Json
@@ -20,7 +20,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Check -
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Install -Json
 # 需要固定年份或指定包时二选一
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Install -TargetYear 2025 -Version v1.1.1 -Json
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Install -TargetYear 2026 -Version v1.1.1 -Json
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Install -FromZip <本地发行包.zip> -Json
 ```
 

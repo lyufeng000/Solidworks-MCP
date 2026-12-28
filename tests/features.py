@@ -73,9 +73,13 @@ def main():
         pref = c.tool("sw_reference_create", document=d, handle=face)
         c.tool("sw_document_close", document=d)
         owned.remove(d)
+        cam = c.tool("sw_addins")["cam"]
         opened = c.tool("sw_document_open", path=str(args.output / "四孔安装板.SLDPRT"), readOnly=False)
         d = opened["document"]["document"]
         owned.append(d)
+        if cam["attached"]:
+            check("CAM 暂停期间重开文档", opened["camPausedForOpen"] and not c.tool("sw_addins")["cam"]["attached"])
+            c.tool("sw_addins", action="restore_cam", expect_error=True)
         restored = c.tool("sw_reference_resolve", document=d, base64=pref["base64"])
         check("关闭重开后持久引用", restored["error"]==0)
         shaft = c.tool("sw_document_new", kind="part")["document"]
@@ -101,6 +105,14 @@ def main():
         check("通用 API 枚举参数", len(bodies)==1)
         c.tool("sw_api_invoke", handle=shaft, interfaceName="IModelDoc2", member="IFirstFeature", arguments={}, expectedDocument=shaft, expect_error=True)
         c.tool("sw_document_save", document=shaft, path=str(args.output / "旋转轴.SLDPRT"))
+        if cam["attached"]:
+            first = c.tool("sw_document_close", document=shaft, discardChanges=True)
+            owned.remove(shaft)
+            check("仍有打开文档时不重载 CAM", first["camPausedForOpen"] and not c.tool("sw_addins")["cam"]["attached"])
+            last = c.tool("sw_document_close", document=d, discardChanges=True)
+            owned.remove(d)
+            check("最后文档关闭后恢复 CAM", not last["camPausedForOpen"] and last["camRestoreWarning"] is None
+                  and c.tool("sw_addins")["cam"]["attached"])
     except BaseException as error:
         failure = repr(error)
         print("失败：", failure, flush=True)

@@ -21,7 +21,7 @@ internal static class CliHelp
         sb.AppendLine();
         sb.AppendLine("发现、运维与兼容:");
         sb.AppendLine("  schema     输出指定命令的完整参数 Schema JSON（sw schema <group> <action>）");
-        sb.AppendLine("  search     本地关键词检索全部 70 项建模/分析/仿真能力（sw search <keyword>）");
+        sb.AppendLine($"  search     本地关键词检索全部 {ToolRegistry.AllTools.Count} 项建模/分析/仿真能力（sw search <keyword>）");
         sb.AppendLine("  doctor     只读检查本机 SOLIDWORKS、Interop、运行时与 Skill 同步状态（不启动 SW）");
         sb.AppendLine("  skill      管理多宿主 Agent 全局 Skill（sw skill status|install|sync|dedupe|uninstall）");
         sb.AppendLine("  call       按旧 sw_* 工具名直通调用（sw call <sw_name> [flags | --json ...]）");
@@ -124,6 +124,20 @@ internal static class CliHelp
         sb.AppendLine("  stop                            优雅停止守护进程（不强杀已打开的 SOLIDWORKS 进程）");
         sb.AppendLine("  restart [--idle-minutes <N>]    重启守护进程");
         sb.AppendLine("  serve   [--idle-minutes <N>]    前台运行守护进程（供自动拉起或调试使用）");
+        Console.Out.Write(sb.ToString());
+    }
+
+    public static void PrintMcpHelp()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("sw mcp — 以标准 stdio JSON-RPC 模式启动 MCP 兼容服务器");
+        sb.AppendLine();
+        sb.AppendLine("用法:");
+        sb.AppendLine("  sw mcp [--help | -h]");
+        sb.AppendLine();
+        sb.AppendLine("说明:");
+        sb.AppendLine("  - 直接在 stdin/stdout 上运行 Model Context Protocol (MCP) 服务端，供兼容 MCP 客户端挂载。");
+        sb.AppendLine("  - 在本地 Agent/CLI 场景下，建议优先使用 sw <group> <action> 与热守护进程（sw daemon）。");
         Console.Out.Write(sb.ToString());
     }
 

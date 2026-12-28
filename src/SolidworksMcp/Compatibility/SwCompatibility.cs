@@ -41,7 +41,7 @@ internal static class SwCompatibility
         {
             var path = Environment.ExpandEnvironmentVariables(command).TrimStart().TrimStart('"');
             int end = path.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
-            if (end > 0 && File.Exists(path[..(end+4)])) return Path.GetDirectoryName(path[..(end+4)])!;
+            if (end > 0 && File.Exists(path[..(end+4)])) return Path.GetDirectoryName(Path.GetFullPath(path[..(end+4)]))!;
         }
         return @"C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS";
     }
@@ -51,6 +51,8 @@ internal static class SwCompatibility
         targetYear = Profile.Year,
         interopMajor = BuildMajor,
         connectedRevision = revision,
+        verifiedRevision = Profile.VerifiedRevision,
+        revisionMatchesBaseline = revision == null ? (bool?)null : Profile.MatchesVerifiedRevision(revision),
         support = Profile.Support,
         plastics = new
         {

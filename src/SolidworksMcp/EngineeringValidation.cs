@@ -39,6 +39,18 @@ public sealed partial class SwWorker
     internal sealed record SketchCheck(string Name, int? Status, string? StatusName, string Role,
         bool? Suppressed, string? OwnerType, string? QueryError);
 
+    internal static bool IsFeatureSuppressed(IFeature feature)
+    {
+        object? raw = feature.IsSuppressed2((int)swInConfigurationOpts_e.swThisConfiguration, null);
+        return raw switch
+        {
+            bool[] arr when arr.Length > 0 => arr[0],
+            bool b => b,
+            object[] objs when objs.Length > 0 && objs[0] is bool ob => ob,
+            _ => throw new InvalidOperationException($"无法读取特征 \"{feature.Name}\" 的抑制状态。")
+        };
+    }
+
     // Only the system-owned children of a flat pattern are exempt, never arbitrary absorbed sketches.
     internal static SketchCheck InspectSketch(IFeature feature)
     {
@@ -47,7 +59,7 @@ public sealed partial class SwWorker
         string? owner = null;
         try
         {
-            suppressed = feature.IsSuppressed();
+            suppressed = IsFeatureSuppressed(feature);
             owner = (feature.GetOwnerFeature() as IFeature)?.GetTypeName2();
             status = (feature.GetSpecificFeature2() as ISketch)?.GetConstrainedStatus();
         }

@@ -2000,7 +2000,7 @@ public sealed partial class SwWorker
                 foreach (var orig in bodies)
                 {
                     double origVol = orig.GetMassProperties(1.0) is double[] omp && omp.Length >= 4 ? Math.Max(0, omp[3] * 1e9) : 0;
-                    var mCopy = orig.Copy2(false) as IBody2 ?? orig.Copy() as IBody2;
+                    var mCopy = orig.Copy2(false) as IBody2;
                     if (mCopy == null) { booleanValid = false; break; }
                     tempCreated++;
                     mirroredBodies.Add((orig, mCopy, origVol));
@@ -2083,11 +2083,11 @@ public sealed partial class SwWorker
         var outPieces = new List<IBody2>();
         try
         {
-            c1 = origA.Copy2(false) as IBody2 ?? origA.Copy() as IBody2;
+            c1 = origA.Copy2(false) as IBody2;
             if (c1 == null) return false;
             tempCreated++;
 
-            c2 = copyOrOrigB.Copy2(false) as IBody2 ?? copyOrOrigB.Copy() as IBody2;
+            c2 = copyOrOrigB.Copy2(false) as IBody2;
             if (c2 == null) return false;
             tempCreated++;
 
@@ -2354,7 +2354,7 @@ public sealed partial class SwWorker
                     foreach (var orig in bodies)
                     {
                         double origVol = orig.GetMassProperties(1.0) is double[] omp && omp.Length >= 4 ? Math.Max(0, omp[3] * 1e9) : 0;
-                        var rCopy = orig.Copy2(false) as IBody2 ?? orig.Copy() as IBody2;
+                        var rCopy = orig.Copy2(false) as IBody2;
                         if (rCopy == null) { ok = false; break; }
                         tempCreated++;
                         rotatedBodies.Add((orig, rCopy, origVol));
@@ -3085,8 +3085,20 @@ public sealed partial class SwWorker
                 if (rLen <= 1e-7) continue;
                 bool isConcave = InspGeo.VecDot(nOut, rad) / rLen < -1e-4;
                 InspGeo.ComputeAxialSpanAndAzimuthSectors(face, [cp[0], cp[1], cp[2]], axis, out double s0, out double s1, out bool[] sectors, out bool full, out _);
-                double spanDeg = full ? 360.0 : sectors.Count(b => b) * 5.0;
-                if (spanDeg >= 185.0) continue; // Bends are partial arcs (< 180°), not full holes/shafts
+                double? edgeArcDeg = null;
+                foreach (IEdge edge in Items(face.GetEdges()).OfType<IEdge>())
+                {
+                    if (edge.GetCurve() is ICurve curve && curve.IsCircle() && edge.GetCurveParams3() is ICurveParamData cpd
+                        && double.IsFinite(cpd.UMinValue) && double.IsFinite(cpd.UMaxValue))
+                    {
+                        double deg = Math.Abs(cpd.UMaxValue - cpd.UMinValue) * (180.0 / Math.PI);
+                        if (deg > 0 && (!edgeArcDeg.HasValue || deg > edgeArcDeg.Value))
+                            edgeArcDeg = deg;
+                    }
+                }
+                double spanDeg = full ? 360.0 : (edgeArcDeg ?? sectors.Count(b => b) * 5.0);
+                // Preserve 180° hem bends (even under 5° sector binning up to ~195°) while excluding full 360° holes/shafts.
+                if (full || spanDeg > 195.0) continue;
                 cylRecords.Add((Ref(face, document), isConcave, Math.Abs(cp[6]) * 1000.0, [cp[0], cp[1], cp[2]], axis, spanDeg, Math.Max(0, (s1 - s0) * 1000.0)));
             }
         }
@@ -3134,7 +3146,7 @@ public sealed partial class SwWorker
         }
         var violations = measurements.Where(m => m.Ratio + 1e-9 < minHoleEdgeRatio).ToList();
         bool uniform = bodies.Length == 1 && isSmBody && featThickMm.HasValue &&
-            bends.All(b => b.MeasuredThicknessMm is double t && Math.Abs(t - featThickMm.Value) < 1e-4);
+            bends.All(b => b.MeasuredThicknessMm is double t && Math.Abs(t - featThickMm.Value) < 1e-3);
         return new SheetMetalAnalysis(isSmBody, hasSmFeat, featThickMm, featBendRadMm, featKFactor,
             useAutoRelief, featReliefRatio, refThicknessMm, uniform, bends, violations, measurements, unmeasured);
     }
@@ -3191,6 +3203,6 @@ public sealed partial class SwWorker
         }
         catch (COMException) { complete = false; }
         if (nearest != null) measurements.Add(nearest);
-        return complete && nearest != null && faces.Count == 2 && Math.Abs(hole.DepthMm - thickness) < 1e-4;
+        return complete && nearest != null && faces.Count == 2 && Math.Abs(hole.DepthMm - thickness) < 1e-2;
     }
 }

@@ -344,9 +344,17 @@ public sealed partial class SwWorker
         bool regFound = false;
         try
         {
-            using var addinsKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\SolidWorks\AddIns");
-            if (addinsKey != null)
+            string[] regBranches = new[]
             {
+                $@"SOFTWARE\SolidWorks\{SwCompatibility.Profile.DataFolder}\AddIns",
+                @"SOFTWARE\SolidWorks\SOLIDWORKS 2026\AddIns",
+                @"SOFTWARE\SolidWorks\AddIns"
+            }.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+            foreach (var branch in regBranches)
+            {
+                using var addinsKey = Registry.LocalMachine.OpenSubKey(branch);
+                if (addinsKey == null) continue;
                 foreach (var subName in addinsKey.GetSubKeyNames())
                 {
                     using var sub = addinsKey.OpenSubKey(subName);
@@ -359,6 +367,7 @@ public sealed partial class SwWorker
                         break;
                     }
                 }
+                if (regFound) break;
             }
         }
         catch { }
@@ -366,7 +375,7 @@ public sealed partial class SwWorker
         bool addInLoaded = false;
         if (app != null)
         {
-            string[] progIds = ["TolAnalyst.Addin", "SwAddinTolAnalyst.SwAddinTolAnalyst", "TolAnalyst.TolAnalystAddin"];
+            string[] progIds = [TaClsid, "SwAddinTolAnalyst.TolAnalyst", "TolAnalyst.Addin", "SwAddinTolAnalyst.SwAddinTolAnalyst", "TolAnalyst.TolAnalystAddin"];
             foreach (var pid in progIds)
             {
                 try
@@ -748,7 +757,11 @@ public sealed partial class SwWorker
             if (tolType == (int)swTolType_e.swTolNONE || tolType == (int)swTolType_e.swTolBASIC)
                 continue;
 
-            bool dimIsAngular = dim.GetType() == (int)swDimensionParamType_e.swDimensionParamTypeDoubleAngular
+            int dimParamType = dim.GetType();
+            if (dimParamType == (int)swDimensionParamType_e.swDimensionParamTypeInteger)
+                continue;
+
+            bool dimIsAngular = dimParamType == (int)swDimensionParamType_e.swDimensionParamTypeDoubleAngular
                 || dispDim.Type2 == (int)swDimensionType_e.swAngularDimension;
             if (dimIsAngular != unitInfo.IsAngular)
                 continue;
@@ -818,56 +831,21 @@ public sealed partial class SwWorker
         out double plusSi,
         out double minusSi)
     {
-        plusSi = 0;
-        minusSi = 0;
         double nom = dim.SystemValue;
-        double minVal = 0;
-        double maxVal = 0;
-        bool hasVals = tol.GetMinValue2(out minVal) != 0 && tol.GetMaxValue2(out maxVal) != 0;
-        if (!hasVals)
-        {
-            try
-            {
-                minVal = tol.GetMinValue();
-                maxVal = tol.GetMaxValue();
-                hasVals = true;
-            }
-            catch { }
-        }
-        if (!hasVals) return false;
-
-        switch ((swTolType_e)tolType)
-        {
-            case swTolType_e.swTolSYMMETRIC:
-            {
-                double sym = Math.Max(Math.Abs(maxVal), Math.Abs(minVal));
-                plusSi = sym;
-                minusSi = -sym;
-                return sym > 0;
-            }
-            case swTolType_e.swTolBILAT:
-            case swTolType_e.swTolFITWITHTOL:
-            case swTolType_e.swTolFITTOLONLY:
-            case swTolType_e.swTolBLOCK:
-            case swTolType_e.swTolGeneral:
-                plusSi = maxVal;
-                minusSi = minVal <= 0 ? minVal : -minVal;
-                return plusSi >= minusSi;
-            case swTolType_e.swTolLIMIT:
-                plusSi = maxVal - nom;
-                minusSi = minVal - nom;
-                return plusSi >= minusSi;
-            case swTolType_e.swTolMIN:
-                plusSi = 0;
-                minusSi = minVal <= 0 ? minVal : 0;
-                return true;
-            case swTolType_e.swTolMAX:
-                plusSi = maxVal >= 0 ? maxVal : 0;
-                minusSi = 0;
-                return true;
-            default:
-                return false;
-        }
+        int validCode = (int)swDimensionToleranceWarning_e.swDimensionTolerance_ValidForType;
+        int minStatus = tol.GetMinValue2(out double minVal) == validCode ? EngineeringMath.SwTolValidForType : 1;
+        int maxStatus = tol.GetMaxValue2(out double maxVal) == validCode ? EngineeringMath.SwTolValidForType : 1;
+        return EngineeringMath.ComputeSwToleranceOffsets(
+            tolType,
+            nom,
+            minStatus,
+            minVal,
+            maxStatus,
+            maxVal,
+            out plusSi,
+            out minusSi,
+            fallbackMin: () => tol.GetMinValue(),
+            fallbackMax: () => tol.GetMaxValue());
     }
 
     void ExtractAssemblyMateTolerances(

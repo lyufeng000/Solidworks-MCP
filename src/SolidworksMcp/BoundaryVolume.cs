@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using SolidWorks.Interop.sldworks;
 
 namespace SolidworksMcp;
@@ -79,9 +80,10 @@ public sealed partial class SwWorker
         {var c=Vec(p.Points[(sv+j)*p.Nu+su+i]);point+=c*(un[i]*vn[j]);du+=c*(ud[i]*vn[j]);dv+=c*(un[i]*vd[j]);}
         return (point,Cross(du,dv));
     }
-    static double PlanarFlux(IFace2 face,(double X,double W)[] nodes)
+    static double? PlanarFlux(IFace2 face,(double X,double W)[] nodes)
     {
-        var sf=(ISurface)face.GetSurface();var pars=(double[])sf.PlaneParams;var normal=Vec(pars).Normalized*(face.FaceInSurfaceSense()?-1:1);var origin=Vec(pars,3);
+        if (face.GetSurface() is not ISurface sf || sf.PlaneParams is not double[] pars || pars.Length < 6) return null;
+        var normal=Vec(pars).Normalized*(face.FaceInSurfaceSense()?-1:1);var origin=Vec(pars,3);
         double area=0;
         foreach(ILoop2 loop in Items(face.GetLoops()))
         {
@@ -102,35 +104,52 @@ public sealed partial class SwWorker
             }
             area+=(loop.IsOuter()?1:-1)*Math.Abs(integral)/2;
         }
-        Need(area>0&&double.IsFinite(area),"平面边界积分失败。");return origin.Dot(normal)*area/3;
+        if (!(area > 0 && double.IsFinite(area))) return null;
+        return origin.Dot(normal)*area/3;
     }
     static BoundaryIntegral? PolynomialBoundaryVolume(IBody2 body)
     {
-        var faces=Items(body.GetFaces()).Cast<IFace2>().ToArray();
-        if(!faces.Any(f=>((ISurface)f.GetSurface()).Identity()==4006))return null;
-        var patches=new Dictionary<IFace2,PolyPatch>();var cylinders=new Dictionary<IFace2,double>();
-        foreach(var face in faces)
-        {if(((ISurface)face.GetSurface()).IsPlane())continue;var cylinder=CompleteCylinderFlux(face);if(cylinder.HasValue){cylinders.Add(face,cylinder.Value);continue;}var p=RectangularPolynomialPatch(face);if(p==null)return null;patches.Add(face,p);}
-        double Integrate(int order)
+        try
         {
-            var nodes=Gauss(order);double sum=0;
+            var faces=Items(body.GetFaces()).Cast<IFace2>().ToArray();
+            if(!faces.Any(f=>((ISurface)f.GetSurface()).Identity()==4006))return null;
+            var patches=new Dictionary<IFace2,PolyPatch>();var cylinders=new Dictionary<IFace2,double>();
             foreach(var face in faces)
+            {if(((ISurface)face.GetSurface()).IsPlane())continue;var cylinder=CompleteCylinderFlux(face);if(cylinder.HasValue){cylinders.Add(face,cylinder.Value);continue;}var p=RectangularPolynomialPatch(face);if(p==null)return null;patches.Add(face,p);}
+            double? Integrate(int order)
             {
-                if(cylinders.TryGetValue(face,out double flux)){sum+=flux;continue;}
-                if(!patches.TryGetValue(face,out var p)){sum+=PlanarFlux(face,nodes);continue;}
-                var mid=PatchEval(p,(p.Bounds[0]+p.Bounds[1])/2,(p.Bounds[2]+p.Bounds[3])/2);
-                var norm=(double[])((ISurface)face.GetSurface()).EvaluateAtPoint(mid.Point.X,mid.Point.Y,mid.Point.Z);
-                int sign=Math.Sign(mid.Normal.Dot(Vec(norm)))*(face.FaceInSurfaceSense()?-1:1);Need(sign!=0,"曲面方向无效。");
-                var us=p.U.Where(x=>x>p.Bounds[0]&&x<p.Bounds[1]).Append(p.Bounds[0]).Append(p.Bounds[1]).Distinct().Order().ToArray();
-                var vs=p.V.Where(x=>x>p.Bounds[2]&&x<p.Bounds[3]).Append(p.Bounds[2]).Append(p.Bounds[3]).Distinct().Order().ToArray();
-                for(int i=1;i<us.Length;i++)for(int j=1;j<vs.Length;j++)
-                    sum+=sign*Quad(u=>Quad(v=>{var e=PatchEval(p,u,v);return e.Point.Dot(e.Normal)/3;},vs[j-1],vs[j],nodes),us[i-1],us[i],nodes);
+                var nodes=Gauss(order);double sum=0;
+                foreach(var face in faces)
+                {
+                    if(cylinders.TryGetValue(face,out double flux)){sum+=flux;continue;}
+                    if(!patches.TryGetValue(face,out var p))
+                    {
+                        var pf = PlanarFlux(face, nodes);
+                        if (!pf.HasValue) return null;
+                        sum += pf.Value;
+                        continue;
+                    }
+                    var mid=PatchEval(p,(p.Bounds[0]+p.Bounds[1])/2,(p.Bounds[2]+p.Bounds[3])/2);
+                    if (((ISurface)face.GetSurface()).EvaluateAtPoint(mid.Point.X,mid.Point.Y,mid.Point.Z) is not double[] norm || norm.Length < 3) return null;
+                    int sign=Math.Sign(mid.Normal.Dot(Vec(norm)))*(face.FaceInSurfaceSense()?-1:1);
+                    if (sign == 0) return null;
+                    var us=p.U.Where(x=>x>p.Bounds[0]&&x<p.Bounds[1]).Append(p.Bounds[0]).Append(p.Bounds[1]).Distinct().Order().ToArray();
+                    var vs=p.V.Where(x=>x>p.Bounds[2]&&x<p.Bounds[3]).Append(p.Bounds[2]).Append(p.Bounds[3]).Distinct().Order().ToArray();
+                    for(int i=1;i<us.Length;i++)for(int j=1;j<vs.Length;j++)
+                        sum+=sign*Quad(u=>Quad(v=>{var e=PatchEval(p,u,v);return e.Point.Dot(e.Normal)/3;},vs[j-1],vs[j],nodes),us[i-1],us[i],nodes);
+                }
+                return sum*1e9;
             }
-            return sum*1e9;
+            var a=Integrate(8);var b=Integrate(16);
+            if(!a.HasValue || !b.HasValue) return null;
+            double change=Math.Abs(a.Value-b.Value);
+            if(!double.IsFinite(b.Value)||b.Value<=0||change>1e-6)return null;
+            return new(b.Value,change,faces.Length,16);
         }
-        double a=Integrate(8),b=Integrate(16),change=Math.Abs(a-b);
-        if(!double.IsFinite(b)||b<=0||change>1e-6)return null;
-        return new(b,change,faces.Length,16);
+        catch (Exception ex) when (ex is InvalidOperationException or InvalidCastException or NullReferenceException or IndexOutOfRangeException or ArgumentException or COMException)
+        {
+            return null;
+        }
     }
     static double? CompleteCylinderFlux(IFace2 face)
     {

@@ -1,4 +1,5 @@
 using SolidWorks.Interop.sldworks;
+using SolidWorks.Interop.swconst;
 using System.Drawing;
 using System.Drawing.Imaging;
 
@@ -11,10 +12,33 @@ public sealed partial class SwWorker
         var d = Document(document); double r = Positive(radiusMm);
         Need(edges.Length > 0, "请指定圆角边。");
         foreach (var edge in edges) Required<IEdge>(Resolve(edge), "圆角边");
-        Select(document, edges, 0, false);
-        var f = Required<IFeature>(d.FeatureManager.FeatureFillet3(3, r, r, 0, 0, 0, 0, null, null, null, null, null, null, null), "圆角");
-        if (!string.IsNullOrWhiteSpace(name)) f.Name = name;
-        d.ClearSelection2(true); return new { feature = Pack(f, document), name = f.Name, validation = Validate(document) };
+        Exception? primaryError = null;
+        try
+        {
+            Select(document, edges, 1, false);
+            var filletData = Required<ISimpleFilletFeatureData2>(
+                d.FeatureManager.CreateDefinition((int)swFeatureNameID_e.swFmFillet), "圆角定义");
+            Need(filletData.Initialize((int)swSimpleFilletType_e.swConstRadiusFillet), "初始化等半径圆角定义失败。");
+            filletData.AsymmetricFillet = false;
+            filletData.IsMultipleRadius = false;
+            filletData.DefaultRadius = r;
+            filletData.ConicTypeForCrossSectionProfile = (int)swFeatureFilletProfileType_e.swFeatureFilletCircular;
+            filletData.OverflowType = (int)swFilletOverFlowType_e.swFilletOverFlowType_Default;
+            filletData.PropagateToTangentFaces = true;
+            var f = Required<IFeature>(d.FeatureManager.CreateFeature(filletData), "圆角");
+            if (!string.IsNullOrWhiteSpace(name)) f.Name = name;
+            d.ClearSelection2(true);
+            return new { feature = Pack(f, document), name = f.Name, validation = Validate(document) };
+        }
+        catch (Exception ex)
+        {
+            primaryError = ex;
+            throw;
+        }
+        finally
+        {
+            RunCleanup(primaryError, () => d.ClearSelection2(true), "圆角操作后清除选择失败");
+        }
     }
 
     public object Chamfer(string document, string[] edges, double widthMm, double angleDeg, string? name)
@@ -22,20 +46,48 @@ public sealed partial class SwWorker
         var d = Document(document); double width = Positive(widthMm);
         Need(angleDeg > 0 && angleDeg < 90, "angleDeg 必须在 0 和 90 之间。"); Need(edges.Length > 0, "请指定倒角边。");
         foreach (var edge in edges) Required<IEdge>(Resolve(edge), "倒角边");
-        Select(document, edges, 0, false);
-        var f = Required<IFeature>(d.FeatureManager.InsertFeatureChamfer(0, 1, width, angleDeg * Math.PI / 180, 0, 0, 0, 0), "倒角");
-        if (!string.IsNullOrWhiteSpace(name)) f.Name = name;
-        d.ClearSelection2(true); return new { feature = Pack(f, document), name = f.Name, validation = Validate(document) };
+        Exception? primaryError = null;
+        try
+        {
+            Select(document, edges, 0, false);
+            var f = Required<IFeature>(d.FeatureManager.InsertFeatureChamfer(0, 1, width, angleDeg * Math.PI / 180, 0, 0, 0, 0), "倒角");
+            if (!string.IsNullOrWhiteSpace(name)) f.Name = name;
+            d.ClearSelection2(true);
+            return new { feature = Pack(f, document), name = f.Name, validation = Validate(document) };
+        }
+        catch (Exception ex)
+        {
+            primaryError = ex;
+            throw;
+        }
+        finally
+        {
+            RunCleanup(primaryError, () => d.ClearSelection2(true), "倒角操作后清除选择失败");
+        }
     }
 
     public object Revolve(string document, string sketch, string axis, double angleDeg, bool cut, string? name)
     {
         var d = Document(document); Need(angleDeg > 0 && angleDeg <= 360, "angleDeg 范围 (0,360]。");
         Need(d.SketchManager.ActiveSketch == null, "请先结束草图。");
-        Select(document, [sketch], 0, false); Select(document, [axis], 4, true);
-        var f = Required<IFeature>(d.FeatureManager.FeatureRevolve2(true, true, false, cut, false, false, 0, 0, angleDeg * Math.PI / 180, 0, false, false, 0, 0, 0, 0, 0, true, true, true), "旋转");
-        if (!string.IsNullOrWhiteSpace(name)) f.Name = name;
-        d.ClearSelection2(true); return new { feature = Pack(f, document), name = f.Name, validation = Validate(document) };
+        Exception? primaryError = null;
+        try
+        {
+            Select(document, [sketch], 0, false); Select(document, [axis], 4, true);
+            var f = Required<IFeature>(d.FeatureManager.FeatureRevolve2(true, true, false, cut, false, false, 0, 0, angleDeg * Math.PI / 180, 0, false, false, 0, 0, 0, 0, 0, true, true, true), "旋转");
+            if (!string.IsNullOrWhiteSpace(name)) f.Name = name;
+            d.ClearSelection2(true);
+            return new { feature = Pack(f, document), name = f.Name, validation = Validate(document) };
+        }
+        catch (Exception ex)
+        {
+            primaryError = ex;
+            throw;
+        }
+        finally
+        {
+            RunCleanup(primaryError, () => d.ClearSelection2(true), "旋转操作后清除选择失败");
+        }
     }
 
     public object ComponentEntity(string document, string component, string sourceEntity)
@@ -45,8 +97,10 @@ public sealed partial class SwWorker
         var source = Resolve(sourceEntity); var model = c.GetModelDoc2();
         Need(model != null, "组件未解析，先通过 API 解析轻化组件。");
         Need(owners[sourceEntity] == Ref(model!), "源实体不属于该组件的零件文档。");
-        var corresponding = c.GetCorrespondingEntity(source);
-        Need(corresponding != null, "无法映射实体到装配上下文；重建可能使旧面/边句柄失效。请从事先保存的持久引用重新解析源实体，再映射到组件。");
+        object? corresponding = source is IFeature
+            ? c.GetCorresponding(source)
+            : (c.GetCorrespondingEntity(source) ?? c.GetCorresponding(source));
+        Need(corresponding != null, "无法映射实体到装配上下文；重建可能使旧面/边/特征句柄失效。请从事先保存的持久引用重新解析源实体，再映射到组件。");
         return new { entity = Pack(corresponding, document) };
     }
 

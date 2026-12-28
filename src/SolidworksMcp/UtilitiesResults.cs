@@ -124,3 +124,65 @@ internal sealed class WallReport(string mode, string? dllPath)
         return (result, status, message);
     }
 }
+
+internal static class UtilitiesDimensionFormatter
+{
+    internal static (double Value, string Unit) ConvertSystemValue(double systemValue, int dimType) => dimType switch
+    {
+        1 => (Math.Round(systemValue * (180.0 / Math.PI), 6), "deg"),
+        2 => (Math.Round(systemValue, 6), "count"),
+        _ => (Math.Round(systemValue * 1000.0, 6), "mm")
+    };
+
+    internal static object[] FormatDimensions(IReadOnlyDictionary<string, (double SystemValue, int DimType)> dims) =>
+        dims.Select(kv =>
+        {
+            var (value, unit) = ConvertSystemValue(kv.Value.SystemValue, kv.Value.DimType);
+            return (object)new { name = kv.Key, value, unit };
+        }).ToArray();
+
+    internal static List<object> DiffDimensions(
+        IReadOnlyDictionary<string, (double SystemValue, int DimType)> dims1,
+        IReadOnlyDictionary<string, (double SystemValue, int DimType)> dims2)
+    {
+        var diffs = new List<object>();
+        var allDimKeys = dims1.Keys.Union(dims2.Keys, StringComparer.OrdinalIgnoreCase).OrderBy(k => k);
+        foreach (var key in allDimKeys)
+        {
+            bool in1 = dims1.TryGetValue(key, out var d1);
+            bool in2 = dims2.TryGetValue(key, out var d2);
+            if (in1 && in2)
+            {
+                if (Math.Abs(d1.SystemValue - d2.SystemValue) > 1e-8)
+                {
+                    int effectiveType = d1.DimType == d2.DimType
+                        ? d1.DimType
+                        : (d1.DimType == 2 || d2.DimType == 2 ? 2 : (d1.DimType == 1 || d2.DimType == 1 ? 1 : 0));
+                    var (beforeVal, unit) = ConvertSystemValue(d1.SystemValue, effectiveType);
+                    var (afterVal, _) = ConvertSystemValue(d2.SystemValue, effectiveType);
+                    var (deltaVal, _) = ConvertSystemValue(d2.SystemValue - d1.SystemValue, effectiveType);
+                    diffs.Add(new
+                    {
+                        kind = "dimensionChanged",
+                        dimension = key,
+                        before = beforeVal,
+                        after = afterVal,
+                        delta = deltaVal,
+                        unit
+                    });
+                }
+            }
+            else if (in2)
+            {
+                var (afterVal, unit) = ConvertSystemValue(d2.SystemValue, d2.DimType);
+                diffs.Add(new { kind = "dimensionAdded", dimension = key, after = afterVal, unit });
+            }
+            else if (in1)
+            {
+                var (beforeVal, unit) = ConvertSystemValue(d1.SystemValue, d1.DimType);
+                diffs.Add(new { kind = "dimensionDeleted", dimension = key, before = beforeVal, unit });
+            }
+        }
+        return diffs;
+    }
+}

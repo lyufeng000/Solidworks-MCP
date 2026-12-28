@@ -54,7 +54,7 @@ public sealed partial class SwWorker
         int spans=Math.Max(1,(int)Math.Ceiling(Math.Abs(theta)/Math.Pow(targetMm/1000*384/(Math.Sqrt(2)*radius),.25)));
         Need(spans<=1024,"此尺寸/角度组合超过受控构造上限，不能降低精度自动通过。");
         double boundMm=Math.Sqrt(2)*radius*Math.Pow(theta/spans,4)/384*1000;
-        var modeler=(IModeler)App.GetModeler();var sheets=new List<IBody2>();IBody2? body=null;
+        var modeler=(IModeler)App.GetModeler();var sheets=new List<IBody2>();var tempSurfaces=new List<ISurface>();var sewnBodies=new List<object>();IBody2? body=null;
         GPoint Point(GPoint corner,double t)
         {var r=corner-input.Origin;return input.Origin+r*Math.Cos(theta*t)+Cross(input.Axis,r)*Math.Sin(theta*t)+input.Axis*(input.Length*t);}
         GPoint Derivative(GPoint corner,double t)
@@ -70,18 +70,22 @@ public sealed partial class SwWorker
         {
             int[] values=[ou,ov,nv,nu,0,0,3,0];var props=new double[4];Buffer.BlockCopy(values,0,props,0,32);
             var surface=Required<ISurface>(modeler.CreateBsplineSurface(props,uk,vk,points.SelectMany(p=>p.Array).ToArray()),"多项式边界面");
+            tempSurfaces.Add(surface);
             sheets.Add(Required<IBody2>(modeler.CreateSheetFromSurface(surface,new double[]{0,1,0,1}),"矩形参数域曲面"));
         }
+        Exception? primaryError = null;
         try
         {
             for(int i=0;i<4;i++)Sheet(2,4,2,guides[i].Length,[0,0,1,1],knots,guides[i].Zip(guides[(i+1)%4],(a,b)=>new[]{a,b}).SelectMany(x=>x).ToArray());
             foreach(double t in new[]{0.0,1.0})
             {
                 var corners=input.Corners.Select(c=>Point(c,t)).ToArray();
-                var cap=(ISurface)modeler.CreatePlanarSurface2(corners[0].Array,input.Axis.Array,(corners[1]-corners[0]).Normalized.Array);
+                var cap=Required<ISurface>(modeler.CreatePlanarSurface2(corners[0].Array,input.Axis.Array,(corners[1]-corners[0]).Normalized.Array),"扭转平面端盖曲面");
+                tempSurfaces.Add(cap);
                 sheets.Add(Required<IBody2>(modeler.CreateSheetFromSurface(cap,new double[]{0,(corners[1]-corners[0]).Length,0,(corners[3]-corners[0]).Length}),"扭转平面端盖"));
             }
             int error=0;var sewn=Items(modeler.CreateBodiesFromSheets2(sheets.Select(s=>new DispatchWrapper(s)).ToArray(),0,1e-10,ref error));
+            sewnBodies.AddRange(sewn);
             Need(error==0&&sewn.Length==1,"多项式面缝合失败，未创建结果特征。");body=(IBody2)sewn[0];Need(body.GetType()==0,"缝合未形成实体。");
             var integral=PolynomialBoundaryVolume(body);Need(integral!=null,"生成实体未通过独立边界积分检查。");
             var feature=Required<IFeature>(part.CreateFeatureFromBody3(body,false,0),"插入受控扭转实体");feature.Name=name??"多项式扭转实体";
@@ -91,7 +95,15 @@ public sealed partial class SwWorker
             return new { feature=Pack(feature,document),name=feature.Name,type=feature.GetTypeName2(),parameters=new {mode="polynomial",twistAngleDeg=angleDeg,spans,interpolationBoundMm=boundMm,nativeInterpolation=false},validation=Validate(document),
                 note="显式多项式扭转构造，结果为导入实体；原始矩形与直线路径保留并检查一致性。不是原生 Sweep 特征，源尺寸变化后必须重新生成。" };
         }
+        catch (Exception ex) { primaryError = ex; throw; }
         finally
-        {foreach(var sheet in sheets)if(Marshal.IsComObject(sheet))Marshal.ReleaseComObject(sheet);if(body!=null&&Marshal.IsComObject(body))Marshal.ReleaseComObject(body);}
+        {
+            RunCleanup(primaryError, () => d.ClearSelection2(true), "多项式扭转后清除选择失败");
+            foreach (var surf in tempSurfaces.Distinct(ReferenceEqualityComparer.Instance)) SafeReleaseCom(surf);
+            foreach (var sheet in sheets.Distinct(ReferenceEqualityComparer.Instance)) SafeReleaseCom(sheet);
+            foreach (var sb in sewnBodies.Distinct(ReferenceEqualityComparer.Instance))
+                if (body == null || !Same(sb, body)) SafeReleaseCom(sb);
+            SafeReleaseCom(body);
+        }
     }
 }

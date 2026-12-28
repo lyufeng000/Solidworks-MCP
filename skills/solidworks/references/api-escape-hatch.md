@@ -1,6 +1,11 @@
 # 选择集、持久引用、底层 API 逃生舱与故障恢复
 
-当 70 个高层封装命令未直接覆盖特定能力（如曲面、钣金、方程、配置、工程图、自定义属性或特定插件属性）时，通过 `sw select` 分组直达本机已加载的 **694 个 SOLIDWORKS Interop 接口、10,835 个方法、4,481 个属性与 1,409 组枚举**。
+先用 `sw doc capabilities` 查看实际加载的 Interop 和只读类型库，再用 `sw doc addins` 查本机注册项。命令数量、接口数量和实测功能数量分别统计。
+
+- 用 `sw select api-search --library SWRoutingLib --query IRouteManager` 限定库名。`sw select api-search --library camworks --query "ICWApp5 GetVersion"` 可查原生签名。`metadataOnly=true` 的类型库不支持直接调用。
+- 若 `complete=false`，保留并检查 `errors`。在部分 MSFT 类型库中，缺失的基接口会使系统无法读取整个接口。对支持的记录，`localDeclarations` 列出通过成员编号和名称校验的本地声明。检索结果中的 `declaredOnly=true` 不含继承成员，`signatureKind=vtable` 保留 HRESULT 和输出参数，外部类型引用显示为 `库名#IID`。例如用 Visualize 的 CATCloudEditorIDLItfTypeLib 库名检索 `CldImportOperator SetAxisSystem`。勿据此推断插件已安装完整或可调用。
+- 连接 SW 后，用 `sw doc addins --action bind --plugin <CLSID>` 绑定清单中的已加载插件。读取 `handle.ref`，核对接口和签名。此操作不会加载插件。`sw doc addins --action cam` 可读取已加载的 CAM 2026 版本。
+- 操作自定义属性时，从 `IModelDoc2.Extension` 获取 `IModelDocExtension.CustomPropertyManager`，文档级 `ConfigName` 传空串。用 `ICustomPropertyManager.Add3` 写入并用 `Get6` 的 `outParameters.ResolvedValOut` 读回。
 
 ## 1. 选择集与持久引用
 
@@ -60,7 +65,7 @@ sw select api-invoke --json '{
 ## 3. 弹窗监控、进程状态与故障恢复
 
 - **无阻塞状态探针**：当操作耗时偏长怀疑出现 SOLIDWORKS 模态弹窗时，可独立执行 `sw doc status`（绕过 COM 队列，只读检查 `processAlive`、`comOperationRunning`、`operationElapsedMs`、`potentiallyBlocked`、`blockingDialogCount` / `nonBlockingDialogCount`、窗口正文与 `allProcesses` 全实例列表；非模态信息/介绍窗计入 `nonBlockingDialogCount` 且不误报 `potentiallyBlocked`）。
-- **多实例处理**：多 SW 进程共存时通过 `allProcesses` 识别活动实例，用 `sw doc connect` 按 `--process-id` / `--target-document` 切换，或传 `--close-empty-instances true` 清理多余空进程。检测到未知弹窗切勿自动点“是”。
+- **多实例处理**：多 SW 进程共存时通过 `allProcesses` 识别活动实例，用 `sw doc connect` 按 `--process-id` / `--target-document` 切换；旧参数 `--close-empty-instances true` 仅返回保留提示，不再关闭其他空白实例。检测到未知弹窗切勿自动点“是”。
 - **事件声音**：建模操作会自动临时静音 SW 事件提示音并恢复原值，不能靠有无提示音判断成败。
 
 ### 常见故障恢复决策表

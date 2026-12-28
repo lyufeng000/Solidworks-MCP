@@ -555,8 +555,22 @@ internal static partial class FlowNativeComBridge
     internal static string BuildAutomationModeDiagnostic(int pid) =>
         $"SOLIDWORKS 进程 PID={pid} 当前处于 COM 嵌入/自动化启动模式（-Embedding / /Automation），SOLIDWORKS Flow Simulation 插件（FW03.dll）不支持在该模式下注册原生 ROT，且在已有打开文档时动态调用 LoadAddIn 会触发访问冲突崩溃（FW03.dll 0xC0000005）；已拦截动态加载以保护会话安全。请以常规方式启动 SLDWORKS.exe 后再连接并执行原生 Flow 操作。";
 
-    internal static FlowAddInAcquireResult? EvaluateAutomationLoadGuard(int pid, string? commandLine) =>
-        IsComAutomationCommandLine(commandLine)
+    internal static string BuildUnknownCommandLineDiagnostic(int pid) =>
+        $"无法读取 SOLIDWORKS 进程 PID={pid} 的启动命令行（常见原因：SOLIDWORKS 以管理员权限运行而当前客户端为普通权限，导致权限隔离无法确认是否为 -Embedding / /Automation 模式）。为防止动态调用 LoadAddIn(FW03.dll) 触发访问冲突闪退（0xC0000005），已拒绝冒险自动加载 Flow Simulation 插件。请保持权限一致，或在 SOLIDWORKS 内预先勾选启用 Flow Simulation 插件后重试。";
+
+    internal static FlowAddInAcquireResult? EvaluateAutomationLoadGuard(int pid, string? commandLine)
+    {
+        if (string.IsNullOrWhiteSpace(commandLine))
+        {
+            return new FlowAddInAcquireResult(
+                null,
+                FreshlyLoaded: false,
+                LoadRejected: true,
+                LoadSucceeded: false,
+                Error: BuildUnknownCommandLineDiagnostic(pid));
+        }
+
+        return IsComAutomationCommandLine(commandLine)
             ? new FlowAddInAcquireResult(
                 null,
                 FreshlyLoaded: false,
@@ -564,9 +578,11 @@ internal static partial class FlowNativeComBridge
                 LoadSucceeded: false,
                 Error: BuildAutomationModeDiagnostic(pid))
             : null;
+    }
 
 #if !OFFLINE_TESTS
-    internal static object Parameters(ISldWorks app, IModelDoc2 doc, string? name, JsonElement? request)
+    internal static object Parameters(ISldWorks app, IModelDoc2 doc, string? name, JsonElement? request,
+        Func<string, string, int>? loadAddIn = null)
     {
         var path = doc.GetPathName();
         if (string.IsNullOrWhiteSpace(path) || !SwWorker.Same(app.ActiveDoc, doc))
@@ -578,7 +594,7 @@ internal static partial class FlowNativeComBridge
         bool loaded = false;
         try
         {
-            if (!TryEnsureAndAttachNikBaseApi(app, pid, rcws, out nik, out loaded, out var ia, out var error) || ia == null)
+            if (!TryEnsureAndAttachNikBaseApi(app, pid, rcws, out nik, out loaded, out var ia, out var error, loadAddIn) || ia == null)
                 throw new InvalidOperationException($"Flow Simulation 附加失败。{error}");
 
             object Get(object target, string member, params object[] args) =>
@@ -727,7 +743,7 @@ internal static partial class FlowNativeComBridge
         }
         finally
         {
-            CleanupNativeSession(null, false, null, false, null, nik, loaded, rcws);
+            CleanupNativeSession(null, false, null, false, nik, loaded, rcws);
         }
     }
 #endif

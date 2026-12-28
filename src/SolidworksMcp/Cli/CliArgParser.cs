@@ -23,7 +23,7 @@ internal static class CliArgParser
         string? jsonFile = null;
         bool readStdin = false;
 
-        var cliOverrides = new List<(ParamDescriptor Param, string? RawValue, bool ExplicitBoolFalse)>();
+        var cliOverrides = new List<(ParamDescriptor Param, string RawFlag, string? RawValue, bool ExplicitBoolFalse)>();
 
         for (int i = 0; i < tokens.Length; i++)
         {
@@ -95,7 +95,7 @@ internal static class CliArgParser
             if (explicitNoBool)
             {
                 if (inlineVal != null) throw new CliArgumentException($"否定布尔开关 \"--{rawFlag}\" 不接受赋值。");
-                cliOverrides.Add((param, "false", true));
+                cliOverrides.Add((param, rawFlag, "false", true));
                 continue;
             }
 
@@ -103,15 +103,15 @@ internal static class CliArgParser
             {
                 if (inlineVal != null)
                 {
-                    cliOverrides.Add((param, inlineVal, false));
+                    cliOverrides.Add((param, rawFlag, inlineVal, false));
                 }
                 else if (i + 1 < tokens.Length && IsBoolLiteral(tokens[i + 1]))
                 {
-                    cliOverrides.Add((param, tokens[++i], false));
+                    cliOverrides.Add((param, rawFlag, tokens[++i], false));
                 }
                 else
                 {
-                    cliOverrides.Add((param, "true", false));
+                    cliOverrides.Add((param, rawFlag, "true", false));
                 }
             }
             else
@@ -127,7 +127,7 @@ internal static class CliArgParser
                         throw new CliArgumentException($"参数 \"{param.Flag}\" 缺少值。", $"类型: {param.TypeDisplay}");
                     val = tokens[++i];
                 }
-                cliOverrides.Add((param, val, false));
+                cliOverrides.Add((param, rawFlag, val, false));
             }
         }
 
@@ -155,6 +155,14 @@ internal static class CliArgParser
         foreach (var group in groupedOverrides)
         {
             var param = group.First().Param;
+            var underlying = Nullable.GetUnderlyingType(param.ClrType) ?? param.ClrType;
+            bool isRepeatableArray = underlying == typeof(string[]) || underlying == typeof(double[]) || underlying == typeof(int[]);
+            if (!isRepeatableArray && group.Count() > 1)
+            {
+                var usedFlags = group.Select(x => "--" + x.RawFlag).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                if (usedFlags.Length > 1)
+                    throw new CliArgumentException($"参数 {param.Flag} 通过不同别名重复指定（{string.Join(", ", usedFlags)}）。");
+            }
             var rawValues = group.Select(x => x.RawValue!).ToArray();
             merged[param.Name] = ParseCliValueToJsonNode(param, rawValues);
         }
@@ -267,6 +275,55 @@ internal static class CliArgParser
         return lookup.TryGetValue(norm, out var found) ? found : null;
     }
 
+    public static bool HasHelpFlag(ToolDescriptor tool, string[] tokens)
+    {
+        var paramLookup = BuildParamLookup(tool);
+        for (int i = 0; i < tokens.Length; i++)
+        {
+            var tok = tokens[i];
+            if (tok is "--help" or "-h")
+                return true;
+            if (tok is "--json" or "--json-file")
+            {
+                i++; // skip value
+                continue;
+            }
+            if (tok is "--pretty" or "--stdin"
+                || tok.StartsWith("--json=", StringComparison.Ordinal)
+                || tok.StartsWith("--json-file=", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            if (!tok.StartsWith("--", StringComparison.Ordinal))
+                continue;
+
+            string rawFlag = tok[2..];
+            if (rawFlag.Contains('='))
+                continue; // inline value
+
+            var param = ResolveParam(paramLookup, rawFlag);
+            if (param == null && rawFlag.StartsWith("no-", StringComparison.OrdinalIgnoreCase))
+            {
+                var positive = ResolveParam(paramLookup, rawFlag[3..]);
+                if (positive is { IsBool: true })
+                    continue; // negative bool flag takes no value
+            }
+            if (param == null)
+                continue;
+
+            if (param.IsBool)
+            {
+                if (i + 1 < tokens.Length && IsBoolLiteral(tokens[i + 1]))
+                    i++;
+            }
+            else
+            {
+                i++; // skip value token even if it looks like "-h" or "--help"
+            }
+        }
+        return false;
+    }
+
     static JsonObject ParseJsonObject(string raw, string source)
     {
         try
@@ -274,21 +331,31 @@ internal static class CliArgParser
             var node = JsonNode.Parse(raw);
             if (node is not JsonObject obj)
                 throw new CliArgumentException($"{source} 必须是 JSON 对象（{{...}}）。");
+            // Force lazy OrderedDictionary materialization here so duplicate keys raise CliArgumentException.
+            _ = obj.Count;
             return obj;
         }
         catch (JsonException ex)
         {
             throw new CliArgumentException($"{source} JSON 解析失败: {ex.Message}");
         }
+        catch (ArgumentException ex)
+        {
+            throw new CliArgumentException($"{source} JSON 存在重复键或格式无效: {ex.Message}");
+        }
     }
 
     static void MergeJsonObject(JsonObject target, JsonObject source, ToolDescriptor tool, Dictionary<string, ParamDescriptor> lookup)
     {
+        var seenInSource = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var kv in source)
         {
             var param = ResolveParam(lookup, kv.Key);
             if (param == null)
                 throw new CliArgumentException($"JSON 中存在未知参数 \"{kv.Key}\"。", $"运行 sw {tool.FullCommand} --help 查看可用参数。");
+            if (seenInSource.TryGetValue(param.Name, out var firstKey))
+                throw new CliArgumentException($"JSON 中参数 {param.Flag} 存在别名冲突（\"{firstKey}\" 与 \"{kv.Key}\" 不能同时指定）。");
+            seenInSource[param.Name] = kv.Key;
             target[param.Name] = kv.Value?.DeepClone();
         }
     }
@@ -324,9 +391,16 @@ internal static class CliArgParser
             return JsonValue.Create(n);
         }
 
+        if (t == typeof(long))
+        {
+            if (!long.TryParse(rawValues[^1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long l))
+                throw new CliArgumentException($"参数 {p.Flag} 需要长整数，收到 \"{rawValues[^1]}\"。");
+            return JsonValue.Create(l);
+        }
+
         if (t == typeof(double))
         {
-            if (!double.TryParse(rawValues[^1], NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out double d) || !double.IsFinite(d))
+            if (!double.TryParse(rawValues[^1], NumberStyles.Float, CultureInfo.InvariantCulture, out double d) || !double.IsFinite(d))
                 throw new CliArgumentException($"参数 {p.Flag} 需要有限数值，收到 \"{rawValues[^1]}\"。");
             return JsonValue.Create(d);
         }
@@ -362,6 +436,21 @@ internal static class CliArgParser
             }
         }
 
+        if (t == typeof(string[][]))
+        {
+            var raw = rawValues[^1];
+            try
+            {
+                var node = JsonNode.Parse(raw);
+                if (node is not JsonArray) throw new CliArgumentException($"参数 {p.Flag} 需要二维字符串数组 JSON，例如 \"[[\\\"A\\\",\\\"B\\\"]]\"。");
+                return node;
+            }
+            catch (JsonException ex)
+            {
+                throw new CliArgumentException($"参数 {p.Flag} 需要二维字符串数组 JSON: {ex.Message}");
+            }
+        }
+
         if (t == typeof(string[]))
         {
             if (rawValues.Length == 1 && rawValues[0].TrimStart().StartsWith('['))
@@ -379,15 +468,7 @@ internal static class CliArgParser
             var items = new JsonArray();
             foreach (var rv in rawValues)
             {
-                if (rawValues.Length == 1 && rv.Contains(','))
-                {
-                    foreach (var part in rv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                        items.Add(JsonValue.Create(part));
-                }
-                else
-                {
-                    items.Add(JsonValue.Create(rv));
-                }
+                items.Add(JsonValue.Create(rv));
             }
             return items;
         }
@@ -497,12 +578,24 @@ internal static class CliArgParser
             throw new CliArgumentException($"参数 {p.Flag} ({p.Name}) 需要整数。");
         }
 
+        if (t == typeof(long))
+        {
+            if (node is JsonValue jv)
+            {
+                if (jv.TryGetValue<long>(out var l)) return l;
+                if (jv.TryGetValue<int>(out var n)) return (long)n;
+                if (jv.TryGetValue<string>(out var s) && long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var pl)) return pl;
+            }
+            throw new CliArgumentException($"参数 {p.Flag} ({p.Name}) 需要长整数。");
+        }
+
         if (t == typeof(double))
         {
             if (node is JsonValue jv)
             {
                 if (jv.TryGetValue<double>(out var d) && double.IsFinite(d)) return d;
                 if (jv.TryGetValue<int>(out var n)) return (double)n;
+                if (jv.TryGetValue<long>(out var l)) return (double)l;
                 if (jv.TryGetValue<string>(out var s) && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var pd) && double.IsFinite(pd)) return pd;
             }
             throw new CliArgumentException($"参数 {p.Flag} ({p.Name}) 需要有限数值。");
@@ -522,7 +615,7 @@ internal static class CliArgParser
                 return list;
             }
             if (node is JsonValue sv && sv.TryGetValue<string>(out var single))
-                return single.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                return new[] { single };
             throw new CliArgumentException($"参数 {p.Flag} ({p.Name}) 需要字符串数组。");
         }
 
@@ -578,6 +671,29 @@ internal static class CliArgParser
                 return result;
             }
             throw new CliArgumentException($"参数 {p.Flag} ({p.Name}) 需要二维数值数组。");
+        }
+
+        if (t == typeof(string[][]))
+        {
+            if (node is JsonArray outer)
+            {
+                var result = new string[outer.Count][];
+                for (int i = 0; i < outer.Count; i++)
+                {
+                    if (outer[i] is not JsonArray inner)
+                        throw new CliArgumentException($"参数 {p.Flag} 需要二维字符串数组（第 {i} 项不是数组）。");
+                    var row = new string[inner.Count];
+                    for (int j = 0; j < inner.Count; j++)
+                    {
+                        if (inner[j] is JsonValue iv && iv.TryGetValue<string>(out var s)) row[j] = s;
+                        else if (inner[j] != null) row[j] = inner[j]!.ToString();
+                        else throw new CliArgumentException($"参数 {p.Flag}[{i}][{j}] 不能为 null。");
+                    }
+                    result[i] = row;
+                }
+                return result;
+            }
+            throw new CliArgumentException($"参数 {p.Flag} ({p.Name}) 需要二维字符串数组。");
         }
 
         try

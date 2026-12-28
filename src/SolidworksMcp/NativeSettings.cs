@@ -35,6 +35,21 @@ internal static class NativeSettings
             object Parse(JsonElement input)
             {
                 if (old is bool) return input.GetBoolean();
+                if (old is int)
+                {
+                    if (input.ValueKind != JsonValueKind.Number)
+                        throw new ArgumentException($"{key} 需要整数值。");
+                    double raw = input.GetDouble();
+                    if (!double.IsFinite(raw) || raw != Math.Truncate(raw) || raw < int.MinValue || raw > int.MaxValue)
+                        throw new ArgumentOutOfRangeException(key);
+                    return (int)raw;
+                }
+                if (old is long)
+                {
+                    if (input.ValueKind != JsonValueKind.Number)
+                        throw new ArgumentException($"{key} 需要长整数值。");
+                    return input.GetInt64();
+                }
                 double value = input.GetDouble();
                 if (!double.IsFinite(value) || ((key.EndsWith("Pa") || key.EndsWith("K")) && value <= 0))
                     throw new ArgumentOutOfRangeException(key);

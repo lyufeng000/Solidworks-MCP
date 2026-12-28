@@ -5,7 +5,11 @@
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$cSource = Join-Path $projectRoot 'src\SwLauncher\sw_launcher.c'
+$launcherSrcDir = Join-Path $projectRoot 'src\SwLauncher'
+$cSource = Join-Path $launcherSrcDir 'sw_launcher.c'
+$manifestFile = Join-Path $launcherSrcDir 'sw_launcher.manifest'
+$rcFile = Join-Path $launcherSrcDir 'sw_launcher.rc'
+$selfScript = $PSCommandPath
 
 if (-not $OutputPath) {
     $OutputPath = Join-Path $projectRoot 'artifacts\launcher\sw.exe'
@@ -16,15 +20,39 @@ if (-not (Test-Path -LiteralPath $outDir)) {
     New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 }
 
-if (-not $Force -and (Test-Path -LiteralPath $OutputPath -PathType Leaf) -and (Test-Path -LiteralPath $cSource -PathType Leaf)) {
-    $srcTime = (Get-Item -LiteralPath $cSource).LastWriteTimeUtc
-    $outTime = (Get-Item -LiteralPath $OutputPath).LastWriteTimeUtc
-    if ($outTime -ge $srcTime) {
+function Get-LauncherInputHash {
+    $inputs = @($selfScript, $cSource, $manifestFile, $rcFile)
+    $parts = foreach ($item in $inputs) {
+        if ($item -and (Test-Path -LiteralPath $item -PathType Leaf)) {
+            $h = (Get-FileHash -LiteralPath $item -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$(Split-Path -Leaf $item)=$h"
+        } else {
+            "$(Split-Path -Leaf $item)=MISSING"
+        }
+    }
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($parts -join "`n"))
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        return ([BitConverter]::ToString($sha.ComputeHash($bytes)) -replace '-', '').ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+$inputHash = Get-LauncherInputHash
+$stampDir = Join-Path $launcherSrcDir 'obj'
+$stampPath = Join-Path $stampDir 'launcher-build.sha256'
+
+if (-not $Force -and (Test-Path -LiteralPath $OutputPath -PathType Leaf) -and (Test-Path -LiteralPath $stampPath -PathType Leaf)) {
+    $outHash = (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $expectedStamp = "$inputHash $outHash"
+    $actualStamp = (Get-Content -LiteralPath $stampPath -Raw -Encoding UTF8).Trim()
+    if ($actualStamp -eq $expectedStamp) {
         [pscustomobject]@{
             path = $OutputPath
             kind = 'cached'
             bytes = (Get-Item -LiteralPath $OutputPath).Length
-            sha256 = (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            sha256 = $outHash
         } | ConvertTo-Json -Compress
         return
     }
@@ -39,7 +67,40 @@ try {
     $kind = ''
 
     if ($gcc -and $gcc.Source -and (Test-Path -LiteralPath $cSource -PathType Leaf)) {
-        & $gcc.Source -O2 -Wall -Wextra -municode -mconsole -static -static-libgcc -s -o $tmpExe $cSource
+        $gccArgs = @('-O2', '-Wall', '-Wextra', '-municode', '-mconsole', '-static', '-static-libgcc', '-s', '-o', $tmpExe, $cSource)
+        if ((Test-Path -LiteralPath $rcFile -PathType Leaf) -and (Test-Path -LiteralPath $manifestFile -PathType Leaf)) {
+            $gccDir = Split-Path -Parent $gcc.Source
+            $windresPath = Join-Path $gccDir 'windres.exe'
+            if (-not (Test-Path -LiteralPath $windresPath -PathType Leaf)) {
+                $wrCmd = Get-Command windres -ErrorAction SilentlyContinue
+                $windresPath = if ($wrCmd) { $wrCmd.Source } else { $null }
+            }
+            if (-not $windresPath) {
+                throw '已检测到 gcc 但未找到 windres，无法为 sw.exe 嵌入 longPathAware 清单。'
+            }
+            $resObj = Join-Path $tempDir 'sw_launcher_res.o'
+            Copy-Item -LiteralPath $rcFile -Destination (Join-Path $tempDir 'sw_launcher.rc') -Force
+            Copy-Item -LiteralPath $manifestFile -Destination (Join-Path $tempDir 'sw_launcher.manifest') -Force
+            Push-Location $tempDir
+            try {
+                & $windresPath --use-temp-file -O coff -i sw_launcher.rc -o sw_launcher_res.o
+            } finally {
+                Pop-Location
+            }
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $resObj -PathType Leaf)) {
+                throw '使用 windres 编译 src\SwLauncher\sw_launcher.rc 失败。'
+            }
+            # Suppress MinGW's implicit default-manifest.o so our explicit longPathAware manifest is the sole RT_MANIFEST.
+            $rawSpecs = (& $gcc.Source -dumpspecs) -join "`n"
+            if ($rawSpecs -match 'default-manifest\.o') {
+                $patchedSpecs = [regex]::Replace($rawSpecs, '%\{!shared:%:if-exists\(default-manifest\.o%s\)\}', '')
+                $specsFile = Join-Path $tempDir 'no-default-manifest.specs'
+                [IO.File]::WriteAllText($specsFile, $patchedSpecs, [Text.UTF8Encoding]::new($false))
+                $gccArgs = @("-specs=$specsFile") + $gccArgs
+            }
+            $gccArgs += $resObj
+        }
+        & $gcc.Source @gccArgs
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $tmpExe -PathType Leaf)) {
             throw '使用 gcc 编译 src\SwLauncher\sw_launcher.c 失败。'
         }
@@ -66,10 +127,44 @@ internal static class Program
             Environment.SetEnvironmentVariable(name, value);
     }
 
+    private static bool IsAbsPath(string val)
+    {
+        if (string.IsNullOrEmpty(val) || val.Length < 2) return false;
+        if (((val[0] >= 'A' && val[0] <= 'Z') || (val[0] >= 'a' && val[0] <= 'z')) &&
+            val[1] == ':' && val.Length >= 3 && (val[2] == '\\' || val[2] == '/'))
+            return true;
+        if ((val[0] == '\\' && val[1] == '\\') || (val[0] == '/' && val[1] == '/'))
+            return true;
+        return false;
+    }
+
     private static string ResolveRel(string baseDir, string val)
     {
         if (string.IsNullOrEmpty(val)) return "";
-        return Path.GetFullPath(Path.IsPathRooted(val) ? val : Path.Combine(baseDir, val));
+        if (val.Length >= 2 && ((val[0] >= 'A' && val[0] <= 'Z') || (val[0] >= 'a' && val[0] <= 'z')) &&
+            val[1] == ':' && (val.Length < 3 || (val[2] != '\\' && val[2] != '/')))
+            return "";
+        if ((val[0] == '\\' || val[0] == '/') && !IsAbsPath(val)) return "";
+        return Path.GetFullPath(IsAbsPath(val) ? val : Path.Combine(baseDir, val));
+    }
+
+    private static string ReadConfigText(string cfgPath)
+    {
+        byte[] raw = File.ReadAllBytes(cfgPath);
+        if (raw.Length >= 2 && raw[0] == 0xFF && raw[1] == 0xFE)
+            return Encoding.Unicode.GetString(raw, 2, raw.Length - 2);
+        if (raw.Length >= 2 && raw[0] == 0xFE && raw[1] == 0xFF)
+            return Encoding.BigEndianUnicode.GetString(raw, 2, raw.Length - 2);
+        if (raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF)
+            return Encoding.UTF8.GetString(raw, 3, raw.Length - 3);
+        try
+        {
+            return new UTF8Encoding(false, true).GetString(raw);
+        }
+        catch (DecoderFallbackException)
+        {
+            return Encoding.Default.GetString(raw);
+        }
     }
 
     private static string ExtractTail(string cmd)
@@ -98,7 +193,7 @@ internal static class Program
         var cfg = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (File.Exists(cfgPath))
         {
-            foreach (string raw in File.ReadAllLines(cfgPath, Encoding.UTF8))
+            foreach (string raw in ReadConfigText(cfgPath).Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 string line = raw.Trim();
                 if (line.Length == 0 || line[0] == '#' || line[0] == ';') continue;
@@ -185,7 +280,12 @@ internal static class Program
 }
 '@
         [IO.File]::WriteAllText($csPath, $csCode, [Text.UTF8Encoding]::new($false))
-        & $csc /nologo /optimize+ /platform:x64 /out:$tmpExe $csPath
+        $cscArgs = @('/nologo', '/optimize+', '/platform:x64', "/out:$tmpExe")
+        if (Test-Path -LiteralPath $manifestFile -PathType Leaf) {
+            $cscArgs += "/win32manifest:$manifestFile"
+        }
+        $cscArgs += $csPath
+        & $csc @cscArgs
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $tmpExe -PathType Leaf)) {
             throw '使用 csc.exe 编译 sw.exe 启动器失败。'
         }
@@ -206,12 +306,25 @@ internal static class Program
         $fs.Dispose()
     }
 
+    # Verify longPathAware manifest is embedded
+    $rawBin = [IO.File]::ReadAllBytes($tmpExe)
+    $asciiBin = [Text.Encoding]::ASCII.GetString($rawBin)
+    if ($asciiBin -notmatch 'longPathAware') {
+        throw '生成的 sw.exe 未包含 longPathAware 清单。'
+    }
+
     Copy-Item -LiteralPath $tmpExe -Destination $OutputPath -Force
+    $finalHash = (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if (-not (Test-Path -LiteralPath $stampDir)) {
+        New-Item -ItemType Directory -Path $stampDir -Force | Out-Null
+    }
+    [IO.File]::WriteAllText($stampPath, "$inputHash $finalHash`n", [Text.UTF8Encoding]::new($false))
+
     [pscustomobject]@{
         path = $OutputPath
         kind = $kind
         bytes = (Get-Item -LiteralPath $OutputPath).Length
-        sha256 = (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        sha256 = $finalHash
     } | ConvertTo-Json -Compress
 } finally {
     Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue

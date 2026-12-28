@@ -10,7 +10,7 @@ MCP 与 CLI 共用 `SwWorker`。`EngineeringValidation.cs` 读当前配置、单
 Agent / MCP 客户端
         │ stdio JSON-RPC（官方 MCP C# SDK）
         ▼
-SwTools：70 个工具，JSON 参数和结构化结果
+SwTools：89 个工具，JSON 参数和结构化结果
         │ 排队
         ▼
 SwWorker：专用 STA 线程 + Windows 消息泵 + 跨服务进程互斥锁
@@ -19,7 +19,7 @@ SwWorker：专用 STA 线程 + Windows 消息泵 + 跨服务进程互斥锁
 本机 SOLIDWORKS：文档、草图、特征、实体、装配
 ```
 
-`SwTools.cs` 只负责协议包装和工具定义；`SwWorker.cs` 负责线程、连接、句柄与通用调用；`Modeling.cs`、`Finishing.cs` 和 `ComplexModeling.cs` 实现建模行为；`ApiCatalog.cs` 从实际安装的类型库生成检索信息。
+`SwTools.cs` 只负责协议包装和工具定义；`SwWorker.cs` 负责线程、连接、句柄与通用调用；`Modeling.cs`、`Finishing.cs` 和 `ComplexModeling.cs` 实现建模行为；`ApiCatalog.cs` 从已安装的 Interop 生成检索信息。`NativeApiCatalog.cs` 通过 `LoadTypeLibEx(REGKIND_NONE)` 按需读取指定厂商类型库，无需注册。`AddIns.cs` 管理插件查询、限定的 Simulation 许可命令和 CAM 会话状态。
 
 ## COM 线程与生命周期
 
@@ -28,6 +28,15 @@ SwWorker：专用 STA 线程 + Windows 消息泵 + 跨服务进程互斥锁
 同一 Windows 会话内的本服务进程使用命名 Mutex 串行操作。此锁不能阻止人手操作 SW，也不能把多个 MCP 调用变成一个原子事务。写操作通过文档句柄校验活动文档，避免用户切换窗口后修改错模型。
 
 MCP 退出只释放自身对象引用，不退出 SW。SW 退出后再次连接会清理失效句柄。读取 API 元数据不要求 SW 已启动。
+
+### 专项工作流边界
+
+- `SwTools.Workflows.cs` 与 `SwTools.Plastics.cs` 注册专项入口。通过 `Cli/ToolRegistry.cs` 解析命令，命令帮助与 MCP 参数来自相同定义。Flow 厂商日志可能写入进程标准输出。stdio 模式保留单独的协议输出句柄，将原生 stdout 转到 stderr。
+- `InspectionHost.cs` 只向随构建提供的固定组件发送有界请求。Inspection、ScanTo3D 和旧 Motion 分别使用专用操作。临时 COM 类及启动项在操作或会话结束后清理。客户端不传入待执行代码。
+- `NativeControls.cs` 和 `NativeMenu.cs` 对前台步骤核对窗口所属进程、页面和结果。机器翻译、修改显示语言、折叠属性页或抢占前台都会影响识别。不得根据窗口消失推断成功。
+- `FlowResults.cs` 使用明确指定的 FLD。收敛判据须核对同次求解的目标记录。`FlowFieldGrid.cs` 以毫米生成规则坐标，按米调用场量求值器。VTI 保留原场量顺序，标记 6、7、8 同时存在时另存速度向量。
+- `ToolboxCatalog.cs` 通过 Windows SQLite 只读访问本机启用的目录。有限的配置表达式由 `ToolboxRules.cs` 解析。无法确定的字段或冲突尺寸会阻止创建。模型只在临时工作文件中改变，另存前校验尺寸、压缩状态和实体。
+- `CamInterfaces.cs` 和 `CamSimulation.cs` 仅声明所需的双接口成员。运行前核对文档、单位和装夹，写操作需显式确认。后处理会再次调用差异仿真。
 
 ## 对象与类型
 

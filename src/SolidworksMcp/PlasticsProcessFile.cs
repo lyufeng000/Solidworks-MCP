@@ -62,6 +62,75 @@ internal static class PlasticsProcessFile
 
     private static string Digest(byte[] data) => Convert.ToHexString(SHA256.HashData(data));
 
+    internal static (Encoding Encoding, int BomLength, byte[] Preamble) DetectEncoding(byte[] data)
+    {
+        if (data.Length >= 2 && data[0] == 0xFF && data[1] == 0xFE)
+        {
+            var enc = new UnicodeEncoding(bigEndian: false, byteOrderMark: true, throwOnInvalidBytes: true);
+            return (enc, 2, enc.GetPreamble());
+        }
+        if (data.Length >= 2 && data[0] == 0xFE && data[1] == 0xFF)
+        {
+            var enc = new UnicodeEncoding(bigEndian: true, byteOrderMark: true, throwOnInvalidBytes: true);
+            return (enc, 2, enc.GetPreamble());
+        }
+        if (data.Length >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF)
+        {
+            var enc = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true, throwOnInvalidBytes: true);
+            return (enc, 3, enc.GetPreamble());
+        }
+        // Latin1 is a byte-preserving mapping, including for localized single-byte ANSI comment text.
+        return (Encoding.Latin1, 0, []);
+    }
+
+    internal static string DecodeWithOriginalEncoding(byte[] data, Encoding encoding, int bomLength)
+    {
+        if (data.Length < bomLength)
+            throw new InvalidDataException("PRC 文件头不完整。");
+        return encoding.GetString(data, bomLength, data.Length - bomLength);
+    }
+
+    internal static byte[] EncodeWithOriginalEncoding(string text, Encoding encoding, byte[] preamble)
+    {
+        byte[] body = encoding.GetBytes(text);
+        if (preamble.Length == 0) return body;
+        byte[] result = new byte[preamble.Length + body.Length];
+        Buffer.BlockCopy(preamble, 0, result, 0, preamble.Length);
+        Buffer.BlockCopy(body, 0, result, preamble.Length, body.Length);
+        return result;
+    }
+
+    internal static byte[] WriteAndVerifyOutput(string outputPath, byte[] candidate, Func<byte[], bool> verifyReadback)
+    {
+        bool created = false;
+        bool verified = false;
+        try
+        {
+            byte[] readback;
+            using (var dest = File.Open(outputPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+            {
+                created = true;
+                dest.Write(candidate);
+                dest.Flush(true);
+                dest.Position = 0;
+                readback = new byte[dest.Length];
+                dest.ReadExactly(readback);
+            }
+            if (!readback.SequenceEqual(candidate) || !verifyReadback(readback))
+                throw new IOException("PRC 新文件回读失败，已清理损坏输出文件，请勿使用。");
+            verified = true;
+            return readback;
+        }
+        finally
+        {
+            if (created && !verified)
+            {
+                try { if (File.Exists(outputPath)) File.Delete(outputPath); }
+                catch { /* 不掩盖回读或写入主异常 */ }
+            }
+        }
+    }
+
     public static object Execute(string operation, JsonElement? input, bool requireAddIn)
     {
         if (requireAddIn || operation is not ("prc_read" or "prc_sync") || !input.HasValue)
@@ -70,12 +139,15 @@ internal static class PlasticsProcessFile
         var args = NativeSettings.Fields(input.Value, write
             ? ["source", "output", "sha256", "section", "changes"] : ["source"]);
         string source = FilePath(args["source"]);
-        using var file = File.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (file.Length > 4_194_304) throw new InvalidDataException("PRC 文件超过 4 MiB。");
-        byte[] data = new byte[file.Length];
-        file.ReadExactly(data);
-        // Latin1 is a byte-preserving mapping, including for localized comment text.
-        string text = Encoding.Latin1.GetString(data);
+        byte[] data;
+        using (var file = File.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            if (file.Length > 4_194_304) throw new InvalidDataException("PRC 文件超过 4 MiB。");
+            data = new byte[file.Length];
+            file.ReadExactly(data);
+        }
+        var (encoding, bomLength, preamble) = DetectEncoding(data);
+        string text = DecodeWithOriginalEncoding(data, encoding, bomLength);
         var sections = Parse(text);
         string? output = null;
         if (write)
@@ -102,16 +174,19 @@ internal static class PlasticsProcessFile
                 var cell = sections[index][id];
                 builder.Remove(cell.Offset, cell.Length).Insert(cell.Offset, value.ToString("F6", CultureInfo.InvariantCulture));
             }
-            byte[] candidate = Encoding.Latin1.GetBytes(builder.ToString());
-            using var dest = File.Open(output, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
-            dest.Write(candidate);
-            dest.Flush(true);
-            dest.Position = 0;
-            data = new byte[dest.Length];
-            dest.ReadExactly(data);
-            sections = Parse(Encoding.Latin1.GetString(data));
-            if (!data.SequenceEqual(candidate) || edits.Any(p => sections[index][p.Key].Value != p.Value))
-                throw new IOException("PRC 新文件回读失败，请勿使用。");
+            byte[] candidate = EncodeWithOriginalEncoding(builder.ToString(), encoding, preamble);
+            List<Dictionary<string, Cell>>? verifiedSections = null;
+            data = WriteAndVerifyOutput(output, candidate, readback =>
+            {
+                if (preamble.Length > 0 && (readback.Length < preamble.Length || !readback.AsSpan(0, preamble.Length).SequenceEqual(preamble)))
+                    return false;
+                var reparsed = Parse(DecodeWithOriginalEncoding(readback, encoding, bomLength));
+                if ((uint)index >= reparsed.Count || edits.Any(p => !reparsed[index].TryGetValue(p.Key, out var c) || c.Value != p.Value))
+                    return false;
+                verifiedSections = reparsed;
+                return true;
+            });
+            sections = verifiedSections!;
         }
         return new
         {

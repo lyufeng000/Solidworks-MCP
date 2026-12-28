@@ -10,16 +10,27 @@ namespace SolidworksMcp;
 public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
 {
     static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-    async Task<CallToolResult> Do(Func<SwWorker, object?> action, CancellationToken ct, bool outsideComQueue = false, bool quietEvents = false)
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string,
+        (long Ok, long Error, string? Message, string Last)> attempts = new();
+    internal static void RecordAttempt(string methodName, bool ok, string? error = null)
+    {
+        if (ok)
+            attempts.AddOrUpdate(methodName, (1, 0, null, "returned"), (_, c) => (c.Ok + 1, c.Error, c.Message, "returned"));
+        else
+            attempts.AddOrUpdate(methodName, (0, 1, error, "failed"), (_, c) => (c.Ok, c.Error + 1, error, "failed"));
+    }
+    async Task<CallToolResult> Do(Func<SwWorker, object?> action, CancellationToken ct, bool outsideComQueue = false, bool quietEvents = false, [System.Runtime.CompilerServices.CallerMemberName] string caller = "")
     {
         try
         {
             var value = outsideComQueue ? action(worker) : await worker.Run(action, ct, quietEvents);
             var node = JsonSerializer.SerializeToNode(new { ok = true, data = value }, Json)!.AsObject();
+            RecordAttempt(caller, ok: true);
             return new CallToolResult { Content = [new TextContentBlock { Text = node.ToJsonString(Json) }], StructuredContent = JsonSerializer.SerializeToElement(node) };
         }
         catch (Exception e)
         {
+            RecordAttempt(caller, ok: false, e.Message);
             Console.Error.WriteLine(e.ToString());
             var node = JsonSerializer.SerializeToNode(new { ok = false, error = e.Message, type = e.GetType().Name, hresult = $"0x{e.HResult:X8}", recovery = "先读取文档、特征和几何状态；失败操作可能已产生部分更改，不要盲目重复。" }, Json)!.AsObject();
             if (e is UtilitiesException utilities)
@@ -31,8 +42,11 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
     [McpServerTool(Name = "sw_capabilities", ReadOnly = true), Description("读取本机接口库覆盖统计和单位约定；接口覆盖数不等于实测数。")]
     public Task<CallToolResult> Capabilities(CancellationToken ct) => Do(w => new { api = catalog.Statistics(), compatibility = SwCompatibility.Describe(w.CurrentRevision), units = new { modelingTools = "mm/deg（工具参数明确标注）", rawApi = "SOLIDWORKS 原生 SI：m/rad/kg" }, workflow = "读取→规划→建模→尺寸及约束读回→重建→几何核验→装配干涉→保存→交付决策（离线文件关闭文档并释放进程；人机实时协同保持窗口打开）", collaboration = new { multiInstance = "sw_connect 通过 COM ROT（SolidWorks_PID_<pid>）与 Z-order 发现全部运行实例，默认自动跳过空实例直连有打开文档的实例；支持指定 processId、targetDocument ；保留其他空实例。", liveSession = "通过 sw_documents 检查 activeSketch 与 selectionCount，用 sw_select(readOnly=true) 读取用户鼠标选中的面/边/特征/尺寸句柄；协同完成后保持用户窗口打开，不强行关文档或杀进程。", offlineDelivery = "离线打开/新建文件修改交付时，保存截图后调用 sw_document_close(releaseProcess=true) 关闭文档并尝试正常退出本会话启动的空闲实例。" }, automation = new { eventSounds = "建模/验证及原始 API call/set 期间临时关闭 SW 事件音效，操作结束恢复；显式声音偏好读写例外。", dialogs = "通过 sw_session_status 独立读取；未知弹窗不自动确认。" }, reference = "句柄仅在本 MCP 进程和对象存活期间有效；跨会话保存使用持久引用。" }, ct, outsideComQueue: true);
 
-    [McpServerTool(Name = "sw_api_search", ReadOnly = true), Description("检索已安装版本的全部主 API 接口、方法、属性和枚举。query 支持空格分隔的多个英文关键词；返回分页结果。")]
-    public Task<CallToolResult> Search(string query, int offset = 0, int limit = 25, CancellationToken ct = default) => Do(_ => catalog.Search(query, offset, limit), ct, outsideComQueue: true);
+    [McpServerTool(Name = "sw_addins"), Description("列出本机注册插件以及连接实例的 Simulation 命令和 CAM 状态。action=list 只读。probe 逐项检查注册插件的回调。load 显式加载 plugin=inspection/visualize。action=bind 通过 plugin 指定已注册插件的 CLSID/ProgID，获取已加载对象句柄。action=cam 查询已加载的 CAM 版本。action=simulation 通过原生命令请求 license=standard/professional/premium/designer，可能占用网络许可，不提交求解。action=pause_cam/restore_cam 在 SOLIDWORKS 2026 空实例中临时停用或恢复 CAM。")]
+    public Task<CallToolResult> AddIns(string action = "list", string? license = null, string? plugin = null, CancellationToken ct = default) => Do(w => w.AddIns(action, license, plugin), ct);
+
+    [McpServerTool(Name = "sw_api_search", ReadOnly = true), Description("检索已安装版本的全部主 API 接口、方法、属性和枚举。query 支持空格分隔的多个英文关键词。library 可限定 Interop 库或按 sw_capabilities 的 nativeTypeLibraries 检索只读类型库和签名。")]
+    public Task<CallToolResult> Search(string query, int offset = 0, int limit = 25, string? library = null, CancellationToken ct = default) => Do(_ => catalog.Search(query, offset, limit, library), ct, outsideComQueue: true);
 
     [McpServerTool(Name = "sw_api_describe", ReadOnly = true), Description("读取接口/枚举的真实签名，含参数名、类型、out/ref、可读写性和官方帮助链接。调用底层 API 前必须读取。")]
     public Task<CallToolResult> Describe(string type, string? member = null, CancellationToken ct = default) => Do(_ => catalog.Describe(type, member), ct, outsideComQueue: true);
@@ -52,10 +66,10 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
     [McpServerTool(Name = "sw_session_status", ReadOnly = true), Description("独立于 COM 队列读取已连接 SW 进程、本机所有运行中 SW 实例列表 allProcesses（含主窗口标题、前台标记及 Z-order）和可见对话框；COM 等待时仍可查询。只读，不点击、不关闭、不自动重试建模。")]
     public Task<CallToolResult> SessionStatus(CancellationToken ct = default) => Do(w => w.SessionStatus(), ct, true);
 
-    [McpServerTool(Name = "sw_document_new"), Description("使用本机模板创建 part/assembly/drawing 文档。template 可为明确的模板绝对路径。")]
-    public Task<CallToolResult> NewDocument(string kind, string? template = null, CancellationToken ct = default) => Do(w => w.NewDocument(kind, template), ct, quietEvents: true);
+    [McpServerTool(Name = "sw_document_new"), Description("使用本机模板创建 part/assembly/drawing 文档。template 可为明确的模板绝对路径。SOLIDWORKS 2026 在空实例中默认临时停用 CAM，最后一个文档关闭后恢复。keepCam=true 保留当前插件状态，创建装配体时有原生退出风险。")]
+    public Task<CallToolResult> NewDocument(string kind, string? template = null, bool keepCam = false, CancellationToken ct = default) => Do(w => w.NewDocument(kind, template, keepCam), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_document_open"), Description("打开原生零件、装配、工程图，默认只读；如当前实例已打开则返回现有文档；若另一 SW 实例已打开该文件且当前为空实例则自动切换过去复用，否则提示切换避免只读冲突。")]
+    [McpServerTool(Name = "sw_document_open"), Description("打开原生零件、装配、工程图，默认只读。SOLIDWORKS 2026 在空实例临时暂停已加载的 CAM，最后一个文档关闭后恢复。如当前实例已打开则返回现有文档；若另一 SW 实例已打开该文件且当前为空实例则自动切换过去复用，否则提示切换避免只读冲突。")]
     public Task<CallToolResult> Open(string path, bool readOnly = true, CancellationToken ct = default) => Do(w => w.OpenDocument(path, readOnly), ct, quietEvents: true);
 
     [McpServerTool(Name = "sw_document_activate"), Description("显式激活文档，避免重建询问弹窗；返回 needsRebuild，实际重建由后续 sw_validate 执行。建模工具拒绝修改未激活文档。")]
@@ -79,16 +93,16 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
     [McpServerTool(Name = "sw_reference_resolve", ReadOnly = true), Description("在明确的目标文档中恢复 base64 持久引用；检查错误码，不猜测替代实体。")]
     public Task<CallToolResult> ResolvePersistent(string document, string base64, CancellationToken ct = default) => Do(w => w.ResolvePersistent(document, base64), ct);
 
-    [McpServerTool(Name = "sw_sketch_begin"), Description("在基准面或平面面句柄 support 上新建草图；未指定 support 时使用前三个基准面之一 planeIndex=0/1/2。")]
-    public Task<CallToolResult> SketchBegin(string document, string? support = null, int planeIndex = 0, CancellationToken ct = default) => Do(w => w.SketchBegin(document, support, planeIndex), ct, quietEvents: true);
+    [McpServerTool(Name = "sw_sketch_begin"), Description("在基准面或平面面句柄 support 上新建草图；未指定 support 时使用前三个基准面之一 planeIndex=0/1/2。threeD=true 在模型坐标系新建三维草图，此时不传平面。")]
+    public Task<CallToolResult> SketchBegin(string document, string? support = null, int planeIndex = 0, bool threeD = false, CancellationToken ct = default) => Do(w => w.SketchBegin(document, support, planeIndex, threeD), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_sketch_entities"), Description("按草图局部坐标创建几何，单位 mm。entities: [{kind:'rectangle'|'line'|'centerline',start:[x,y],end:[x,y]},{kind:'circle',center:[x,y],radiusMm:5},{kind:'arc',center:[x,y],start:[x,y],end:[x,y],clockwise:false}]。精确批量绘制可用 inferRelations=false 关闭自动捕捉和推理。返回每个实体句柄；错误可能留下已创建元素。")]
+    [McpServerTool(Name = "sw_sketch_entities"), Description("三维草图以模型 [x,y,z] 坐标创建 point/line/centerline，点用 {kind:'point',position:[x,y,z]}。二维草图按局部坐标创建几何，单位 mm。entities: [{kind:'rectangle'|'line'|'centerline',start:[x,y],end:[x,y]},{kind:'circle',center:[x,y],radiusMm:5},{kind:'arc',center:[x,y],start:[x,y],end:[x,y],clockwise:false}]。精确批量绘制可用 inferRelations=false 关闭自动捕捉和推理。返回每个实体句柄；错误可能留下已创建元素。")]
     public Task<CallToolResult> SketchEntities(string document, JsonElement entities, bool inferRelations = true, CancellationToken ct = default) => Do(w => w.SketchEntities(document, entities, inferRelations), ct, quietEvents: true);
 
     [McpServerTool(Name = "sw_sketch_spline"), Description("在活动二维草图创建三次非有理 B-spline；controlPointsMm 是局部 [x,y] 控制点，knots 可省略以生成夹持均匀节点。逐点读回核对形状。fixedShape 默认 false；true 显式固定控制多边形定义的曲线，其他几何仍需设计约束。")]
     public Task<CallToolResult> SketchSpline(string document, double[][] controlPointsMm, double[]? knots = null, bool fixedShape = false, CancellationToken ct = default) => Do(w => w.SketchSpline(document, controlPointsMm, knots, fixedShape), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_sketch_relation"), Description("对实体添加明确几何关系。线使用 sgHORIZONTAL2D/sgVERTICAL2D；两点使用 sgHORIZONTALPOINTS2D/sgVERTICALPOINTS2D（旧名 sgVERTPOINTS2D 自动兼容）。另支持 sgCOINCIDENT/sgPARALLEL/sgPERPENDICULAR/sgTANGENT/sgCONCENTRIC/sgSAMELENGTH。需核对关系对象和求解结果，不用全部固定代替设计约束。")]
+    [McpServerTool(Name = "sw_sketch_relation"), Description("对实体添加明确几何关系。线使用 sgHORIZONTAL2D/sgVERTICAL2D；两点使用 sgHORIZONTALPOINTS2D/sgVERTICALPOINTS2D（旧名 sgVERTPOINTS2D 自动兼容）。另支持 sgCOINCIDENT/sgATPIERCE/sgPARALLEL/sgPERPENDICULAR/sgTANGENT/sgCONCENTRIC/sgSAMELENGTH/sgSYMMETRIC/sgFIXED。需核对关系对象和求解结果，不用全部固定代替设计约束。")]
     public Task<CallToolResult> Relation(string document, string[] entities, string relation, CancellationToken ct = default) => Do(w => w.Relation(document, entities, relation), ct, quietEvents: true);
 
     [McpServerTool(Name = "sw_dimension_add"), Description("为选择实体添加驱动尺寸并读回。dimensionType=-1 自动，11 水平，12 垂直，5 半径，6 直径。positionMm=[x,y,z]；value 配合 unit=mm/m/deg/rad。返回 name 全名及 localName 文档内名称；后者可在文件保存改名后用于 sw_dimension_set。实际类型以 displayType 为准。")]
@@ -103,8 +117,8 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
     [McpServerTool(Name = "sw_sketch_end"), Description("结束草图，返回用于后续拉伸的特征句柄及约束状态。")]
     public Task<CallToolResult> SketchEnd(string document, CancellationToken ct = default) => Do(w => w.SketchEnd(document), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_extrude"), Description("对已结束草图拉伸凸台或切除，depthMm 为 mm；endCondition=blind/mid_plane，切除还支持 through_all。返回特征及重建/几何报告。")]
-    public Task<CallToolResult> Extrude(string document, string sketch, double depthMm, bool cut = false, string endCondition = "blind", bool reverse = false, string? name = null, CancellationToken ct = default) => Do(w => w.Extrude(document, sketch, depthMm, cut, endCondition, reverse, name), ct, quietEvents: true);
+    [McpServerTool(Name = "sw_extrude"), Description("对已结束草图拉伸凸台或切除，depthMm 为 mm（切除且 endCondition=through_all 时可省略或 <=0）；endCondition=blind/mid_plane，切除还支持 through_all；支持 reverse 反向与可选特征名 name。返回特征及重建/几何报告。")]
+    public Task<CallToolResult> Extrude(string document, string sketch, double depthMm = 0, bool cut = false, string endCondition = "blind", bool reverse = false, string? name = null, CancellationToken ct = default) => Do(w => w.Extrude(document, sketch, depthMm, cut, endCondition, reverse, name), ct, quietEvents: true);
 
     [McpServerTool(Name = "sw_geometry", ReadOnly = true), Description("分页查询零件 bodies/faces/edges。实体包围盒通过极值点精算，面包围盒为近似；边含顶点位置、面含面积法向量，单位 mm/mm²。")]
     public Task<CallToolResult> Geometry(string document, string kind = "bodies", int offset = 0, int limit = 100, CancellationToken ct = default) => Do(w => w.Geometry(document, kind, offset, limit), ct);
@@ -113,8 +127,8 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
     public Task<CallToolResult> Validate(string document, bool precise = true,
         [Description("零件目标。dimensions 项用 name/value/unit/tolerance，holes 项用 centerMm/diameterMm/toleranceMm，可选 depthMm 以及 axis/angularToleranceDeg。未传目标时 acceptance=null。")] JsonElement? expectations = null, CancellationToken ct = default) => Do(w => w.Validate(document, precise, expectations), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_component_add"), Description("在装配中插入本地零件/子装配，以真实变换矩阵设置位置，translationMm=[x,y,z]。必要时加载源文档并保持打开；fixedComponent 控制固定。")]
-    public Task<CallToolResult> ComponentAdd(string document, string path, double[] translationMm, bool fixedComponent = false, CancellationToken ct = default) => Do(w => w.AddComponent(document, path, translationMm, fixedComponent), ct, quietEvents: true);
+    [McpServerTool(Name = "sw_component_add"), Description("在装配中插入本地零件/子装配，以真实变换矩阵设置位置，translationMm=[x,y,z]。必要时加载源文档并保持打开；fixedComponent 控制固定，rotation 选择 3×3 右手正交旋转矩阵。")]
+    public Task<CallToolResult> ComponentAdd(string document, string path, double[] translationMm, bool fixedComponent = false, double[]? rotation = null, CancellationToken ct = default) => Do(w => w.AddComponent(document, path, translationMm, fixedComponent, rotation), ct, quietEvents: true);
 
     [McpServerTool(Name = "sw_components", ReadOnly = true), Description("读取装配组件句柄、路径、固定/抑制状态、实际约束状态及查询错误、变换矩阵和零件文档句柄。constrainedStatus=3 才是完全约束；固定组件单独判定。")]
     public Task<CallToolResult> Components(string document, CancellationToken ct = default) => Do(w => w.Components(document), ct);
@@ -122,7 +136,7 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
     [McpServerTool(Name = "sw_component_transform"), Description("设置浮动组件精确位置并重建读回；translationMm 为 mm，rotation 为 SW 格式的 3×3 右手正交矩阵，默认单位阵。配合覆盖或固定组件会返回错误。")]
     public Task<CallToolResult> Transform(string document, string component, double[] translationMm, double[]? rotation = null, CancellationToken ct = default) => Do(w => w.Transform(document, component, translationMm, rotation), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_mate_add"), Description("两个装配上下文实体添加基础配合。mateType/alignment 用 swMateType_e/swMateAlign_e 查询；距离 mm，角度 deg。同心配合可 lockRotation=true；距离配合可 flip=true 切换另一解。返回错误码及实际约束报告，必须核对最终变换方向。")]
+    [McpServerTool(Name = "sw_mate_add"), Description("两个装配上下文实体添加基础配合（重合/同心/垂直/平行/相切/距离/角度/swMateLOCK 锁定）。mateType/alignment 用 swMateType_e/swMateAlign_e 查询；距离 mm，角度 deg。同心配合可 lockRotation=true；距离或角度配合可 flip=true 切换另一解。返回错误码及实际约束报告，必须核对最终变换方向。")]
     public Task<CallToolResult> Mate(string document, string[] entities, int mateType, int alignment = 0, double distanceMm = 0, double angleDeg = 0, bool lockRotation = false, bool flip = false, CancellationToken ct = default) => Do(w => w.Mate(document, entities, mateType, alignment, distanceMm, angleDeg, lockRotation, flip), ct, quietEvents: true);
 
     [McpServerTool(Name = "sw_interference"), Description("检查整个装配干涉，保存并清空选择以检查整装配，完成后恢复选择和标记，返回组件对及体积 mm³。coincidence 控制接触；complete=false 表示有未解析组件，不能宣称整装配无干涉。抑制组件单独列出。expectations 可指定 configuration、active/suppressed 完整实例名清单、pairs[{first,second,minMm}] 验收当前位姿的零件间隙。")]
@@ -156,7 +170,7 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
     [McpServerTool(Name = "sw_curve_check", ReadOnly = true), Description("检查草图直线/圆/圆弧/样条到零件实体边界的采样偏差。sketches 为已结束草图特征，忽略构造线；target=edges 检查实体边，faces 检查裁剪面。默认每段 33 点、toleranceMm=1e-6；返回最大偏差、最差点、最近边界点和 sampledDeviationWithinTolerance。不适用于内部中心路径。使用真实裁剪参数范围，采样通过不是全区间误差证明。")]
     public Task<CallToolResult> CurveCheck(string document, string[] sketches, double toleranceMm = 1e-6, int samplesPerSegment = 33, string target = "edges", CancellationToken ct = default) => Do(w => w.CurveCheck(document, sketches, toleranceMm, samplesPerSegment, target), ct);
 
-    [McpServerTool(Name = "sw_component_entity", ReadOnly = true), Description("将零件中的面/边转换为指定组件的装配上下文实体；用于精确配合，避免坐标或同名实体歧义。")]
+    [McpServerTool(Name = "sw_component_entity", ReadOnly = true), Description("将零件中的面/边/特征转换为指定组件的装配上下文实体；用于精确配合，避免坐标或同名实体歧义。")]
     public Task<CallToolResult> ComponentEntity(string document, string component, string sourceEntity, CancellationToken ct = default) => Do(w => w.ComponentEntity(document, component, sourceEntity), ct);
 
     [McpServerTool(Name = "sw_view_capture"), Description("通过 SW API 输出模型标准视图并返回 MCP PNG 图像，供 Agent 视觉核验。path 为不存在的 .bmp 绝对路径；view=1前/2后/3左/4右/5上/6下/7等轴测。会改变当前视图。")]
@@ -171,9 +185,10 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
     [McpServerTool(Name = "sw_simulation", ReadOnly = true), Description("读取 SOLIDWORKS Simulation 算例、网格、材料、约束、载荷与结果云图状态，并返回可传入 sw_api_invoke 的 ICosmosWorks/ICWStudy 句柄。")]
     public Task<CallToolResult> Simulation(string document, string? studyName = null, CancellationToken ct = default) => Do(w => w.SimulationStatus(document, studyName), ct);
 
-    [McpServerTool(Name = "sw_simulation_setup"), Description("创建、配置、激活或删除 SOLIDWORKS Simulation 算例并设置材料（库材料或各向同性自定义）、约束（fixed/immovable/symmetric/roller/hinge/reference）及载荷（force/torque/pressure/gravity/temperature/convection）。action=create/configure/activate/delete/delete_load_or_restraint。")]
+    [McpServerTool(Name = "sw_simulation_setup"), Description("创建、配置、激活或删除 SOLIDWORKS Simulation 算例并设置材料（库材料或各向同性自定义）、约束（fixed/immovable/symmetric/roller/hinge/reference）及载荷（force/torque/pressure/gravity/temperature/convection）。action=create/configure/activate/delete/delete_load_or_restraint；支持 analysisType/meshType/itemName/modeCount/steadyState。")]
     public Task<CallToolResult> SimulationSetup(string document, string studyName, string action = "create", string analysisType = "static", string meshType = "solid", JsonElement? material = null, JsonElement? restraints = null, JsonElement? loads = null, string? itemName = null, int? modeCount = null, bool steadyState = true, CancellationToken ct = default) =>
-        Do(w => w.SimulationSetup(document, studyName, action, analysisType, meshType, material ?? default, restraints ?? default, loads ?? default, itemName, modeCount, steadyState), ct);
+        Do(w => w.SimulationSetup(document, studyName, action, analysisType, meshType, material ?? default, restraints ?? default, loads ?? default, itemName, modeCount, steadyState), ct,
+            quietEvents: action?.Trim().ToLowerInvariant() is not ("read" or "status" or "list"));
 
     [McpServerTool(Name = "sw_simulation_run"), Description("生成 Simulation 网格并运行算例求解（static/frequency/buckling/thermal 等），返回单元/节点数、最差雅可比比率、求解耗时与可用结果云图名称。")]
     public Task<CallToolResult> SimulationRun(string document, string? studyName = null, double? elementSizeMm = null, double? toleranceMm = null, string quality = "high", bool remesh = false, bool solve = true, CancellationToken ct = default) =>

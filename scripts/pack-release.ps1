@@ -4,7 +4,7 @@ param(
     [string]$ServerDirectory,
     [string]$OutputRoot = '',
     [string]$SwInstallDir = $env:SW_INSTALL_DIR,
-    [ValidateSet('2025','2026')][string]$TargetYear,
+    [string]$TargetYear,
     [string]$DotnetRoot = '',
     [string]$PackageSource = '',
     [ValidateSet('standalone','lite')][string[]]$Modes = @('standalone','lite'),
@@ -14,6 +14,12 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+$sw2025Message = '当前主干仅支持 SOLIDWORKS 2026；SOLIDWORKS 2025 请使用历史归档版本 v1.1.1。'
+if ($TargetYear) {
+    if ($TargetYear -eq '2025') { throw $sw2025Message }
+    if ($TargetYear -ne '2026') { throw "不支持的 -TargetYear '$TargetYear'；$sw2025Message" }
+}
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 if ($ServerDirectory -and !$SkipBuild) { throw '-ServerDirectory requires -SkipBuild.' }
@@ -53,6 +59,8 @@ if (-not (Test-Path -LiteralPath $targetMetaPath -PathType Leaf)) {
 }
 $targetMeta = Get-Content -LiteralPath $targetMetaPath -Raw | ConvertFrom-Json
 $year = [int]$targetMeta.year
+if ($year -eq 2025) { throw $sw2025Message }
+if ($year -ne 2026) { throw "当前构建目标 SW $year 不受支持；$sw2025Message" }
 if ($TargetYear -and $year -ne [int]$TargetYear) {
     throw "当前构建目标 SW $year 与 -TargetYear $TargetYear 不一致。"
 }
@@ -122,7 +130,7 @@ if (-not $SkipSkillArchive) {
 # Keep release installs independent of the source tree and network for -FromZip.
 Copy-Item -LiteralPath $setup -Destination (Join-Path $OutputRoot 'install-remote.ps1') -Force
 
-# Rebuild combined SHA256SUMS.txt covering all .zip artifacts in OutputRoot (supports merging sw2025 + sw2026)
+# Rebuild combined SHA256SUMS.txt covering all .zip artifacts in OutputRoot
 $sumLines = @(Get-ChildItem -LiteralPath $OutputRoot -Filter '*.zip' -File | Sort-Object Name | ForEach-Object {
     $h = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     "$h  $($_.Name)"

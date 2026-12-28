@@ -124,9 +124,11 @@ public sealed partial class SwWorker
         if (act == "delete")
         {
             var (_, target) = FindStudy(sm, studyName);
+            string deletedName = target.Name;
             int beforeCount = sm.StudyCount;
-            sm.DeleteStudy(target.Name);
+            sm.DeleteStudy(deletedName);
             Need(sm.StudyCount < beforeCount, $"删除算例 \"{studyName}\" 未生效。");
+            ForgetSimulationStudy(document, deletedName);
             return new { action = act, deleted = studyName, studyCount = sm.StudyCount, activeStudyIndex = sm.ActiveStudy };
         }
 
@@ -432,7 +434,7 @@ public sealed partial class SwWorker
         else if (atype == (int)swsAnalysisStudyType_e.swsAnalysisStudyTypeBuckling)
         {
             var buckRaw = res.GetBucklingLoadFactors(out int bErr);
-            bucklingLoadFactors = ParseBucklingFactors(buckRaw, bErr);
+            bucklingLoadFactors = ParseBucklingFactors(buckRaw, bErr, SafeBucklingModeCount(study));
 
             int dispCode = ParseDisplacementComponent(displacementComponent);
             var dispRaw = res.GetMinMaxDisplacement(dispCode, step, null, (int)swsLinearUnit_e.swsLinearUnitMillimeters, out int dErr);
@@ -449,7 +451,8 @@ public sealed partial class SwWorker
             };
         }
 
-        object? advanced = ExtractAdvancedResultsForStudy(doc, document, sm, study, res, step, stressComponent, displacementComponent, fosCriterion);
+        var precomputed = new SimulationCoreReadout(stress, displacement, strain, factorOfSafety, resonantFrequencies, stressComponent, displacementComponent, fosCriterion);
+        object? advanced = ExtractAdvancedResultsForStudy(doc, document, sm, study, res, step, stressComponent, displacementComponent, fosCriterion, precomputed);
         if (advanced == null && !string.IsNullOrWhiteSpace(studyName) && optimizationRecords.TryGetValue((document, studyName!), out var optResRec) && optResRec.Executed)
             advanced = BuildOptimizationResultsObject(optResRec);
 
@@ -483,13 +486,27 @@ public sealed partial class SwWorker
             "Simulation 仅支持零件（part）和装配体（assembly），不支持工程图。");
 
         object? addInObj = TryGetSimulationAddIn();
+        string? selectDiag = null;
+        if (addInObj == null)
+        {
+            try
+            {
+                addInObj = TrySelectSimulationOnLoad();
+            }
+            catch (InvalidOperationException ex)
+            {
+                selectDiag = ex.Message;
+                Console.Error.WriteLine($"[Simulation] TrySelectSimulationOnLoad 未立即就绪，转入 LoadOptionalAddIn 兜底：{ex.Message}");
+            }
+        }
         if (addInObj == null)
         {
             string swDir = ResolveSwInstallDirectory();
             string cosworksDll = Path.Combine(swDir, "Simulation", "cosworks.dll");
             Need(File.Exists(cosworksDll), $"未找到 Simulation 插件库：{cosworksDll}");
-            int loadErr = App.LoadAddIn(cosworksDll);
-            Need(loadErr is 0 or 2, $"加载 SOLIDWORKS Simulation 插件失败（错误码 {loadErr}）；请检查安装和许可状态。");
+            int loadErr = LoadOptionalAddIn(ResolveSimulationClsid(), cosworksDll);
+            Need(loadErr is 0 or 2,
+                $"加载 SOLIDWORKS Simulation 插件失败（错误码 {loadErr}）{(selectDiag != null ? $"；前置命令诊断：{selectDiag}" : "")}；请检查安装和许可状态。");
             addInObj = TryGetSimulationAddIn();
         }
 
@@ -511,10 +528,38 @@ public sealed partial class SwWorker
         return (cw, cwDoc, sm);
     }
 
+    const string FallbackSimulationClsid = "{C8F79410-CD71-4061-A2E4-B6BF17CCB27F}";
+
+    static string ResolveSimulationClsid() =>
+        SwCompatibility.RegisteredClass("SldWorks.Simulation.19")?.ToUpperInvariant()
+        ?? SwCompatibility.RegisteredClass("CosmosWorks.CosmosWorks.19")?.ToUpperInvariant()
+        ?? SwCompatibility.RegisteredClass("SldWorks.Simulation")?.ToUpperInvariant()
+        ?? FallbackSimulationClsid;
+
     object? TryGetSimulationAddIn()
     {
-        try { return App.GetAddInObject("SldWorks.Simulation") ?? App.GetAddInObject("CosmosWorks.CosmosWorks"); }
-        catch { return null; }
+        var candidates = new string?[]
+        {
+            "SldWorks.Simulation.19",
+            "CosmosWorks.CosmosWorks.19",
+            SwCompatibility.RegisteredClass("SldWorks.Simulation.19")?.ToUpperInvariant(),
+            FallbackSimulationClsid,
+            "SldWorks.Simulation",
+            "CosmosWorks.CosmosWorks"
+        }
+        .Where(static id => !string.IsNullOrWhiteSpace(id))
+        .Distinct(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string? id in candidates)
+        {
+            try
+            {
+                var obj = App.GetAddInObject(id!);
+                if (obj != null) return obj;
+            }
+            catch { }
+        }
+        return null;
     }
 
     static string ResolveSwInstallDirectory() => SwCompatibility.InstallDir;
@@ -679,11 +724,21 @@ public sealed partial class SwWorker
             double? specHeat = OptionalDouble(material, "specificHeatJGK");
             double? alpha = OptionalDouble(material, "thermalExpansionPerK");
 
+            bool isNonlinearCustom = study.AnalysisType == (int)swsAnalysisStudyType_e.swsAnalysisStudyTypeNonlinear;
+            int? requestedModelType = material.TryGetProperty("modelType", out var mtProp) && mtProp.ValueKind == JsonValueKind.Number
+                ? mtProp.GetInt32() : null;
             var applied = new List<object>();
             foreach (var (compName, cwBody) in targets)
             {
-                var cwMat = cwBody.GetDefaultMaterial();
-                cwMat.ModelType = 0; // Linear Elastic Isotropic
+                CWMaterial? existingMat = null;
+                try { existingMat = cwBody.GetSolidBodyMaterial(); } catch { }
+                var cwMat = (isNonlinearCustom && existingMat != null && existingMat.ModelType != 0 && !requestedModelType.HasValue)
+                    ? existingMat
+                    : cwBody.GetDefaultMaterial();
+                if (requestedModelType.HasValue)
+                    cwMat.ModelType = requestedModelType.Value;
+                else if (!isNonlinearCustom || cwMat.ModelType == 0)
+                    cwMat.ModelType = 0; // Linear Elastic Isotropic
                 cwMat.MaterialUnits = (int)swsUnit_e.swsUnitSI;
                 cwMat.MaterialName = customName;
                 cwMat.SetPropertyByName("EX", exMpa * 1e6, 0);
@@ -698,7 +753,7 @@ public sealed partial class SwWorker
                 int mErr = cwBody.SetSolidBodyMaterial(cwMat);
                 Need(mErr == 0, $"设置自定义材料失败：{EnumLabel<swsMaterialErrorWarning_e>(mErr)}。");
                 var readback = cwBody.GetSolidBodyMaterial();
-                applied.Add(new { component = compName, body = cwBody.SolidBodyName, material = readback?.MaterialName ?? customName });
+                applied.Add(new { component = compName, body = cwBody.SolidBodyName, material = readback?.MaterialName ?? customName, modelType = readback?.ModelType ?? cwMat.ModelType });
             }
             return new { custom = true, name = customName, bodies = applied };
         }
@@ -726,10 +781,22 @@ public sealed partial class SwWorker
             var applied = new List<object>();
             foreach (var (compName, cwBody) in targets)
             {
-                // Nonlinear 算例中 CWSolidBody.SetLibraryMaterial 在 cosworks.dll 存在空指针故障 (0x80010105)，直接走官方推荐的 GetDefaultMaterial + SetSolidBodyMaterial
+                // Nonlinear 算例中 CWSolidBody.SetLibraryMaterial 在 cosworks.dll 存在空指针故障 (0x80010105)。
+                // 若实体已通过零件材料更新同步到目标材料，或用户已为其配置非线性本构模型（ModelType != 0），
+                // 保留已有材料定义，不再强制覆盖为线弹性各向同性材料。
                 if (isNonlinear)
                 {
-                    string matLabel = ApplySldmatMaterialViaSolidBody(cwBody, dbPath, resolvedName);
+                    CWMaterial? existing = null;
+                    try { existing = cwBody.GetSolidBodyMaterial(); } catch { }
+                    bool alreadyMatches = existing != null && !string.IsNullOrWhiteSpace(existing.MaterialName)
+                        && string.Equals(existing.MaterialName, resolvedName, StringComparison.OrdinalIgnoreCase);
+                    bool hasNonlinearModel = existing != null && existing.ModelType != 0;
+                    if (alreadyMatches || hasNonlinearModel)
+                    {
+                        applied.Add(new { component = compName, body = cwBody.SolidBodyName, material = existing!.MaterialName, modelType = existing.ModelType, preservedExisting = true });
+                        continue;
+                    }
+                    string matLabel = ApplySldmatMaterialViaSolidBody(cwBody, dbPath, resolvedName, preserveNonlinearModelType: true);
                     applied.Add(new { component = compName, body = cwBody.SolidBodyName, material = matLabel });
                     continue;
                 }
@@ -747,7 +814,7 @@ public sealed partial class SwWorker
                 var readback = cwBody.GetSolidBodyMaterial();
                 if (ret == 0 || string.IsNullOrWhiteSpace(readback?.MaterialName))
                 {
-                    string matLabel = ApplySldmatMaterialViaSolidBody(cwBody, dbPath, resolvedName);
+                    string matLabel = ApplySldmatMaterialViaSolidBody(cwBody, dbPath, resolvedName, preserveNonlinearModelType: false);
                     applied.Add(new { component = compName, body = cwBody.SolidBodyName, material = matLabel });
                 }
                 else
@@ -760,9 +827,9 @@ public sealed partial class SwWorker
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static string ApplySldmatMaterialViaSolidBody(ICWSolidBody cwBody, string dbPath, string materialName)
+    static string ApplySldmatMaterialViaSolidBody(ICWSolidBody cwBody, string dbPath, string materialName, bool preserveNonlinearModelType = false)
     {
-        var xdoc = XDocument.Load(dbPath);
+        var xdoc = SafeXml.LoadFile(dbPath);
         var matElem = xdoc.Descendants("material")
             .FirstOrDefault(e => string.Equals(e.Attribute("name")?.Value, materialName, StringComparison.Ordinal))
             ?? xdoc.Descendants("material")
@@ -772,9 +839,17 @@ public sealed partial class SwWorker
         var phys = matElem.Element("physicalproperties")
             ?? throw new InvalidOperationException($"材料 \"{materialName}\" 缺少 physicalproperties 力学属性定义。");
 
-        var cwMat = cwBody.GetDefaultMaterial()
-            ?? throw new InvalidOperationException($"无法从实体 \"{cwBody.SolidBodyName}\" 获取默认 ICWMaterial 模板。");
-        cwMat.ModelType = 0; // swsMaterialModelTypeLinearElasticIsotropic
+        CWMaterial? existing = null;
+        if (preserveNonlinearModelType)
+        {
+            try { existing = cwBody.GetSolidBodyMaterial(); } catch { }
+        }
+        var cwMat = (preserveNonlinearModelType && existing != null && existing.ModelType != 0)
+            ? existing
+            : (cwBody.GetDefaultMaterial()
+                ?? throw new InvalidOperationException($"无法从实体 \"{cwBody.SolidBodyName}\" 获取默认 ICWMaterial 模板。"));
+        if (!preserveNonlinearModelType || cwMat.ModelType == 0)
+            cwMat.ModelType = 0; // swsMaterialModelTypeLinearElasticIsotropic
         cwMat.MaterialUnits = (int)swsUnit_e.swsUnitSI;
         cwMat.MaterialName = materialName;
 
@@ -862,7 +937,7 @@ public sealed partial class SwWorker
     {
         try
         {
-            var xdoc = XDocument.Load(path);
+            var xdoc = SafeXml.LoadFile(path);
             var names = xdoc.Descendants("material")
                 .Select(e => e.Attribute("name")?.Value)
                 .Where(n => !string.IsNullOrEmpty(n))
@@ -1353,24 +1428,37 @@ public sealed partial class SwWorker
         return new { available = true, modeCount = modes.Count, modes };
     }
 
-    static object ParseBucklingFactors(object? buckRaw, int err)
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int? SafeBucklingModeCount(ICWStudy? study)
+    {
+        if (study == null) return null;
+        try
+        {
+            int count = study.BucklingStudyOptions?.BucklingModes ?? 0;
+            return count > 0 ? count : null;
+        }
+        catch { return null; }
+    }
+
+    static object ParseBucklingFactors(object? buckRaw, int err, int? expectedModeCount = null)
     {
         if (err != 0 || buckRaw is not Array ba)
             return new { available = false, errorCode = err, errorName = EnumLabel<swsResultsError_e>(err) };
         var items = new List<object>();
-        if (ba.Rank == 1)
+        if (ba.Rank == 1 && ba.Length > 0)
         {
-            // Support either [mode, factor, ...] or [factor0, factor1, ...]
-            bool paired = ba.Length >= 2 && ba.Length % 2 == 0 && Math.Abs(Convert.ToDouble(ba.GetValue(0)) - 1.0) < 1e-9 && Convert.ToInt32(ba.GetValue(0)) == 1 && (ba.Length < 4 || Convert.ToInt32(ba.GetValue(2)) == 2);
+            var vals = new double[ba.Length];
+            for (int i = 0; i < ba.Length; i++) vals[i] = Convert.ToDouble(ba.GetValue(i));
+            bool paired = EngineeringMath.IsBucklingFactorArrayPaired(vals, expectedModeCount);
             if (paired)
             {
-                for (int i = 0; i + 1 < ba.Length; i += 2)
-                    items.Add(new { mode = Convert.ToInt32(ba.GetValue(i)), loadFactor = Convert.ToDouble(ba.GetValue(i + 1)) });
+                for (int i = 0; i + 1 < vals.Length; i += 2)
+                    items.Add(new { mode = (int)Math.Round(vals[i]), loadFactor = vals[i + 1] });
             }
             else
             {
-                for (int i = 0; i < ba.Length; i++)
-                    items.Add(new { mode = i + 1, loadFactor = Convert.ToDouble(ba.GetValue(i)) });
+                for (int i = 0; i < vals.Length; i++)
+                    items.Add(new { mode = i + 1, loadFactor = vals[i] });
             }
         }
         return new { available = true, modeCount = items.Count, modes = items };
@@ -1470,7 +1558,7 @@ public sealed partial class SwWorker
             9 => "疲劳算例材料缺少 S-N 曲线定义。",
             11 => "组合算例所引用的静力算例网格不一致，需使用相同网格。",
             19 or 20 or 18 => "存在未定义材料的实体或壳体，请通过 sw_simulation_setup.material 指定材料。",
-            22 => "Simulation 许可验证失败。",
+            22 => "Simulation 许可验证失败。用 sw doc addins 查看可选级别，按实际许可通过 sw doc addins --action simulation --license premium 等命令选择。确认原算例状态后再决定是否求解。",
             23 => "算例尚未生成有效网格。",
             24 => "求解失败，常见原因包括缺少固定约束导致刚体位移、接触未定义或载荷不平衡。",
             _ => ""
@@ -1494,7 +1582,7 @@ public sealed partial class SwWorker
             throw new InvalidOperationException(
                 $"拓扑算例“{study.Name}” RunAnalysis 返回 0，但没有可读的求解结果" +
                 $"（resultsAvailable={results != null}, availableSteps={steps}, plots={plots.Length}）。" +
-                "请先检查求解器状态并通过 results 重新读取，不要重复提交。");
+                "请先检查求解器状态、Simulation 许可级别并通过 results 重新读取，不要重复提交。");
         return results;
     }
 

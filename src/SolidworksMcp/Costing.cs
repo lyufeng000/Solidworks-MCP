@@ -358,12 +358,7 @@ public sealed partial class SwWorker
     {
         try
         {
-            string[] candidateProducts =
-            [
-                "{DB2C3F1B-3025-4743-AAA8-1B5E20047E34}",
-                .. EnumerateInstalledSwMainProductCodes()
-            ];
-            foreach (var prod in candidateProducts.Distinct(StringComparer.OrdinalIgnoreCase))
+            foreach (var prod in EnumerateInstalledSwMainProductCodes().Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 int state = MsiQueryFeatureStateW(prod, "SolidWorksCosting");
                 if (state is 3 or 4) return "installed_local";
@@ -378,6 +373,7 @@ public sealed partial class SwWorker
     static IEnumerable<string> EnumerateInstalledSwMainProductCodes()
     {
         var results = new List<string>();
+        string targetPrefix = $"SOLIDWORKS {SwCompatibility.Profile.Year}";
         try
         {
             using var uninstall = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall");
@@ -388,7 +384,7 @@ public sealed partial class SwWorker
                 using var sub = uninstall.OpenSubKey(subName);
                 var displayName = sub?.GetValue("DisplayName") as string;
                 if (string.IsNullOrWhiteSpace(displayName)) continue;
-                if (displayName.StartsWith("SOLIDWORKS 20", StringComparison.OrdinalIgnoreCase)
+                if (displayName.StartsWith(targetPrefix, StringComparison.OrdinalIgnoreCase)
                     && !displayName.Contains("Resources", StringComparison.OrdinalIgnoreCase)
                     && !displayName.Contains("PDM", StringComparison.OrdinalIgnoreCase)
                     && !displayName.Contains("Visualize", StringComparison.OrdinalIgnoreCase)
@@ -397,7 +393,8 @@ public sealed partial class SwWorker
                     && !displayName.Contains("Flow", StringComparison.OrdinalIgnoreCase)
                     && !displayName.Contains("Plastics", StringComparison.OrdinalIgnoreCase)
                     && !displayName.Contains("CAM", StringComparison.OrdinalIgnoreCase)
-                    && !displayName.Contains("eDrawings", StringComparison.OrdinalIgnoreCase))
+                    && !displayName.Contains("eDrawings", StringComparison.OrdinalIgnoreCase)
+                    && !displayName.Contains("File Utilities", StringComparison.OrdinalIgnoreCase))
                 {
                     results.Add(subName);
                 }
@@ -567,6 +564,7 @@ public sealed partial class SwWorker
             catch { }
         }
 
+        string targetDataFolder = SwCompatibility.Profile.DataFolder;
         try
         {
             using var swRoot = Registry.CurrentUser.OpenSubKey(@"Software\SolidWorks");
@@ -574,7 +572,8 @@ public sealed partial class SwWorker
             {
                 foreach (var subName in swRoot.GetSubKeyNames()
                     .Where(n => n.StartsWith("SOLIDWORKS 20", StringComparison.OrdinalIgnoreCase))
-                    .OrderByDescending(n => n, StringComparer.OrdinalIgnoreCase))
+                    .OrderBy(n => string.Equals(n, targetDataFolder, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                    .ThenByDescending(n => n, StringComparer.OrdinalIgnoreCase))
                 {
                     using var extRef = swRoot.OpenSubKey($@"{subName}\ExtReferences");
                     if (extRef == null) continue;
@@ -592,7 +591,8 @@ public sealed partial class SwWorker
             try
             {
                 foreach (var verDir in Directory.GetDirectories(swCommonRoot, "SOLIDWORKS 20*")
-                    .OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase))
+                    .OrderBy(d => string.Equals(Path.GetFileName(d), targetDataFolder, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                    .ThenByDescending(d => d, StringComparer.OrdinalIgnoreCase))
                 {
                     AddCandidate(Path.Combine(verDir, "lang", "chinese-simplified", "Costing templates"), "ProgramData_zhCN");
                     AddCandidate(Path.Combine(verDir, "lang", "english", "Costing templates"), "ProgramData_en");
@@ -619,7 +619,8 @@ public sealed partial class SwWorker
             try
             {
                 foreach (var verDir in Directory.GetDirectories(pubSwRoot, "SOLIDWORKS 20*")
-                    .OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase))
+                    .OrderBy(d => string.Equals(Path.GetFileName(d), targetDataFolder, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                    .ThenByDescending(d => d, StringComparer.OrdinalIgnoreCase))
                 {
                     AddCandidate(Path.Combine(verDir, "samples", "tutorial", "costing"), "PublicDocs_tutorial");
                 }
@@ -710,6 +711,13 @@ public sealed partial class SwWorker
         _ = EnsureCostingManager(docStrict, documentId);
     }
 
+    const string FallbackCosting2026Clsid = "{C306A4E5-6CAB-4401-A6D1-76C48BA8987C}";
+
+    static string ResolveCostingClsid() =>
+        SwCompatibility.RegisteredClass($"swcCostingAddin.SwcAddin.{SwCompatibility.BuildMajor}")?.ToUpperInvariant()
+        ?? SwCompatibility.RegisteredClass("swcCostingAddin.SwcAddin")?.ToUpperInvariant()
+        ?? FallbackCosting2026Clsid;
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     (ICostManager costMgr, ICostPart costPart) EnsureCostingManager(IModelDoc2 doc, string documentId)
     {
@@ -728,7 +736,7 @@ public sealed partial class SwWorker
         var costMgr = doc.Extension.GetCostingManager() as ICostManager;
         if (costMgr == null)
         {
-            int loadErr = App.LoadAddIn(env.AddInDllPath);
+            int loadErr = LoadOptionalAddIn(ResolveCostingClsid(), env.AddInDllPath);
             Need(loadErr is 0 or 2, $"加载 SOLIDWORKS Costing 插件失败（错误码 {loadErr}，路径：{env.AddInDllPath}）；请检查安装完整性与 Professional/Premium 许可状态。");
             if (!App.Visible) App.Visible = true;
             if (!Same(doc, App.ActiveDoc)) Activate(documentId);
@@ -1844,7 +1852,7 @@ public sealed partial class SwWorker
         else if (docType == (int)swDocumentTypes_e.swDocASSEMBLY && doc is IAssemblyDoc asm)
         {
             var comps = Items(asm.GetComponents(false)).OfType<IComponent2>().Where(c => !c.IsSuppressed()).ToArray();
-            var grouped = new Dictionary<string, (IModelDoc2 CompDoc, string CompName, string Mat, string Lib, int Count)>(StringComparer.OrdinalIgnoreCase);
+            var grouped = new Dictionary<string, (IComponent2 SampleComp, IModelDoc2 CompDoc, string RefConfig, string CompName, string Mat, string Lib, int Count)>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var c in comps)
             {
@@ -1861,9 +1869,9 @@ public sealed partial class SwWorker
                 }
                 string key = $"{path}::{cfg}::{compMat}";
                 if (grouped.TryGetValue(key, out var existing))
-                    grouped[key] = (existing.CompDoc, existing.CompName, existing.Mat, existing.Lib, existing.Count + 1);
+                    grouped[key] = (existing.SampleComp, existing.CompDoc, existing.RefConfig, existing.CompName, existing.Mat, existing.Lib, existing.Count + 1);
                 else
-                    grouped[key] = (compDoc, c.Name2 ?? compDoc.GetTitle() ?? "Component", compMat, compLib, 1);
+                    grouped[key] = (c, compDoc, cfg, c.Name2 ?? compDoc.GetTitle() ?? "Component", compMat, compLib, 1);
             }
 
             foreach (var entry in grouped.Values)
@@ -1874,12 +1882,26 @@ public sealed partial class SwWorker
                 bool docHasWeldment = partFeats.Any(f => (f.GetTypeName2() ?? "") is "WeldMemberFeat" or "StructuralMember" or "Weldment");
                 double? featSheetThickness = ExtractSheetMetalThicknessMm(partFeats);
 
-                foreach (var b in Items(cPart.GetBodies2((int)swBodyType_e.swSolidBody, false)).OfType<IBody2>())
+                // 优先读取装配体组件引用配置对应的真实实体（IComponent2.GetBodies2/GetBodies3），避免错读零件文档的当前活动配置
+                var compBodies = Items(entry.SampleComp.GetBodies2((int)swBodyType_e.swSolidBody)).OfType<IBody2>().ToArray();
+                if (compBodies.Length == 0)
+                    compBodies = Items(entry.SampleComp.GetBodies3((int)swBodyType_e.swSolidBody, out _)).OfType<IBody2>().ToArray();
+                if (compBodies.Length == 0)
+                    compBodies = Items(cPart.GetBodies2((int)swBodyType_e.swSolidBody, false)).OfType<IBody2>().ToArray();
+
+                foreach (var b in compBodies)
                 {
                     string bName = SafeGet(() => b.Name, "") ?? "";
                     string bMat = "";
                     string bLib = "";
-                    try { bMat = b.GetMaterialPropertyName("", out bLib) ?? ""; } catch { }
+                    if (!string.IsNullOrWhiteSpace(entry.RefConfig))
+                    {
+                        try { bMat = b.GetMaterialPropertyName(entry.RefConfig, out bLib) ?? ""; } catch { }
+                    }
+                    if (string.IsNullOrWhiteSpace(bMat))
+                    {
+                        try { bMat = b.GetMaterialPropertyName("", out bLib) ?? ""; } catch { }
+                    }
                     if (string.IsNullOrWhiteSpace(bMat)) { bMat = entry.Mat; bLib = entry.Lib; }
                     bool isSm = SafeGet(() => b.IsSheetMetal(), false) || docHasSheetMetal;
                     targets.Add(new NativeCostingBodyTarget(b, entry.CompDoc, $"{entry.CompName}:{bName}", entry.CompName, entry.Count, isSm, docHasWeldment, featSheetThickness, bMat, bLib));
@@ -2392,52 +2414,6 @@ internal static class CostingBrepEngine
     static string? CachedSwDir;
     static MaterialCatalog? CachedCatalog;
 
-    static readonly (string Pattern, string ClassName, string DefaultName, double Density, double PriceUsdPerKg, double Machinability, double ScrapRecovery, string Category)[] BuiltInMaterialProfiles =
-    [
-        ("1060", "Aluminium Alloys", "1060 Alloy", 2700.0, 2.201, 1.0, 0.25, "metal"),
-        ("6061", "Aluminium Alloys", "6061 Alloy", 2700.0, 2.65, 1.05, 0.25, "metal"),
-        ("7075", "Aluminium Alloys", "7075-T6", 2810.0, 4.40, 1.15, 0.25, "metal"),
-        ("alumin", "Aluminium Alloys", "Aluminum Alloy", 2710.0, 2.50, 1.05, 0.25, "metal"),
-        ("铝", "Aluminium Alloys", "Aluminum Alloy", 2710.0, 2.50, 1.05, 0.25, "metal"),
-        ("304", "Steel", "AISI 304", 8000.0, 2.405, 2.6, 0.18, "metal"),
-        ("316", "Steel", "AISI 316", 8000.0, 3.60, 2.8, 0.18, "metal"),
-        ("stainless", "Steel", "AISI 304", 7950.0, 2.60, 2.6, 0.18, "metal"),
-        ("不锈钢", "Steel", "AISI 304", 7950.0, 2.60, 2.6, 0.18, "metal"),
-        ("4140", "Steel", "AISI 4140", 7850.0, 1.45, 2.1, 0.12, "metal"),
-        ("1020", "Steel", "AISI 1020", 7900.0, 0.95, 1.7, 0.12, "metal"),
-        ("carbon steel", "Steel", "Plain Carbon Steel", 7800.0, 0.90, 1.75, 0.12, "metal"),
-        ("钢", "Steel", "Plain Carbon Steel", 7850.0, 1.05, 1.85, 0.12, "metal"),
-        ("steel", "Steel", "Plain Carbon Steel", 7850.0, 1.05, 1.85, 0.12, "metal"),
-        ("iron", "Iron", "Ductile Iron", 7150.0, 0.85, 1.5, 0.10, "metal"),
-        ("铸铁", "Iron", "Ductile Iron", 7150.0, 0.85, 1.5, 0.10, "metal"),
-        ("brass", "Copper Alloys", "Brass", 8500.0, 6.20, 0.95, 0.30, "metal"),
-        ("黄铜", "Copper Alloys", "Brass", 8500.0, 6.20, 0.95, 0.30, "metal"),
-        ("copper", "Copper Alloys", "Copper", 8900.0, 8.80, 1.35, 0.32, "metal"),
-        ("铜", "Copper Alloys", "Copper", 8900.0, 8.80, 1.35, 0.32, "metal"),
-        ("titanium", "Titanium Alloys", "Ti-6Al-4V", 4430.0, 32.0, 4.2, 0.15, "metal"),
-        ("ti-6al", "Titanium Alloys", "Ti-6Al-4V", 4430.0, 32.0, 4.2, 0.15, "metal"),
-        ("钛", "Titanium Alloys", "Ti-6Al-4V", 4430.0, 32.0, 4.2, 0.15, "metal"),
-        ("zinc", "Zinc Alloys", "Zinc Alloy", 6700.0, 2.30, 1.0, 0.20, "metal"),
-        ("abs", "Plastics", "ABS", 1020.0, 2.91, 0.65, 0.0, "plastic"),
-        ("pla", "Plastics", "PLA", 1240.0, 2.40, 0.65, 0.0, "plastic"),
-        ("petg", "Plastics", "PETG", 1270.0, 2.80, 0.65, 0.0, "plastic"),
-        ("nylon", "Plastics", "PA66 Nylon", 1140.0, 4.10, 0.75, 0.0, "plastic"),
-        ("pa6", "Plastics", "PA66 Nylon", 1140.0, 4.10, 0.75, 0.0, "plastic"),
-        ("polycarbonate", "Plastics", "Polycarbonate", 1200.0, 3.80, 0.75, 0.0, "plastic"),
-        ("pc", "Plastics", "Polycarbonate", 1200.0, 3.80, 0.75, 0.0, "plastic"),
-        ("pom", "Plastics", "Acetal (POM)", 1410.0, 3.20, 0.60, 0.0, "plastic"),
-        ("delrin", "Plastics", "Acetal (POM)", 1410.0, 3.20, 0.60, 0.0, "plastic"),
-        ("peek", "Plastics", "PEEK", 1320.0, 85.0, 1.30, 0.0, "plastic"),
-        ("pp", "Plastics", "Polypropylene", 910.0, 1.85, 0.65, 0.0, "plastic"),
-        ("pe", "Plastics", "HDPE", 950.0, 1.75, 0.65, 0.0, "plastic"),
-        ("塑", "Plastics", "ABS", 1050.0, 2.80, 0.65, 0.0, "plastic"),
-        ("plastic", "Plastics", "ABS", 1050.0, 2.80, 0.65, 0.0, "plastic"),
-        ("carbon", "Carbon Fibers", "Carbon Fiber Composite", 1600.0, 28.0, 3.2, 0.0, "composite"),
-        ("silicon", "Silicons", "Silicone", 1150.0, 5.50, 0.8, 0.0, "plastic"),
-        ("rubber", "Rubber", "Silicone Rubber", 1180.0, 3.60, 0.9, 0.0, "plastic"),
-        ("wood", "Woods", "Hardwood", 650.0, 1.80, 0.5, 0.0, "wood")
-    ];
-
     internal static MaterialCatalog GetMaterialCatalog(string swDir)
     {
         lock (CatalogLock)
@@ -2463,7 +2439,7 @@ internal static class CostingBrepEngine
                     if (!File.Exists(f)) continue;
                     try
                     {
-                        var xdoc = XDocument.Load(f);
+                        var xdoc = SafeXml.LoadFile(f);
                         foreach (var cls in xdoc.Descendants("classification"))
                         {
                             string clsName = cls.Attribute("name")?.Value ?? "";
@@ -2556,14 +2532,8 @@ internal static class CostingBrepEngine
         string effectiveName = xmlMatch?.MaterialName ?? (!string.IsNullOrWhiteSpace(queryName) ? queryName : (methodKey is "plastic" or "printing_3d" ? "ABS" : "Plain Carbon Steel"));
         string effectiveClass = !string.IsNullOrWhiteSpace(xmlMatch?.MaterialClass) ? xmlMatch!.MaterialClass : queryClass;
 
-        string probeText = $"{effectiveName} {effectiveClass} {queryName}".ToLowerInvariant();
-        var profile = BuiltInMaterialProfiles.FirstOrDefault(p => probeText.Contains(p.Pattern, StringComparison.OrdinalIgnoreCase));
-        if (string.IsNullOrEmpty(profile.ClassName))
-        {
-            profile = methodKey is "plastic" or "printing_3d"
-                ? BuiltInMaterialProfiles.First(p => p.Pattern == "abs")
-                : BuiltInMaterialProfiles.First(p => p.Pattern == "carbon steel");
-        }
+        string probeText = $"{effectiveName} {effectiveClass} {queryName}";
+        var profile = MaterialClassification.ClassifyCostingProfile(probeText, methodKey);
 
         double density = xmlMatch?.DensityKgM3 is > 1.0 ? xmlMatch.DensityKgM3.Value : profile.Density;
         double price = xmlMatch?.FinancialImpactUsdPerKg is > 0.01 ? xmlMatch.FinancialImpactUsdPerKg.Value : profile.PriceUsdPerKg;
@@ -2702,9 +2672,19 @@ internal static class CostingBrepEngine
         {
             try
             {
-                if (edge.GetCurve() is ICurve curve && curve.GetEndParams(out double s, out double e, out _, out _))
+                if (edge.GetCurve() is ICurve curve)
                 {
-                    double lenM = curve.GetLength3(s, e);
+                    double lenM = double.NaN;
+                    if (edge.GetCurveParams3() is ICurveParamData cpData
+                        && double.IsFinite(cpData.UMinValue)
+                        && double.IsFinite(cpData.UMaxValue))
+                    {
+                        lenM = curve.GetLength3(cpData.UMinValue, cpData.UMaxValue);
+                    }
+                    else if (curve.GetEndParams(out double s, out double e, out _, out _))
+                    {
+                        lenM = curve.GetLength3(s, e);
+                    }
                     if (double.IsFinite(lenM) && lenM > 0)
                         totalEdgeLengthMm += lenM * 1000.0;
                 }
@@ -3071,7 +3051,8 @@ internal static class CostingBrepEngine
         double customCostVal = customCostOverride ?? 0.0;
         if (overrideApplied)
         {
-            mfgCost = Math.Max(0.0, customCostVal - materialCost - setupCostPerPart - toolingPerPart);
+            mfgCost = EngineeringMath.ResolveCustomCostOverrideManufacturing(
+                customCostVal, materialCost, setupCostPerPart, toolingPerPart);
         }
 
         return new BodyCostResult(

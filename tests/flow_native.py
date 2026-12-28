@@ -30,13 +30,12 @@ import sys
 import tempfile
 import time
 import winreg
+from uuid import UUID
 from pathlib import Path
 
 from mcp_client import Client
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-FLOW_CLSID = "{D08D09B9-5944-48DF-9269-936C312A2FEE}"
-FLOW_STARTUP_REG = rf"Software\SolidWorks\AddInsStartup\{FLOW_CLSID}"
 VALVE_REL = Path("b1 - hydraulic loss") / "Ready" / "valve.sldprt"
 A2_REL = Path("A2 - Conjugate HT") / "Ready" / "assembly.sldasm"
 
@@ -48,7 +47,7 @@ def resolve_pwsh() -> str:
     return found
 
 
-def resolve_sw_exe(explicit: Path | None) -> Path:
+def resolve_sw_exe(explicit: Path | None, dll: Path) -> Path:
     if explicit is not None:
         if not explicit.is_file():
             raise FileNotFoundError(f"未找到指定的 sldworks.exe：{explicit}")
@@ -60,7 +59,13 @@ def resolve_sw_exe(explicit: Path | None) -> Path:
         if cand.is_file():
             return cand.resolve()
 
-    for prog_id in ("SldWorks.Application.33", "SldWorks.Application.34", "SldWorks.Application"):
+    target = dll.with_name("sw-target.json")
+    if target.is_file():
+        year = int(json.loads(target.read_text(encoding="utf-8-sig"))["year"])
+        prog_ids = (f"SldWorks.Application.{year - 1992}",)
+    else:
+        prog_ids = ("SldWorks.Application", "SldWorks.Application.34", "SldWorks.Application.33")
+    for prog_id in prog_ids:
         try:
             with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, rf"{prog_id}\CLSID") as k:
                 clsid, _ = winreg.QueryValueEx(k, "")
@@ -90,23 +95,37 @@ def resolve_examples_dir(sw_exe: Path, explicit: Path | None) -> Path:
     raise FileNotFoundError(f"未找到 Flow Simulation 示例目录：{cand}，请通过 --examples-dir 指定。")
 
 
-def read_flow_startup_reg() -> tuple[bool, object | None, int | None]:
+def resolve_flow_clsid(sw_exe: Path) -> str:
+    # FloWorks.App has different CLSIDs across releases. Do not touch another
+    # installation's startup preference when versions coexist.
+    with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"FloWorks.App\CLSID") as key:
+        clsid = "{" + str(UUID(winreg.QueryValueEx(key, "")[0])).upper() + "}"
+    with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, rf"CLSID\{clsid}\InprocServer32") as key:
+        module = Path(os.path.expandvars(winreg.QueryValueEx(key, "")[0].strip('"')))
+    expected = sw_exe.parent.parent / "SOLIDWORKS Flow Simulation" / "binCFW" / "FW03.dll"
+    if not module.samefile(expected):
+        raise RuntimeError(f"FloWorks.App 注册路径与目标安装不匹配：{module} / {expected}")
+    return clsid
+
+
+def read_flow_startup_reg(reg_path: str) -> tuple[bool, object | None, int | None]:
     try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, FLOW_STARTUP_REG, 0, winreg.KEY_READ) as k:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, reg_path, 0, winreg.KEY_READ) as k:
             val, typ = winreg.QueryValueEx(k, "")
             return True, val, typ
     except FileNotFoundError:
         return False, None, None
 
 
-def write_flow_startup_reg(val: object, typ: int) -> None:
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, FLOW_STARTUP_REG) as k:
+def write_flow_startup_reg(reg_path: str, val: object, typ: int) -> None:
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, reg_path) as k:
         winreg.SetValueEx(k, "", 0, typ, val)
 
 
-def delete_flow_startup_reg() -> None:
+def delete_flow_startup_reg(reg_path: str) -> None:
     try:
-        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, FLOW_STARTUP_REG)
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, reg_path, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.DeleteValue(key, "")
     except FileNotFoundError:
         pass
 
@@ -194,14 +213,14 @@ foreach ($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children, $c
     return "DISMISSED" in cp.stdout
 
 
-def probe_flow_addin_loaded(client: Client, app_ref: str) -> bool:
+def probe_flow_addin_loaded(client: Client, app_ref: str, clsid: str) -> bool:
     res = client.tool(
         "sw_api_invoke",
         handle=app_ref,
         interfaceName="ISldWorks",
         member="GetAddInObject",
         operation="call",
-        arguments={"Clsid": FLOW_CLSID},
+        arguments={"Clsid": clsid},
         expectedDocument="session",
     )
     return res.get("value") is not None
@@ -289,11 +308,14 @@ def run_suite(dll: Path, sw_exe: Path, examples_dir: Path, out_dir: Path) -> dic
         raise RuntimeError(f"测试开始前存在未退出的 SLDWORKS.exe 进程 {existing}，请先关闭后再运行。")
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    clsid = resolve_flow_clsid(sw_exe)
+    reg_path = rf"Software\SolidWorks\AddInsStartup\{clsid}"
     valve_path, a2_path = copy_samples(examples_dir, out_dir / "samples")
 
     report: dict = {
         "binarySha256": hashlib.sha256(dll.read_bytes()).hexdigest(),
         "swExe": str(sw_exe),
+        "flowClsid": clsid,
         "examplesDir": str(examples_dir),
         "checks": [],
         "captures": {},
@@ -378,13 +400,13 @@ def run_suite(dll: Path, sw_exe: Path, examples_dir: Path, out_dir: Path) -> dic
     # =========================================================================
     # 2. 常规启动 SW 三项冷启动 Flow 原生验证
     # =========================================================================
-    had_reg, orig_val, orig_typ = read_flow_startup_reg()
+    had_reg, orig_val, orig_typ = read_flow_startup_reg(reg_path)
     reg_type = orig_typ if orig_typ is not None else winreg.REG_DWORD
     try:
         # ---------------------------------------------------------------------
         # ColdA: 直接 native_read（valve.sldprt HT=false 与 A2 assembly.sldasm HT=true）
         # ---------------------------------------------------------------------
-        write_flow_startup_reg(0, reg_type)
+        write_flow_startup_reg(reg_path, 0, reg_type)
         client = Client(dll, out_dir / "cold-a-native-read.log")
         opened: list[str] = []
         pid = 0
@@ -393,7 +415,7 @@ def run_suite(dll: Path, sw_exe: Path, examples_dir: Path, out_dir: Path) -> dic
             conn, proc = launch_normal_sw(pwsh, sw_exe, client)
             pid = proc.pid
             app_ref = conn["application"]["ref"]
-            loaded_before = probe_flow_addin_loaded(client, app_ref)
+            loaded_before = probe_flow_addin_loaded(client, app_ref, clsid)
             check("ColdA.1 常规启动 SW 且 Flow 插件未预加载", not loaded_before, {"pid": pid, "loadedBefore": loaded_before})
 
             v_doc = client.tool("sw_document_open", path=str(valve_path), readOnly=False)["document"]["document"]
@@ -475,7 +497,7 @@ def run_suite(dll: Path, sw_exe: Path, examples_dir: Path, out_dir: Path) -> dic
         # ---------------------------------------------------------------------
         v_meta = report["captures"]["valve_native_read"]
         a_meta = report["captures"]["a2_native_read"]
-        write_flow_startup_reg(0, reg_type)
+        write_flow_startup_reg(reg_path, 0, reg_type)
         client = Client(dll, out_dir / "cold-b-native-sync.log")
         opened = []
         pid = 0
@@ -484,7 +506,7 @@ def run_suite(dll: Path, sw_exe: Path, examples_dir: Path, out_dir: Path) -> dic
             conn, proc = launch_normal_sw(pwsh, sw_exe, client)
             pid = proc.pid
             app_ref = conn["application"]["ref"]
-            loaded_before = probe_flow_addin_loaded(client, app_ref)
+            loaded_before = probe_flow_addin_loaded(client, app_ref, clsid)
             check("ColdB.1 常规启动 SW 且 Flow 插件未预加载", not loaded_before, {"pid": pid, "loadedBefore": loaded_before})
 
             v_doc = client.tool("sw_document_open", path=str(valve_path), readOnly=False)["document"]["document"]
@@ -637,7 +659,7 @@ def run_suite(dll: Path, sw_exe: Path, examples_dir: Path, out_dir: Path) -> dic
         # ---------------------------------------------------------------------
         # ColdC: 冷启动直调 sw_flow_run(..., nativeExistingProject=true)
         # ---------------------------------------------------------------------
-        write_flow_startup_reg(0, reg_type)
+        write_flow_startup_reg(reg_path, 0, reg_type)
         client = Client(dll, out_dir / "cold-c-native-run.log")
         opened = []
         pid = 0
@@ -646,7 +668,7 @@ def run_suite(dll: Path, sw_exe: Path, examples_dir: Path, out_dir: Path) -> dic
             conn, proc = launch_normal_sw(pwsh, sw_exe, client)
             pid = proc.pid
             app_ref = conn["application"]["ref"]
-            loaded_before = probe_flow_addin_loaded(client, app_ref)
+            loaded_before = probe_flow_addin_loaded(client, app_ref, clsid)
             check("ColdC.1 常规启动 SW 且 Flow 插件未预加载", not loaded_before, {"pid": pid, "loadedBefore": loaded_before})
 
             v_doc = client.tool("sw_document_open", path=str(valve_path), readOnly=False)["document"]["document"]
@@ -712,9 +734,9 @@ def run_suite(dll: Path, sw_exe: Path, examples_dir: Path, out_dir: Path) -> dic
         check("ColdC.5 测试 SW 进程已干净退出", pid == 0 or pid not in list_sw_pids(pwsh))
     finally:
         if had_reg:
-            write_flow_startup_reg(orig_val, reg_type)
+            write_flow_startup_reg(reg_path, orig_val, reg_type)
         else:
-            delete_flow_startup_reg()
+            delete_flow_startup_reg(reg_path)
 
     report["success"] = all(c["passed"] for c in report["checks"])
     (out_dir / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -732,7 +754,7 @@ def main() -> int:
     dll = args.dll.resolve()
     if not dll.is_file():
         raise FileNotFoundError(f"未找到服务端 DLL：{dll}，请先运行 scripts/build.ps1。")
-    sw_exe = resolve_sw_exe(args.sw_exe)
+    sw_exe = resolve_sw_exe(args.sw_exe, dll)
     examples_dir = resolve_examples_dir(sw_exe, args.examples_dir)
 
     if args.output is not None:

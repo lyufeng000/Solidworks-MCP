@@ -1,0 +1,1330 @@
+"""Isolated desktop checks for native workflows. Run one case per new directory."""
+import argparse
+import csv
+import hashlib
+import json
+import math
+import os
+import time
+from pathlib import Path
+import shutil
+import struct
+import winreg
+import xml.etree.ElementTree as ET
+
+from flow_native import (close_test_sw, copy_samples, launch_normal_sw, list_sw_pids,
+                         resolve_examples_dir, resolve_pwsh, resolve_sw_exe)
+from mcp_client import Client
+
+
+def plate(c, folder, owned, cam, hole=False, radius=6, filename="Plate"):
+    doc = c.tool("sw_document_new", kind="part", keepCam=cam)["document"]
+    owned.append(doc)
+    c.tool("sw_events", action="start", document=doc)
+    c.tool("sw_sketch_begin", document=doc)
+    shapes = [{"kind": "rectangle", "start": [0, 0], "end": [100, 60]}]
+    if cam or hole:
+        shapes.append({"kind": "circle", "center": [35, 20], "radiusMm": radius})
+    c.tool("sw_sketch_entities", document=doc, entities=shapes)
+    assert c.tool("sw_sketch_fully_define", document=doc)["constrainedStatus"] == 3
+    sketch = c.tool("sw_sketch_end", document=doc)["feature"]["ref"]
+    result = c.tool("sw_extrude", document=doc, sketch=sketch, depthMm=20, name="Plate")
+    assert result["validation"]["rebuild"]
+    expected = (6000 - (radius**2 * math.pi if cam or hole else 0)) * 20
+    assert math.isclose(result["validation"]["volumeMm3"], expected, rel_tol=1e-7)
+    c.tool("sw_document_save", document=doc, path=str(folder / (filename + ".SLDPRT")))
+    return doc
+
+
+def drafting(c, folder, owned, template):
+    opts = {"template": str(template.resolve())} if template else {}
+    part = plate(c, folder, owned, False, hole=True)
+    drawing = c.tool("sw_document_new", kind="drawing", **opts)["document"]
+    owned.append(drawing)
+
+    def draw(action="read", **kw):
+        return c.tool("sw_drawing", document=drawing, action=action, **kw)
+
+    def ann(action="read", **kw):
+        return c.tool("sw_drawing_annotation", document=drawing, action=action, **kw)
+
+    def finish(name):
+        nonlocal drawing
+        file = folder / (name + ".SLDDRW")
+        pdf = folder / (name + ".pdf")
+        for target in (file, pdf):
+            c.tool("sw_document_save", document=drawing, path=str(target))
+        assert pdf.read_bytes().startswith(b"%PDF-")
+        # PDF export may mark the native drawing dirty again on SW 2026.
+        c.tool("sw_document_save", document=drawing, path="", overwrite=True)
+        c.tool("sw_document_close", document=drawing, discardChanges=False)
+        owned.remove(drawing)
+        drawing = c.tool("sw_document_open", path=str(file), readOnly=False)["document"]["document"]
+        owned.append(drawing)
+
+    for view, x, y in [("*Front", 95, 198), ("*Top", 95, 90), ("*Right", 250, 198)]:
+        state = draw("view", model=part, viewName=view, xMm=x, yMm=y)
+    draw("move", parentView=state["views"][2]["view"], xMm=234, yMm=198)
+    draw("layout", marginsMm=[212, 78, 212, 32], expect_error=True)
+    state = draw("layout", gapMm=35, marginsMm=[32, 68, 160, 22])
+    assert all(v["outlineMm"][0] >= 32-1e-7 for v in state["views"])
+    front = state["views"][0]
+    parent = front["view"]
+    assert draw("dimensions")["dimensionCount"] >= 4
+    dim = next(d for d in ann()["dimensions"] if round(d["valueSI"]*1000) == 100)
+    tol = dict(display=dim["display"], model=part, toleranceType="bilateral", lowerMm=-0.1, upperMm=0.2)
+    ann("tolerance", **tol, expect_error=True)
+    ann("tolerance", **tol, confirm=True)
+    c.tool("sw_document_activate", document=part)
+    c.tool("sw_document_save", document=part, path="", overwrite=True)
+    c.tool("sw_document_activate", document=drawing)
+    note = dict(xMm=42, yMm=54, text="技术要求\n1. 去除毛刺，锐边倒钝。\n2. 未注尺寸单位为 mm。")
+    ann("note", **note)
+    ann("note", **note, expect_error=True)
+    x, y = front["positionMm"]
+    cx, cy = x - 15, y - 10
+    draw("section", parentView=parent, xMm=330, yMm=205, label="A", sectionLineMm=[cx,y-44,cx,y+44])
+    draw("detail", parentView=parent, xMm=330, yMm=102, label="B", centerMm=[cx,cy], radiusMm=13, scale=2)
+    draw("layout", expect_error=True)
+    finish("Views")
+    views = draw()["views"]
+    assert len(views) == 5 and all(v["parent"] == front["name"] for v in views[3:])
+    assert [(v["type"], v["scale"]) for v in views[3:]] == [(2,1),(3,2)]
+    notes = ann()
+    assert len(notes["notes"]) == 1 and notes["notes"][0]["text"].splitlines() == note["text"].splitlines()
+    dim = next(d for d in notes["dimensions"] if round(d["valueSI"]*1000) == 100)
+    assert dim["toleranceType"] == 2 and math.isclose(dim["lowerSI"],-0.0001) and math.isclose(dim["upperSI"],0.0002)
+    c.tool("sw_document_close", document=drawing, discardChanges=True)
+    owned.remove(drawing)
+    asm = c.tool("sw_document_new", kind="assembly")["document"]
+    owned.append(asm)
+    for z in (0,30):
+        c.tool("sw_component_add", document=asm, path=str(folder/"Plate.SLDPRT"),
+               translationMm=[0,0,z], fixedComponent=True)
+    c.tool("sw_document_save", document=asm, path=str(folder/"Pair.SLDASM"))
+    drawing = c.tool("sw_document_new", kind="drawing", **opts)["document"]
+    owned.append(drawing)
+    iso = draw("view", model=asm, viewName="*Isometric", xMm=100, yMm=155)["views"][0]
+    ann("bom", view=iso["view"], xMm=198, yMm=225)
+    ann("bom", view=iso["view"], xMm=198, yMm=225, expect_error=True)
+    finish("Assembly")
+    bom = ann()["tables"][0]
+    assert bom["rows"] == 2 and "2" in bom["cells"][-1] and any("Plate" in cell for cell in bom["cells"][-1])
+    return {"views":views,"tolerance":dim,"notes":notes["notes"],"bom":bom}
+
+
+def drawing(c, folder, owned, template):
+    part = plate(c, folder, owned, False)
+    kwargs = {"template": str(template.resolve())} if template else {}
+    doc = c.tool("sw_document_new", kind="drawing", **kwargs)["document"]
+    owned.append(doc)
+    for view, x, y in [("*Front", 105, 190), ("*Top", 105, 90), ("*Right", 245, 190)]:
+        c.tool("sw_drawing", document=doc, action="view", model=part, viewName=view, xMm=x, yMm=y)
+    dims = c.tool("sw_drawing", document=doc, action="dimensions")
+    assert dims["dimensionCount"] == 3
+    c.tool("sw_drawing", document=doc, action="mark")
+    file = folder / "Plate.SLDDRW"
+    pdf = folder / "Plate.pdf"
+    for target in (file, pdf):
+        c.tool("sw_document_save", document=doc, path=str(target))
+    assert pdf.read_bytes().startswith(b"%PDF-")
+    c.tool("sw_document_close", document=doc, discardChanges=True)
+    owned.remove(doc)
+    doc = c.tool("sw_document_open", path=str(file), readOnly=False)["document"]["document"]
+    owned.append(doc)
+    actual = c.tool("sw_drawing", document=doc)
+    views = actual["views"]
+    assert len(views) == 3 and all(v["scale"] == 1 for v in views)
+    assert all(Path(v["source"]).resolve() == folder / "Plate.SLDPRT" for v in views)
+    assert sorted(round(d["valueSI"] * 1000, 6) for v in views for d in v["dimensions"]) == [20, 60, 100]
+    assert sorted(m["text"] for m in actual["marks"] if m["balloon"]) == ["1", "2", "3"]
+    c.tool("sw_drawing", document=doc, action="mark", expect_error=True)
+    events = c.tool("sw_events", limit=512)
+    observed = {item["name"] for item in events["items"]}
+    assert {"new", "opened", "RegenPostNotify", "saved", "NewSelectionNotify"} <= observed
+    assert not c.tool("sw_events", after=events["latest"])["dropped"]
+    return {"views": 3, "dimensions": 3, "balloons": 3, "events": sorted(observed)}
+
+
+def cam(c, folder, owned):
+    c.tool("sw_addins", action="restore_cam")
+    doc = plate(c, folder, owned, True)
+    machines = c.tool("sw_cam")
+    assert machines["available"] and any(g["count"] for g in machines["machines"])
+
+    def invoke(action, **kw):
+        return c.tool("sw_cam", action=action, document=doc, **kw)
+
+    try:
+        invoke("features", expect_error=True)
+        tools = invoke("tools")
+        assert tools["tools"] and tools["stations"] >= 1
+        library = invoke("library")
+        assert any(x["name"] == tools["name"] for x in library["cribs"])
+        assert next(x for x in library["categories"] if x["dbType"] == 3)["count"] >= 2
+        assert invoke("library", dbType=3, offset=1, limit=1)["tools"][0]["flutes"] > 0
+        invoke("library", dbType=-2, expect_error=True)
+        mills = invoke("library", dbType=3, diameterMm=8, query="CRB")
+        assert any(t["diameterMm"] == 8 and t["overallLengthMm"] > t["cuttingLengthMm"] > 0
+                   for t in mills["tools"])
+        original = invoke("stock")
+        assert all(math.isclose(x, y, abs_tol=1e-6) for x, y in zip(original["sizeMm"], [100,60,20]))
+        offsets = [1,2,3,4,5,6]
+        invoke("set-stock", offsetsMm=offsets, expect_error=True)
+        invoke("set-stock", offsetsMm=[0,-1,0,0,0,0], confirm=True, expect_error=True)
+        stock = invoke("set-stock", offsetsMm=offsets, confirm=True)
+        assert stock["offsetsMm"] == offsets and invoke("stock")["offsetsMm"] == offsets
+        assert all(math.isclose(x, y, abs_tol=1e-6) for x, y in zip(stock["boundsMm"], [-4,-5,-6,101,62,23]))
+        for step in ("features", "plan"):
+            invoke(step, confirm=True)
+        invoke("set-stock", offsetsMm=offsets, confirm=True, expect_error=True)
+        assert not invoke("verify")["verified"]
+        invoke("toolpath", confirm=True)
+        state = invoke("read")
+        assert sum(group["items"] for group in state["features"]) >= 1
+        assert sum(group["items"] for group in state["operations"]) >= 1
+        assert state["toolpathTime"] > 0
+        paths = invoke("operations")
+        assert paths["verified"] and paths["controller"] == tools["controller"]
+        def select(row, category, diameter):
+            tools = invoke("tools")
+            free = next(k for k in range(1, tools["stations"] + 1)
+                        if all(t["station"] != k for t in tools["tools"]))
+            candidate = next(t for t in invoke("library", dbType=category, diameterMm=diameter)["tools"]
+                             if t["type"] == row["tool"]["type"])
+            query = dict(techDbId=candidate["techDbId"], station=free, toolId=candidate["id"])
+            invoke("add-tool", dbType=category, **query, expect_error=True)
+            loaded = invoke("add-tool", dbType=category, **query, confirm=True)
+            assert loaded["added"]["station"] == free and loaded["added"]["diameterMm"] == diameter
+            assert loaded["documentOnly"] and loaded["count"] == len(tools["tools"]) + 1
+            invoke("add-tool", dbType=category, **query, confirm=True, expect_error=True)
+            ref = {k: row[k] for k in ("setup", "operation", "operationName")}
+            changed = invoke("set-tool", **ref, **query, confirm=True)
+            assert changed["after"]["station"] == free and changed["segments"] > 0
+            assert any(t["station"] == free for t in invoke("tools")["used"])
+            return changed
+
+        center = next(x for x in paths["ops"] if x["cutting"] and x["tool"]["type"] == 6)
+        changed = select(center, 10, 20)
+        target = next(x for x in paths["ops"] if x["cutting"] and math.isclose(x["tool"]["diameterMm"],12.0))
+        cut = dict(setup=target["setup"], operation=target["operation"], spindleRpm=1987, feedZMmMin=110, feedXYMmMin=100)
+        invoke("set-cut", **cut, operationName="wrong", confirm=True, expect_error=True)
+        change = invoke("set-cut", **cut, operationName=target["operationName"], confirm=True)
+        assert math.isclose(change["after"]["spindleRpm"],1987)
+        assert math.isclose(change["after"]["feedZ"],110) and not change["after"]["zIsPercent"]
+        assert invoke("verify")["verified"]
+        tools = invoke("tools")
+        assert tools["used"] and all(t["diameterMm"] > 0 for t in tools["used"])
+        invoke("simulate", expect_error=True)
+        simulation = invoke("simulate", outputDirectory=str(folder / "sim"), confirm=True)
+        mesh = simulation["machined"]
+        data = Path(mesh["path"]).read_bytes()
+        assert simulation["difference"]["gouges"] == 0 and simulation["difference"]["undercuts"] > 0
+        assert len(data) == mesh["bytes"] and hashlib.sha256(data).hexdigest() == mesh["sha256"]
+        assert mesh["mesh"]["facets"] > 100 and mesh["mesh"]["closedOriented"]
+        assert 75000 < mesh["volumeDeltaMm3"] < 87000
+        marker = folder / "Plate.stl"
+        with marker.open("xb") as f:
+            f.write(b"keep")
+        invoke("simulate", outputDirectory=str(folder / "existing"), confirm=True, expect_error=True)
+        assert marker.read_bytes() == b"keep" and not (folder / "existing").exists()
+        output = folder / "post"
+        args = dict(outputDirectory=str(output), controller=tools["controller"])
+        invoke("post", **args, expect_error=True)
+        invoke("post", outputDirectory=str(output), controller="wrong", confirm=True, expect_error=True)
+        assert not output.exists()
+        post = invoke("post", **args, confirm=True)
+        nc = Path(post["path"])
+        assert nc.resolve().is_relative_to(output) and nc.suffix == ".nc"
+        data = nc.read_bytes()
+        assert b"S1987 " in data and b"F110." in data and b"M30" in data
+        assert len(data) == post["bytes"] and hashlib.sha256(data).hexdigest() == post["sha256"]
+        invoke("post", **args, confirm=True, expect_error=True)
+        assert nc.read_bytes() == data
+        assert post["difference"] == simulation["difference"]
+        # Negative control on the disposable plate. No NC output for an oversized drill.
+        swapped = select(target, 2, 15.5)
+        overcut = invoke("simulate", confirm=True)
+        assert overcut["difference"]["gouges"] > 0
+        guarded = folder / "blocked"
+        invoke("post", outputDirectory=str(guarded), controller=tools["controller"], confirm=True, expect_error=True)
+        assert not guarded.exists() and marker.read_bytes() == b"keep"
+        restore = {k: target[k] for k in ("setup", "operation", "operationName")}
+        saved = target["tool"]
+        invoke("set-tool", **restore, station=int(saved["station"]), techDbId=saved["techDbId"], toolId=saved["id"], confirm=True)
+        assert invoke("simulate", confirm=True)["difference"] == simulation["difference"]
+        return dict(state, stock=stock, tools=tools, change=change, post=post, library=library,
+                    toolChange=changed, simulation=simulation, oversized=swapped, overcut=overcut)
+    finally:
+        # The CAM save prompt is separate from the SW document save flag.
+        c.tool("sw_document_save", document=doc, path="", overwrite=True)
+
+
+def tolerance(c, folder, owned):
+    source = Path(os.environ["PUBLIC"]) / "Documents/SOLIDWORKS/SOLIDWORKS 2026/samples/tutorial/tolanalyst/introduction"
+    working = folder / "gear"
+    shutil.copytree(source, working)
+    path = working / "gear box.sldasm"
+    doc = c.tool("sw_document_open", path=str(path), readOnly=False)["document"]["document"]
+    owned.append(doc)
+
+    def study(action="read", **params):
+        return c.tool("sw_tolanalyst_study", document=doc, action=action, **params)
+
+    assert study("load")["loaded"]
+    before = study()
+    assert not before["studies"] and before["components"]
+    assert all(Path(item["path"]).is_relative_to(working) for item in before["components"])
+    sequence = ["housing-1", "round cover plate-1", "worm gear shaft-1", "round cover plate-2"]
+    constraints = [
+        ["Plane1@round cover plate-1", "Plane4@housing-1"],
+        ["Hole Pattern1@round cover plate-1", "Hole Pattern8@housing-1"],
+        ["Boss1@worm gear shaft-1", "Simple Hole1@round cover plate-1"],
+        ["Plane1@worm gear shaft-1", "Plane2@round cover plate-1"],
+        ["Plane1@round cover plate-2", "Plane6@housing-1"],
+        ["Hole Pattern1@round cover plate-2", "Hole Pattern10@housing-1"],
+    ]
+    params = dict(fromFeature="Boss2@worm gear shaft-1", toFeature="Simple Hole1@round cover plate-2",
+                  axis="x", sequence=sequence, constraints=constraints)
+    study("solve", **params, expect_error=True)
+    params["confirm"] = True
+    study("solve", **{**params, "sequence": list(reversed(sequence))}, expect_error=True)
+    result = study("solve", **params)
+    assert [item["pair"] for item in result["constraints"]] == constraints and not result["saved"]
+    values = result["results"]
+    for key, expected in dict(nominalMm=1.8, minMm=-1.35, maxMm=5, rssMinMm=.951, rssMaxMm=2.63).items():
+        assert math.isclose(values[key], expected, abs_tol=.001), (key, values[key])
+    for mode in ("minContributors", "maxContributors"):
+        entries = values[mode]
+        assert entries and entries[0]["references"] and 99 < sum(e["percent"] for e in entries) < 101
+    assert study()["studies"] == [result["study"]]
+    c.tool("sw_document_save", document=doc, path="", overwrite=True)
+    c.tool("sw_document_close", document=doc, discardChanges=False)
+    owned.remove(doc)
+    doc = c.tool("sw_document_open", path=str(path), readOnly=False)["document"]["document"]
+    owned.append(doc)
+    result["reopened"] = study()["studies"]
+    assert result["reopened"] == [result["study"]]
+    return result
+
+
+def routing(c, folder, owned):
+    source = Path(os.environ["PUBLIC"]) / "Documents/SOLIDWORKS/SOLIDWORKS 2026/samples/tutorial/api"
+    work = folder / "routes"
+    work.mkdir()
+    for name in ("startroute.sldasm", "slip on weld flange.sldprt", "addtoroute.sldasm",
+                 "straight cross inch.sldprt", "reducing outlet cross inch.sldprt",
+                 "AutoRouteThroughSketchEntities.sldasm", "Harness_1-AutoRouteThroughSketchEntities.sldasm",
+                 "RoutingAssem1.SLDASM", "db9 male.sldprt", "db15-e.sldprt", "plug-5pindin.sldprt"):
+        shutil.copy2(source / name, work / name)
+
+    def open_file(name):
+        d = c.tool("sw_document_open", path=str(work / name), readOnly=False)["document"]["document"]
+        owned.append(d)
+        return d
+
+    def close_doc():
+        c.tool("sw_document_close", document=doc, discardChanges=True)
+        owned.remove(doc)
+
+    def run(action="read", **params):
+        return c.tool("sw_routing", document=doc, action=action, **params)
+
+    doc = open_file("startroute.sldasm")
+    assert run("load")["loaded"]
+    flange = run()["connections"][0]["name"]
+    run("start", connections=[flange], expect_error=True)
+    started = run("start", connections=[flange], stepsMm=[[240, 0, 0]], confirm=True, saveNewRoute=True)
+    pipe = started["after"]
+    assert started["savedNewRoute"] and not pipe["electrical"] and pipe["partCount"] == 3
+    pcf = run("export-pcf", route=pipe["name"], outputDirectory=str(folder / "new-pipe"))
+    assert pcf["pipes"] == 2 and pcf["elbows"] == 1
+    assert hashlib.sha256(Path(pcf["path"]).read_bytes()).hexdigest() == pcf["sha256"]
+    run("export-pcf", route=pipe["name"], outputDirectory=str(folder / "new-pipe"), expect_error=True)
+    c.tool("sw_document_save", document=doc, path="", overwrite=True)
+    close_doc()
+    doc = open_file("startroute.sldasm")
+    assert run()["routes"][0]["partCount"] == 3
+    close_doc()
+
+    doc = open_file("addtoroute.sldasm")
+    assembly = run()
+    route = assembly["routes"][0]["name"]
+    ports = [p["name"] for p in assembly["connections"] if p["component"].endswith("/straight cross inch-1")
+             and p["name"].split("@")[0] in {"CPoint1", "CPoint3"}]
+    assert len(ports) == 2
+    add = run("add", route=route, connections=ports, confirm=True)
+    assert len(add["after"]["segmentIds"]) == 3
+    cross = run("add", route=route, component="reducing outlet cross inch-1", confirm=True)
+    assert len(cross["after"]["segmentIds"]) == 7
+    branch = run("export-pcf", route=route, outputDirectory=str(folder / "branch"))
+    assert branch["pipes"] >= 7
+    close_doc()
+
+    doc = open_file("AutoRouteThroughSketchEntities.sldasm")
+    harness = run()["routes"][0]
+    assert harness["electrical"] and len(harness["segmentIds"]) == 2
+    joined = run("connect", route=harness["name"], pointIds=[2, 6], confirm=True)["after"]
+    assert len(joined["segmentIds"]) == 1 and math.isclose(joined["lengthMm"], 185.538352, abs_tol=.01)
+    close_doc()
+
+    doc = open_file("RoutingAssem1.SLDASM")
+    wires = run()["routes"][0]
+    assert wires["cableCount"] == 1 and len(wires["wires"]) == 3
+    wire = dict(route=wires["name"], wire="W11", confirm=True)
+    bad = run("set-wire", **wire, segmentIds=[3, 1], expect_error=True)
+    assert "已还原" in bad["error"], bad
+    assert run()["routes"][0]["wires"][0]["segmentIds"] == [3, 2]
+    run("set-wire", **wire, segmentIds=[3, 2])
+    wired = run("route-wires", route=wires["name"], confirm=True)["after"]["wires"]
+    assert all(not w["errors"] and w["cuttingLengthMm"] > 0 for w in wired)
+    close_doc()
+
+    part = open_file("db9 male.sldprt")
+    doc = c.tool("sw_document_new", kind="assembly")["document"]
+    owned.append(doc)
+    for pos in ([0, 0, 0], [128, 45, 12]):
+        c.tool("sw_component_add", document=doc, path=str(work / "db9 male.sldprt"),
+               translationMm=pos, fixedComponent=True)
+    c.tool("sw_document_save", document=doc, path=str(work / "CableTest.SLDASM"))
+    connections = sorted(p["name"] for p in run()["connections"])
+    assert len(connections) == 2
+    new = run("start", connections=connections, confirm=True, saveNewRoute=True)
+    assert new["savedNewRoute"] and new["after"]["electrical"]
+    c.tool("sw_document_save", document=doc, path="", overwrite=True)
+    close_doc()
+    doc = open_file("CableTest.SLDASM")
+    cable = run()["routes"][0]
+    assert len(cable["segmentIds"]) == 1 and len(cable["geometry"]) == 7
+    assert math.isclose(cable["lengthMm"], 198.56194, abs_tol=.01)
+    return dict(pipe=pipe, pcf=pcf, branch=branch, joined=joined, cable=cable, wires=wired)
+
+
+def toolbox(c, folder, owned):
+    def tb(action="search", **kwargs):
+        return c.tool("sw_toolbox", action=action, **kwargs)
+
+    summary = tb(limit=1)
+    assert summary["total"] > 300 and len(summary["standards"]) >= 5
+
+    def size(standard, query, value="M8", length=None, **extra):
+        family = tb(standard=standard, query=query)
+        item = next(row for row in family["items"] if query in row["title"])
+        details = tb("options", item=item["id"], size=value)
+        assert value in details["sizes"]
+        variant = "-detail" if extra.get("display") == "Detailed" else ""
+        filename = folder / f"{standard}-{query}{variant}.SLDPRT"
+        spec = dict(item=item["id"], size=value, **extra)
+        if length:
+            spec.update(lengthMm=length)
+        if query == "70.1-2000":
+            tb("resolve", item=item["id"], size=value, lengthMm=25.1234, expect_error=True)
+            tb("configure", path=str(filename), **spec, expect_error=True)
+            assert not filename.exists()
+        plan = tb("resolve", **spec)
+        digest = hashlib.sha256(Path(plan["source"]).read_bytes()).hexdigest()
+        result = tb("configure", path=str(filename), confirm=True, **spec)
+        owned.append(result["document"])
+        assert result["toolboxPartType"] == 2 and plan["dimensions"]
+        assert hashlib.sha256(Path(plan["source"]).read_bytes()).hexdigest() == digest
+        for requested, actual in zip(plan["dimensions"], result["actual"], strict=True):
+            assert requested["name"] == actual["name"]
+            assert math.isclose(requested["value"], actual["value"], abs_tol=.00001)
+        return result
+
+    bolt = size("GB", "70.1-2000", length=25)
+    nut = size("GB", "6170-2000")
+    washer = size("GB", "97.1-1985", "8")
+    iso = size("ISO", "4762", length=25)
+    for result in (bolt, iso):
+        assert math.isclose(result["boxMm"][3] - result["boxMm"][0], 33., abs_tol=.0001)
+    assert math.isclose(washer["boxMm"][5] - washer["boxMm"][2], 1.6, abs_tol=.0001)
+    assert math.isclose(nut["boxMm"][5] - nut["boxMm"][2], 6.8, abs_tol=.0001)
+    hexbolt = size("GB", "5783-2000", length=25, display="Cosmetic", choices=["Production Grade=A"])
+    din = size("DIN", "DIN 912", length=25, display="Cosmetic")
+    bar = size("GB", "702-86", "8", length=65.5, choices=["Type=Round Steel"])
+    bearing = size("GB", "276-1994", "608")
+    simple = size("ISO", "Radial Ball Bearing", "108")
+    detailed = size("ISO", "Radial Ball Bearing", "108", display="Detailed", choices=["Cage=Add cage"])
+    assert hexbolt["plan"]["selected"]["Production Grade"] == "A"
+    assert hexbolt["plan"]["display"] == din["plan"]["display"] == "Cosmetic"
+    assert bearing["plan"]["selected"]["Train"] == "10"
+    assert simple["plan"]["selected"]["Cage"] == "No cage" and detailed["plan"]["selected"]["Number of Balls"] == "8"
+    assert simple["totalBodyVolumeMm3"] > 0 and abs(simple["totalBodyVolumeMm3"]-detailed["totalBodyVolumeMm3"]) > 1
+    for result, sizes in ((bar,[8,8,65.5]), (bearing,[7,22,22]), (simple,[7,22,22]), (detailed,[7,22,22])):
+        box = result["boxMm"]
+        assert math.dist(sorted(b-a for a,b in zip(box,box[3:])), sizes) < .0001
+    # Use identifiers from the supplied ANSI table to distinguish nominal sizes with multiple pitches.
+    inch = tb("options", item="AI_TYPE_BS:12", size="#10-24")
+    assert "#10-32" in inch["sizes"] and 12.7 in inch["lengthOptionsMm"]
+    tb("resolve", item="AI_TYPE_BS:12", size="#10", lengthMm=12.7, expect_error=True)
+    screw = tb("resolve", item="AI_TYPE_BS:12", size="#10-24", lengthMm=12.7)
+    assert any(d["name"] == "Length@BodySke" and math.isclose(d["value"],12.7) for d in screw["dimensions"])
+    fraction = tb("options", item="PMI_TYPE_NUTS_AND_FASTENERS:20", size="#4-40")
+    assert math.isclose(min(fraction["lengthOptionsMm"]),3/16*25.4)
+    tb("resolve", item="GB_TYPE_BEARINGS:1", size="608", choices=["Train=02"], expect_error=True)
+    tb("resolve", item="ISO_TYPE_BEARINGS:16", size="108", choices=["Cage=Add cage"], expect_error=True)
+
+    def flush(mode, source, ring, expected):
+        assembly = c.tool("sw_document_new", kind="assembly")["document"]
+        owned.append(assembly)
+        shaft = mode == "inner"
+        component = c.tool("sw_component_add", document=assembly, path=str(source),
+                           translationMm=[24, 7, 55], fixedComponent=True)["component"]["ref"]
+        host = dict(document=assembly, component=component)
+        candidates = tb("holes", **host)["shafts" if shaft else "holes"]
+        seat = next(s for s in candidates if math.isclose(s["diameterMm"], expected, abs_tol=1e-5))
+        key = "shaft" if shaft else "hole"
+        ref = {key:seat[key], "seat":seat["seat"], "part":ring["document"]}
+        tb("mount", **host, **ref, mountMode=mode, expect_error=True)
+        result = tb("mount", **host, **ref, mountMode=mode, confirm=True)
+        assert result["constrainedStatus"] == 3 and math.dist(result["centerMm"], seat["centerMm"]) < 1e-5
+        assert math.isclose(result["diameterMm"], expected, abs_tol=1e-5)
+        file = folder / (mode + ".SLDASM")
+        c.tool("sw_document_save", document=assembly, path=str(file))
+        c.tool("sw_document_close", document=assembly, discardChanges=False)
+        owned.remove(assembly)
+        assembly = c.tool("sw_document_open", path=str(file), readOnly=False)["document"]["document"]
+        owned.append(assembly)
+        collisions = c.tool("sw_interference", document=assembly)
+        assert collisions["complete"] and not collisions["count"], collisions
+        components = c.tool("sw_components", document=assembly)
+        assert len(components) == 2 and all(x["fixedComponent"] or x["constrainedStatus"] == 3 for x in components)
+        return dict(result=result, check=collisions)
+
+    plate(c, folder, owned, False, True, radius=11, filename="Housing")
+    outer = flush("outer", folder / "Housing.SLDPRT", bearing, 22)
+    inner = flush("inner", folder / "GB-702-86.SLDPRT", detailed, 8)
+    host = plate(c, folder, owned, False, True)
+    asm = c.tool("sw_document_new", kind="assembly")["document"]
+    owned.append(asm)
+    component = c.tool("sw_component_add", document=asm, path=str(folder / "Plate.SLDPRT"),
+                       translationMm=[25, -40, 8], rotation=[0, 1, 0, 0, 0, 1, 1, 0, 0], fixedComponent=True)
+    opts = dict(document=asm, component=component["component"]["ref"])
+    holes = tb("holes", **opts)["holes"]
+    assert len(holes) == 2, holes
+    face = next(h for h in holes if h["normal"][0] > .99)
+    assert math.dist(face["centerMm"], [45, -5, 28]) < .001
+    mount = tb("mount", **opts, part=bolt["document"], hole=face["hole"], seat=face["seat"], confirm=True)
+    assert mount["constrainedStatus"] == 3 and math.isclose(mount["diameterMm"], 8., abs_tol=.001), mount
+    assert math.dist(mount["centerMm"], face["centerMm"]) < .001
+    file = folder / "Mounted.SLDASM"
+    c.tool("sw_document_save", document=asm, path=str(file))
+    c.tool("sw_document_close", document=asm, discardChanges=False)
+    owned.remove(asm)
+    asm = c.tool("sw_document_open", path=str(file), readOnly=False)["document"]["document"]
+    owned.append(asm)
+    check = c.tool("sw_interference", document=asm)
+    members = c.tool("sw_components", document=asm)
+    assert check["complete"] and not check["count"] and len(members) == 2, check
+    assert any(m["constrainedStatus"] == 3 and not m["fixedComponent"] for m in members)
+    return dict(total=summary["total"], standards=summary["standards"], mounted=mount, interference=check,
+                bearingOuter=outer, bearingInner=inner,
+                parts=[dict(config=v["configuration"], boxMm=v["boxMm"]) for v in (bolt, nut, washer, iso, hexbolt, din, bar, bearing, simple, detailed)])
+
+
+def featureworks(c, folder, owned):
+    def recognize(**kw):
+        try:
+            return c.tool("sw_featureworks", action="recognize", confirm=True, **kw)
+        except BaseException:
+            if not c.tool("sw_session_status")["potentiallyBlocked"]:
+                for d in c.tool("sw_documents"):
+                    if d["createdBySession"] and not d["path"] and d["document"] not in owned:
+                        owned.append(d["document"])
+            raise
+
+    def roundtrip(state, name, faces, expected):
+        doc = state["document"]
+        owned.append(doc)
+        assert state["verified"] and state["rebuild"] and not state["residual"], state
+        assert state["before"]["faces"] == state["after"]["faces"] == faces
+        assert state["maxDeviationMm"] < .001 and state["metricsMatch"]
+        assert math.isclose(state["after"]["volumeMm3"], expected, rel_tol=2e-7)
+        target = folder / name
+        c.tool("sw_document_save", document=doc, path=str(target))
+        c.tool("sw_document_close", document=doc, discardChanges=False)
+        owned.remove(doc)
+        doc = c.tool("sw_document_open", path=str(target), readOnly=False)["document"]["document"]
+        owned.append(doc)
+        back = c.tool("sw_featureworks", document=doc)
+        assert not back["imported"] and len(back["solids"]) == 1
+        assert len(back["features"]) == state["count"] and not any(f["code"] for f in back["features"])
+        assert math.isclose(back["solids"][0]["volumeMm3"], expected, rel_tol=2e-7)
+        if name == "Block-FW.SLDPRT":
+            c.tool("sw_document_close", document=doc, discardChanges=True)
+            owned.remove(doc)
+        return back
+
+    original = plate(c, folder, owned, False, hole=True)
+    before = c.tool("sw_featureworks", document=original)
+    c.tool("sw_featureworks", action="recognize", document=original, expect_error=True)
+    c.tool("sw_featureworks", action="recognize", confirm=True, path=str(folder/"Plate.SLDPRT"), expect_error=True)
+    simple = recognize(document=original)
+    assert simple["document"] != original
+    block = roundtrip(simple, "Block-FW.SLDPRT", 7, (6000 - 36*math.pi)*20)
+    assert block["features"][0]["type"] == "Extrusion"
+    assert c.tool("sw_featureworks", document=original) == before
+    c.tool("sw_document_close", document=original, discardChanges=True)
+    owned.remove(original)
+    source = Path(os.environ["PUBLIC"]) / "Documents/SOLIDWORKS/SOLIDWORKS 2026/samples/tutorial/featureworks/housing.x_b"
+    local = folder / source.name
+    shutil.copyfile(source, local)
+    case = recognize(path=str(local))
+    housing = roundtrip(case, "Housing-FW.SLDPRT", 86, 283735.876427)
+    assert local.read_bytes() == source.read_bytes() and case["count"] >= 10
+    assert {"HoleWzd", "Extrusion", "Revolution", "Fillet"} <= {f["type"] for f in housing["features"]}
+    assert [d["document"] for d in c.tool("sw_documents")] == owned and len(owned) == 1
+    return dict(simple=simple, block=block, complex=case, housing=housing)
+
+
+def scan_ball(path, n=48, m=24):
+    vertices, faces = [(12., 18., 40.)], []
+    for i in range(1, m):
+        theta = math.pi*i/m
+        for j in range(n):
+            phi = 2*math.pi*j/n
+            vertices.append((12+10*math.sin(theta)*math.cos(phi), 18+10*math.sin(theta)*math.sin(phi), 30+10*math.cos(theta)))
+    bottom = len(vertices)
+    vertices.append((12., 18., 20.))
+    for j in range(n):
+        k = (j+1)%n
+        faces.append((0, 1+j, 1+k))
+        for i in range(m-2):
+            p = 1+i*n
+            faces.extend(((p+j,p+n+j,p+k), (p+k,p+n+j,p+n+k)))
+        faces.append((bottom, bottom-n+k, bottom-n+j))
+    header = ["ply", "format binary_little_endian 1.0", "comment length unit = millimeters",
+              f"element vertex {len(vertices)}", "property float x", "property float y", "property float z",
+              f"element face {len(faces)}", "property list uchar int vertex_indices", "end_header", ""]
+    path.write_bytes(("\r\n".join(header)).encode("ascii") +
+                     b"".join(struct.pack("<3f", *v) for v in vertices) +
+                     b"".join(struct.pack("<B3i", 3, *f) for f in faces))
+    return len(vertices), len(faces)
+
+
+def scan_patch(path, shape):
+    points, faces = [], []
+    n = 48
+    for j in range(3):
+        for i in range(n):
+            if shape == "plane":
+                p = (i, j*4, 2*i + 3*j)
+            else:
+                a = 2*math.pi*i/n
+                r = 8-j*2 if shape == "cone" else 8
+                x, y, z = r*math.cos(a),r*math.sin(a),j*10
+                p = (x*.8-z*.6+12, y-3, x*.6+z*.8+20)
+            points.append(p)
+            if j<2 and (i+1<n or shape!="plane"):
+                u, v = j*n+i, j*n+(i+1)%n
+                faces.extend([(u,v,u+n), (v,v+n,u+n)])
+    path.write_text("".join("v %.10g %.10g %.10g\n" % p for p in points) +
+                    "".join("f %d %d %d\n" % (i+1,j+1,k+1) for i,j,k in faces),encoding="ascii")
+
+
+def scanto3d(c, folder, owned):
+    def run(action, doc=None, **kwargs):
+        if doc:
+            kwargs["document"] = doc
+        return c.tool("sw_scanto3d", action=action, **kwargs)
+
+    def close(doc):
+        c.tool("sw_document_close", document=doc, discardChanges=True)
+        owned.remove(doc)
+
+    def load(path, **kw):
+        data = run("import", path=str(path), confirm=True, **kw)
+        doc = data["document"]
+        owned.append(doc)
+        assert data["verified"] and data["maxBoxDifferenceMm"] < .001
+        return doc, data
+
+    assert run("load")["loaded"]
+    official = Path(os.environ["PUBLIC"])/"Documents/SOLIDWORKS/SOLIDWORKS 2026/samples/tutorial/api/Part1.PLY"
+    original = run("file", path=str(official))
+    assert original["input"]["vertices"] == 29 and original["input"]["unusedVertices"] == 5
+    assert [r["geometry"]["facets"] for r in original["regions"]] == [20,20]
+    run("import", path=str(official), confirm=True, expect_error=True)
+    regions = []
+    for idx in (1,2):
+        doc, data = load(official, region=idx)
+        regions.append(data)
+        assert data["native"]["vertices"] == 12 and data["native"]["facets"] == 20
+        close(doc)
+
+    ball = folder/"ball.ply"
+    size = scan_ball(ball)
+    doc, data = load(ball)
+    mesh = run("mesh", doc, limit=3)
+    assert (mesh["summary"]["vertices"],mesh["summary"]["facets"]) == size
+    assert mesh["summary"]["closedOriented"] and math.dist(mesh["verticesMm"][0],[12,18,40]) < .001
+    run("mesh",doc,mesh=0,expect_error=True)
+    run("fit",doc,shape="sphere",output="solid",confirm=True,toleranceMm=1e-10,expect_error=True)
+    run("surface",doc,expect_error=True)
+    rebuilt = run("surface",doc,confirm=True)
+    assert rebuilt["verified"] and abs(rebuilt["volumeDeltaPercent"]) < 1 and rebuilt["solid"]["faces"] > 10
+    path = folder/"Native.SLDPRT"
+    c.tool("sw_document_save", document=doc, path=str(path))
+    close(doc)
+    doc = c.tool("sw_document_open", path=str(path), readOnly=False)["document"]["document"]
+    owned.append(doc)
+    assert run("read",doc)["meshes"][0]["vertices"] == size[0]
+    assert run("mesh",doc,offset=1,limit=2)["facets"] == mesh["facets"][1:3]
+    close(doc)
+
+    fitted = {}
+    for shape, expected in (("plane",None),("cone",math.pi*20*(64+32+16)/3),
+                            ("cylinder",math.pi*64*20),("sphere",math.pi*4000/3)):
+        src = ball
+        if shape != "sphere":
+            src = folder/(shape+".obj")
+            scan_patch(src,shape)
+        doc, data = load(src)
+        if shape == "plane":
+            run("surface",doc,confirm=True,expect_error=True)
+            patch = run("fit",doc,facetIndices=list(range(12)))
+            assert patch["fit"]["maxErrorMm"] < .001
+        surface = run("fit",doc,shape=shape,output="surface",confirm=True,toleranceMm=.001)
+        assert surface["verified"] and surface["maxNativeDistanceMm"] < .001
+        result = dict(surface=surface)
+        if expected is not None:
+            solid = run("fit",doc,shape=shape,output="solid",confirm=True,toleranceMm=.001)
+            assert solid["verified"] and solid["maxNativeDistanceMm"] < .001
+            assert math.isclose(solid["metrics"]["volumeMm3"],expected,rel_tol=2e-6)
+            result["solid"] = solid
+        fitted[shape] = result
+        c.tool("sw_document_save",document=doc,path=str(folder/(shape+".SLDPRT")))
+        if shape != "sphere":
+            close(doc)
+    return dict(regions=regions,mesh=mesh,reconstructed=rebuilt,fitted=fitted)
+
+
+def legacy_motion(c, folder, owned):
+    part = plate(c, folder, owned, False, True)
+    c.tool("sw_motion_legacy", document=part, expect_error=True)
+    doc = c.tool("sw_document_new", kind="assembly")["document"]
+    owned.append(doc)
+    base, rotor = [c.tool("sw_component_add", document=doc, path=str(folder / "Plate.SLDPRT"),
+                          translationMm=[0, 0, z], fixedComponent=z == 0)["component"]["ref"] for z in (0, 20)]
+
+    def face(component, side=0):
+        faces = c.tool("sw_geometry", document=part, kind="faces")["items"]
+        item = next(f for f in faces if (abs(f["areaMm2"] - math.pi*240) < 1 if not side
+                                        else f["normal"] and abs(f["normal"][2] - side) < 1e-6))
+        return c.tool("sw_component_entity", document=doc, component=component,
+                      sourceEntity=item["handle"])["entity"]["ref"]
+
+    c.tool("sw_mate_add", document=doc, entities=[face(base), face(rotor)], mateType=1, lockRotation=False)
+    c.tool("sw_mate_add", document=doc, entities=[face(base, 1), face(rotor, -1)], mateType=0, alignment=1)
+    c.tool("sw_addins", action="load", plugin="visualize")
+    visual_view(c, doc)
+    for info in c.tool("sw_visualize", document=doc)["lights"]:
+        if info["kind"] == "directional":
+            c.tool("sw_visualize", document=doc, action="light", confirm=True, settings=dict(id=info["id"], intensity=.03))
+    c.tool("sw_visualize", document=doc, action="material", confirm=True,
+           settings=dict(file=c.tool("sw_visualize", document=doc, action="library",
+                                     settings=dict(kind="material", query="red high gloss plastic.p2m"))["items"][0]["path"],
+                         targets=[rotor], color="#D23018", roughness=.36))
+    # It must already exist at the first keyframe. A camera added only after
+    # a solve can disappear when SetTime evaluates the first instant.
+    camera = c.tool("sw_visualize", document=doc, action="camera", confirm=True,
+                    settings=dict(positionMm=[208,146,368], targetMm=[35,20,20], locked=True))["actual"]["camera"]
+    c.tool("sw_document_save", document=doc, path=str(folder / "Flywheel.SLDASM"))
+    first_material = c.tool("sw_visualize", document=doc)["materials"]
+    def check_material(materials):
+        item = next(m for m in materials if any(t["kind"] == "component" and t["handle"] == rotor
+                                                for t in m["targets"]))
+        assert item["color"] == "#D23018" and item["pbr"]
+        assert abs(item["roughness"]-.36) < 1e-5
+
+    check_material(first_material)
+    initial = c.tool("sw_visualize", document=doc, action="project", outputDirectory=str(folder / "initial"))
+    assert "red high gloss plastic" in initial["contents"]["materials"]
+    assert initial["contents"]["parts"] == 2 and initial["contents"]["meshAssets"] >= 1
+
+    def legacy(op="read"):
+        v = c.tool("sw_motion_legacy", document=doc, action=op)
+        if v["registered"]:
+            s = v["snapshot"]
+            assert s["assembly"]["matched"] and Path(s["assembly"]["path"]) == folder / "Flywheel.SLDASM"
+        return v
+
+    before = legacy()
+    loaded = legacy("load")
+    assert loaded["registered"] and loaded["registeredBefore"] == before["registered"]
+    assert loaded["snapshot"]["mechanism"]["available"]
+    c.tool("sw_motion_setup", document=doc, action="create_or_configure", studyName="Spin",
+           studyType="motion_analysis", durationSec=0.5, fps=40,
+           motors=[{"kind": "rotary", "entity": face(rotor), "profile": "constant", "speedRpm": 30.0}])
+    ready = legacy()
+    result = c.tool("sw_motion_run", document=doc, studyName="Spin", solve=True, sampleCount=11)
+    solved = legacy()
+    assert solved["registeredBefore"] and solved["processId"] == loaded["processId"]
+    rotation = result["components"][0]["summary"]["cumulativeRotationDeg"]["final"]
+    assert result["solved"] and abs(rotation - 90) < 0.5
+    state = c.tool("sw_motion", document=doc, studyName="Spin")["studies"][0]
+    assert state["active"]
+    check_material(c.tool("sw_visualize", document=doc)["materials"])
+    c.tool("sw_visualize", document=doc, action="camera", confirm=True, settings=dict(id=camera["id"]))
+    animation = c.tool("sw_visualize", document=doc, action="animation",
+                       outputDirectory=str(folder / "motion"), width=320, height=240, passes=6,
+                       settings=dict(mode="motion", studyName="Spin", startSec=0, endSec=.5, frames=3, fps=6, cameraId=camera["id"]))
+    assert animation["samples"] == [0, .25, .5] and animation["restored"]
+    assert len({Path(x).read_bytes() for x in animation["files"]}) == 3
+    after_camera = c.tool("sw_visualize", document=doc)["camera"]
+    assert after_camera["id"] == camera["id"] == animation["cameraId"]
+    assert math.dist(after_camera["positionMm"], camera["positionMm"]) < 1e-5 and after_camera["locked"]
+    check = c.tool("sw_motion", document=doc, studyName="Spin")["studies"][0]
+    check_material(c.tool("sw_visualize", document=doc)["materials"])
+    assert check["active"] and abs(state["currentTimeSec"]-check["currentTimeSec"]) < 1e-6
+    return dict(before=before, loaded=loaded, ready=ready, after=solved, rotationDeg=rotation, animation=animation)
+
+
+def plastics(c,folder,owned):
+    doc = c.tool("sw_document_new",kind="part")["document"]
+    owned.append(doc)
+    c.tool("sw_sketch_begin",document=doc)
+    c.tool("sw_sketch_entities",document=doc,entities=[{"kind":"rectangle","start":[-10,-7],"end":[10,7]}])
+    c.tool("sw_sketch_fully_define",document=doc)
+    sk = c.tool("sw_sketch_end",document=doc)["feature"]["ref"]
+    part = c.tool("sw_extrude",document=doc,sketch=sk,depthMm=2,name="Cavity")
+    assert math.isclose(part["validation"]["volumeMm3"],560.,abs_tol=1e-6)
+
+    def spatial(element):
+        assert c.tool("sw_sketch_begin",document=doc,threeD=True)["threeD"]
+        c.tool("sw_sketch_entities",document=doc,entities=[{"kind":"point","position":[0,0]}],expect_error=True)
+        e = c.tool("sw_sketch_entities",document=doc,entities=[element],inferRelations=False)
+        assert c.tool("sw_sketch_end",document=doc)["threeD"]
+        return e["entities"][0]["objects"]["ref"]
+
+    gate = spatial({"kind":"point","position":[0,0,2]})
+    channel = spatial({"kind":"line","start":[-70,0,18],"end":[70,0,18]})
+    c.tool("sw_document_save",document=doc,path=str(folder/"Sample.SLDPRT"))
+
+    def study(action,**kw):
+        return c.tool("sw_plastics_study",document=doc,action=action,**kw)
+
+    assert study("load")["loaded"]
+    # Loading SimpoeWorks can attach its own attributes and dirty a saved document.
+    c.tool("sw_document_save",document=doc,path="",overwrite=True)
+    assert not study("read")["hasOutput"]
+    study("prepare",gate=gate,channel=channel,expect_error=True)
+    study("prepare",gate=gate,channel=gate,confirm=True,expect_error=True)
+    prepared = study("prepare",gate=gate,channel=channel,confirm=True)
+    assert not c.tool("sw_session_status")["potentiallyBlocked"]
+    assert prepared["cooling"]["coolant"]=="Water"
+    assert not study("results")["results"]["verifiedThisRun"]
+    grid = study("mesh",confirm=True)
+    assert min(grid["mesh"][n] for n in ("nodes","elements","mold","channels"))>0
+    assert "Generic ABS" in grid["inputs"]["polymer"]
+    digest = grid["inputSha256"]
+    study("run",inputSha256="0"*64,confirm=True,expect_error=True)
+    assert not study("read")["hasOutput"]
+    sent = study("run",inputSha256=digest,confirm=True)
+    assert not sent["completed"] and sent["stages"]=="cfpw"
+    deadline=time.monotonic()+900
+    while time.monotonic()<deadline:
+        time.sleep(3)
+        result=study("results")["results"]
+        assert not result["errors"], result
+        if result["verifiedThisRun"]:
+            break
+    else:
+        raise AssertionError(result)
+    assert [s["name"] for s in result["stages"]]==["cool","fill","pack","warp"]
+    assert result["bound"] and result["completed"] and result["boundary"]["gate"]
+    assert result["boundary"]["coolantInputs"]==1
+    assert all(s["fresh"] and s["bytes"]==Path(s["fieldFile"]).stat().st_size>0 for s in result["stages"])
+    assert all(math.isfinite(x) and x>0 for x in result["metrics"].values()), result["metrics"]
+    closed=study("finish",confirm=True)
+    assert closed["nativeResults"]
+    study("run",inputSha256=digest,confirm=True,expect_error=True)
+    c.tool("sw_document_save",document=doc,path="",overwrite=True)
+    return dict(prepared=prepared,grid=grid,sent=sent,finished=closed)
+
+
+def dfm(c, folder, owned):
+    doc = plate(c, folder, owned, False, hole=True)
+    assert c.tool("sw_dfmxpress", action="load")["callback"]
+    opts = dict(document=doc, action="run", confirm=True)
+    c.tool("sw_dfmxpress", document=doc, action="run", expect_error=True)
+    c.tool("sw_dfmxpress", **opts, process="invalid", expect_error=True)
+    modes = {}
+    for mode in ("milling","turning","injection","milling"):
+        report = c.tool("sw_dfmxpress", **opts, process=mode)
+        assert report["analysisVerified"] and report["engine"] == "DFMXpress"
+        assert report["process"] == mode and report["total"] > 0
+        assert len(report["rules"]) == report["failed"] + report["passed"] == report["total"]
+        assert report["failed"] == sum(not r["passed"] for r in report["rules"])
+        if mode in modes:
+            assert report["rules"] == modes[mode]["rules"]
+        modes[mode] = report
+        visible = c.tool("sw_dfmxpress", document=doc, action="results")
+        assert visible["rules"] == report["rules"] and not visible["analysisVerified"]
+    assert modes["turning"]["total"] > modes["milling"]["total"] > modes["injection"]["total"]
+    assert any(not r["passed"] and r["instances"] for r in modes["injection"]["rules"])
+    assert c.tool("sw_dfmxpress", document=doc, action="close", confirm=True)["closed"]
+    c.tool("sw_document_save", document=doc, path="", overwrite=True)
+    source = Path(os.environ["PUBLIC"]) / "Documents/SOLIDWORKS/SOLIDWORKS 2026/samples/tutorial/sheetmetal/formtools/cover.sldprt"
+    target = folder / "Cover.SLDPRT"
+    shutil.copyfile(source, target)
+    sheet = c.tool("sw_document_open", path=str(target), readOnly=False)["document"]["document"]
+    owned.append(sheet)
+    report = c.tool("sw_dfmxpress", document=sheet, action="run", process="sheet-metal", confirm=True)
+    assert report["analysisVerified"] and report["process"] == "sheet-metal" and report["total"] > 0
+    assert report["total"] == report["passed"] + report["failed"] == len(report["rules"])
+    assert c.tool("sw_dfmxpress", document=sheet, action="results")["rules"] == report["rules"]
+    assert c.tool("sw_dfmxpress", document=sheet, action="close", confirm=True)["closed"]
+    modes["sheet-metal"] = report
+    return modes
+
+
+def visual_view(c, doc):
+    for method, args in [("ShowNamedView2", dict(VName="", ViewId=7)), ("ViewZoomtofit2", {})]:
+        c.tool("sw_api_invoke", handle=doc, interfaceName="IModelDoc2", member=method,
+               operation="call", expectedDocument=doc, arguments=args)
+
+
+def visual(c, folder, owned):
+    import zipfile
+    c.tool("sw_addins", action="load", plugin="visualize")
+    doc = plate(c, folder, owned, False, True)
+
+    def vis(op="read", settings=None, **kw):
+        if settings is not None:
+            kw["settings"] = settings
+        return c.tool("sw_visualize", document=doc, action=op, **kw)
+
+    def edit(op, **kw):
+        return vis(op, kw, confirm=True)["actual"]
+
+    def library(kind, name):
+        return next(x["path"] for x in vis("library", dict(kind=kind, query=name))["items"]
+                    if Path(x["path"]).name.lower() == name.lower())
+
+    first = vis()
+    red = library("material", "red high gloss plastic.p2m")
+    room = library("scene", "Office Space.p2s")
+    for op, values in [("scene", dict(file=room)), ("material", dict(file=red, metallic=1.1)),
+                       ("light", dict(id=400, intensity=0.5)), ("camera", dict(positionMm=[0, 0, 0])),
+                       ("material", dict(file=red, unknown=True))]:
+        vis(op, values, confirm=True, expect_error=True)
+    vis("material", dict(file=red), expect_error=True)
+    assert vis() == first
+    loaded = edit("scene", file=room, replaceLights=True)
+    assert Path(loaded["file"]).name == "Office Space.p2s"
+    scene = edit("scene", background="gradient", top="#D4E2F3", bottom="#405E73", rotationDeg=35, floorOffsetMm=1.8)
+    assert scene["background"] == "gradient" and abs(scene["rotationDeg"]-35) < 1e-5
+    assert abs(scene["floorOffsetMm"]-1.8) < 1e-5 and scene["top"] in ("#D4E2F3", "#D3E2F3")
+    mat = edit("material", file=red)
+    assert mat["targets"][0]["kind"] == "body" and mat["pbr"]
+    blue = edit("material", handle=mat["handle"], color="#2F8FDD", roughness=0.34, metallic=0.25, specular=0.52)
+    assert blue["color"] == "#2F8FDD" and abs(blue["roughness"]-0.34) < 1e-6
+    initial = vis()
+    for light in initial["lights"]:
+        if light["kind"] == "directional":
+            assert abs(edit("light", id=light["id"], intensity=0.035)["intensity"] - 0.035) < 1e-6
+    key = edit("light", name="Main", kind="directional", direction=[.36, .48, .8], color="#FFDFB1", intensity=.25)
+    assert key["kind"] == "directional" and key["color"] == "#FFDFB1"
+    spot = edit("light", name="Rim", kind="spot", positionMm=[100, 75, 380], targetMm=[35, 22, 9],
+                intensity=0.005, coneDeg=32, color="#B0DEFF")
+    assert math.dist(spot["targetMm"], [35, 22, 9]) < 1e-6 and abs(spot["coneDeg"]-32) < 1e-6
+    point = edit("light", name="Fill", kind="point", positionMm=[20, 60, 500], intensity=0.005, color="#FFFFEE")
+    assert point["positionMm"] == [20, 60, 500]
+    camera = edit("camera", positionMm=[192, 138, 224], targetMm=[50, 30, 10])
+    assert camera["active"] and camera["camera"]["id"] == 0
+    changed = edit("camera", id=0, positionMm=[125, 185, 192], targetMm=[50, 30, 10])
+    assert math.dist(changed["camera"]["positionMm"], [125, 185, 192]) < 1e-6
+    project = vis("project", dict(grouping="part"), outputDirectory=str(folder / "project"))
+    assert project["contents"]["meshBytes"] > 0 and project["gradientPlate"]
+    with zipfile.ZipFile(project["file"]) as archive:
+        xml = ET.fromstring(archive.read("Project.xml"))
+        current = ET.fromstring(archive.read("Currents.xml")).findtext("Camera")
+        assert archive.testzip() is None
+    nodes = xml.findall(".//BaseNode")
+    assert any(e.get("Guid") == current and e.get("Name") == project["contents"]["camera"] for e in nodes)
+    colors = [tuple(round(float(e.get(k))*255) for k in "RGB") for e in xml.iter("BaseColor")]
+    assert (47, 143, 221) in colors, colors
+    assert any(abs(float(x.text)-0.25) < 1e-5 for x in xml.iter("PbrMetallic"))
+    assert any(abs(float(x.text)-0.25) < 1e-5 for x in xml.iter("DirectionalIntensity"))
+    result = vis("render", outputDirectory=str(folder / "render"), width=440, height=300, passes=8)
+    data = Path(result["files"][0]).read_bytes()
+    assert data.startswith(b"\x89PNG\r\n\x1a\n") and struct.unpack(">II", data[16:24]) == (result["width"], result["height"])
+    assert result["height"] == 300 and abs(result["width"]-300*camera["camera"]["aspectRatio"]) < 1
+    orbit_spec = dict(mode="orbit", frames=3, axis=[0,1,0], cameraId=0, angleDeg=90)
+    vis("animation", orbit_spec, outputDirectory=str(folder / "denied"), expect_error=True)
+    assert not (folder / "denied").exists()
+    orbital = vis("animation", orbit_spec, outputDirectory=str(folder / "camera-orbit"), confirm=True,
+                  width=384, height=264, passes=6)
+    assert orbital["samples"] == [0,45,90] and orbital["restored"]
+    assert len({Path(f).read_bytes() for f in orbital["files"]}) == 3
+    after = vis()["camera"]
+    assert after["locked"] == changed["camera"]["locked"] and math.dist(after["positionMm"], [125,185,192]) < 1e-5
+    assert not edit("camera", active=False)["active"]
+    visual_view(c, doc)
+    stable = vis()
+    assert stable["scene"] == scene and stable["options"] == first["options"]
+    video = any((Path(os.environ[k])/path).is_file() for k, path in (
+        ("LOCALAPPDATA", "Microsoft/WinGet/Links/ffmpeg.exe"), ("ProgramFiles", "ffmpeg/bin/ffmpeg.exe")))
+    animation = vis("animation", dict(frames=3, angleDeg=120, video=video, fps=6),
+                    outputDirectory=str(folder / "orbit"), width=320, height=240, passes=6)
+    assert animation["samples"] == [0, 60, 120] and animation["restored"]
+    images = [Path(x).read_bytes() for x in animation["files"]]
+    assert len(set(images)) == 3 and all(struct.unpack(">II", img[16:24]) == (320, 240) for img in images)
+    if video:
+        assert Path(animation["video"]).read_bytes()[4:8] == b"ftyp"
+    after = vis()
+    assert after["scene"] == stable["scene"] and after["options"] == stable["options"] and after["camera"] is None
+    c.tool("sw_document_save", document=doc, path="", overwrite=True)
+    c.tool("sw_document_close", document=doc, discardChanges=False)
+    owned.remove(doc)
+    doc = c.tool("sw_document_open", path=str(folder / "Plate.SLDPRT"), readOnly=False)["document"]["document"]
+    owned.append(doc)
+    final = vis()
+    assert final["cameraCount"] == 1 and final["materials"][0]["color"] == "#2F8FDD"
+    assert abs(final["scene"]["rotationDeg"]-35) < 1e-5 and final["scene"]["background"] == "gradient"
+    assert {"spot", "point", "directional"}.issubset(row["kind"] for row in final["lights"])
+    return dict(result, sha256=hashlib.sha256(data).hexdigest(), project=project, animation=animation, cameraOrbit=orbital,
+                colors=colors, reopened=final)
+
+
+def save_flow_fixture(c, doc, folder):
+    # Native study callbacks may set a second save flag after the initial Save3 returns.
+    for _ in range(3):
+        row = next(item for item in c.tool("sw_documents") if item["document"] == doc)
+        assert row["active"] and Path(row["path"]).is_relative_to(folder)
+        c.tool("sw_document_save", document=doc, path="", overwrite=True)
+        time.sleep(0.5)
+        state = next(item for item in c.tool("sw_documents") if item["document"] == doc)
+        if not state["dirty"]:
+            return
+    raise AssertionError("Flow study remained dirty after saving the disposable model")
+
+
+def flow_pipe(c, folder, owned, year):
+    template = Path(os.environ["ProgramData"]) / "COSMOS Applications" / ("Flow Simulation " + year) / "template" / "internal_water.fwp"
+    assert template.is_file(), template
+    digest = hashlib.sha256(template.read_bytes()).hexdigest()
+    doc = c.tool("sw_document_new", kind="part")["document"]
+    owned.append(doc)
+    file = folder / "Tube.SLDPRT"
+    c.tool("sw_document_save", document=doc, path=str(file))
+    for shape, cut, length in ((dict(kind="rectangle", start=[-20,-20], end=[20,20]), False, 120),
+                               (dict(kind="circle", center=[0,0], radiusMm=10), True, 100)):
+        c.tool("sw_sketch_begin", document=doc)
+        c.tool("sw_sketch_entities", document=doc, entities=[shape])
+        sketch = c.tool("sw_sketch_end", document=doc)["feature"]["ref"]
+        volume = c.tool("sw_extrude", document=doc, sketch=sketch, depthMm=length, endCondition="mid_plane", cut=cut)
+    assert math.isclose(volume["validation"]["volumeMm3"],40*40*120-math.pi*100*100,rel_tol=1e-6)
+    c.tool("sw_document_save", document=doc, path="", overwrite=True)
+    name = "Tube_water"
+    project = c.tool("sw_flow_project", document=doc, action="template", template=str(template), projectName=name)
+    assert project["projectName"] == name and not project["features"]
+    uid = project["uuid"]
+    faces = c.tool("sw_geometry", document=doc, kind="faces")["items"]
+    ends = [f for f in faces if math.isclose(f["areaMm2"],math.pi*100,rel_tol=1e-6)]
+    a, b = [f["handle"] for f in sorted(ends,key=lambda f:f["approximateBoxMm"][2])]
+    for label,face,kind,options in [
+        ("Tube_in",a,"inlet-velocity",dict(value=1.0)),
+        ("Tube_out",b,"static-pressure",dict(value=101325.0)),
+        ("Tube_P_in",a,"goal",dict(goalParameter=3)),
+        ("Tube_P_out",b,"goal",dict(goalParameter=3))]:
+        project = c.tool("sw_flow_feature", document=doc, uuid=uid, feature=label, kind=kind, faces=[face], confirm=True, **options)
+        assert any(f["name"]==label and f["references"] for f in project["features"])
+    project = c.tool("sw_flow_project", document=doc, action="rebuild", uuid=uid, confirm=True)
+    domain = {x["type"]:x["valueM"] for x in project["domain"]}
+    assert domain[5] <= -0.05 and domain[6] >= 0.05
+    mesh = project["mesh"]
+    if mesh["level"] != 3:
+        project = c.tool("sw_flow_project", document=doc, action="set-mesh", uuid=uid, parameter=7,
+                         expected=mesh["level"], value=3, confirm=True)
+    save_flow_fixture(c, doc, folder)
+    data = c.tool("sw_flow_run", document=doc, projectName=name, nativeExistingProject=True,
+                  requireAddIn=True, rebuildMesh=True, recalculate=True)
+    press = {g["name"]:g["value"] for g in data["goals"]}
+    assert data["uuid"] == uid and press["Tube_P_in"] > press["Tube_P_out"] > 0, data
+    fld = Path(project["resultFile"])
+    assert fld.resolve().is_relative_to(folder)
+    fields = c.tool("sw_flow_results", path=str(fld), pointsMm=[[0,0,0]], markers=[0,3,5,8], historyLimit=4,
+                    outputPath=str(folder/"Tube.json"))
+    assert 0 < fields["samples"][0]["valuesSI"][2] < 10
+    # A line and a regular 3D sample of a second, independent load of the solved FLD.
+    full = folder / "water.vti"
+    request = dict(path=str(fld), gridPath=str(full), includeFieldCatalog=True,
+                   boundsMm=[-6,-6,-45,6,6,45],gridCounts=[7,7,3],historyLimit=0)
+    grid = c.tool("sw_flow_results", **request)
+    assert {0,3,5,6,7,8}.issubset({f["marker"] for f in grid["catalog"]})
+    assert grid["grid"]["allFields"] == 147 and not grid["grid"]["empty"]
+    assert hashlib.sha256(full.read_bytes()).hexdigest() == grid["grid"]["sha256"]
+    docxml = ET.parse(full)
+    image = docxml.getroot().find("ImageData")
+    assert image.get("WholeExtent") == "0 6 0 6 0 2" and image.get("Spacing") == "2 2 45"
+    arrays = {a.get("Name"):list(map(float,a.text.split())) for a in image.findall(".//DataArray")}
+    assert len(arrays["velocity_m_s"]) == 3*147 and set(arrays["valid_fields"]) == {6}
+    center = 147//2
+    velocity = arrays["velocity_m_s"][3*center:3*center+3]
+    assert math.dist(velocity,[arrays["marker_"+str(i)][center] for i in (6,7,8)]) < 1e-10
+    assert math.isclose(arrays["marker_0"][center],fields["samples"][0]["valuesSI"][0],rel_tol=1e-9)
+    assert math.isclose(math.hypot(*velocity),arrays["marker_5"][center],rel_tol=1e-4)
+    c.tool("sw_flow_results", **request, expect_error=True)
+    assert hashlib.sha256(full.read_bytes()).hexdigest() == grid["grid"]["sha256"]
+    axis = folder / "water.csv"
+    line = c.tool("sw_flow_results", path=str(fld), gridPath=str(axis), boundsMm=[0,0,-45,0,0,45],
+                  gridCounts=[1,1,51],markers=[0,5])
+    with axis.open(encoding="utf8") as fh:
+        rows = list(csv.DictReader(fh))
+    assert len(rows) == 51 and float(rows[0]["marker_0"]) > float(rows[-1]["marker_0"])
+    assert float(rows[25]["z_mm"]) == 0 and line["grid"]["finiteSamples"] == [51,51]
+    for marker in ("marker_0", "marker_5"):
+        assert math.isclose(float(rows[25][marker]),arrays[marker][center],rel_tol=1e-9)
+    assert math.isclose(float(rows[25]["marker_0"]),arrays["marker_0"][center],rel_tol=1e-9)
+    assert math.isclose(float(rows[25]["marker_5"]),arrays["marker_5"][center],rel_tol=1e-9)
+    c.tool("sw_flow_results", path=str(fld), pointsMm=[[0,0,70]], expect_error=True)
+    padded = folder / "padded.vti"
+    outside = c.tool("sw_flow_results", path=str(fld), gridPath=str(padded), boundsMm=[0,0,-70,0,0,70],
+                     gridCounts=[1,1,5], markers=[0,5])
+    assert outside["grid"]["empty"] == 2 and outside["grid"]["allFields"] == 3
+    padded_values = list(map(float, ET.parse(padded).find(".//DataArray[@Name='marker_0']").text.split()))
+    assert math.isnan(padded_values[0]) and math.isnan(padded_values[-1])
+    fields["line"] = line["grid"]
+    fields["volume"] = grid["grid"]
+    assert hashlib.sha256(template.read_bytes()).hexdigest() == digest
+    return dict(project=project, data=data, fields=fields, pressureDifferencePa=press["Tube_P_in"]-press["Tube_P_out"])
+
+
+def flow(c, folder, owned, model):
+    doc = c.tool("sw_document_open", path=str(model), readOnly=False)["document"]["document"]
+    owned.append(doc)
+    project = c.tool("sw_flow_project", document=doc)
+    recovered = c.tool("sw_session_status")
+    assert not recovered["potentiallyBlocked"] and not recovered["isHung"]
+    clone = c.tool("sw_flow_project", document=doc, action="clone", source=project["projectName"], projectName="CLI_trial")
+    assert clone["uuid"] != project["uuid"] and clone["projectName"] == "CLI_trial"
+    inlet = next(f for f in clone["features"] if f["type"] == 2 and f["name"] == "Inlet Velocity 1")
+    assert inlet["references"]
+    initial = next(p["value"] for p in inlet["parameters"] if p["type"] == 26)
+    args = dict(document=doc, action="set", uuid=clone["uuid"], feature=inlet["name"], parameter=26)
+    c.tool("sw_flow_project", **args, expected=initial + 1, value=initial, expect_error=True)
+    for old, new in [(initial, initial + 1), (initial + 1, initial)]:
+        assert c.tool("sw_flow_project", **args, expected=old, value=new)["updated"] == new
+        check = c.tool("sw_flow_project", document=doc, uuid=clone["uuid"])
+        assert any(p["value"] == new for f in check["features"] if f["name"] == inlet["name"]
+                   for p in f["parameters"] if p["type"] == 26)
+    assert model.resolve().is_relative_to(folder)
+    uid = clone["uuid"]
+    level = clone["mesh"]["level"]
+    mesh = dict(document=doc, uuid=uid, action="set-mesh", parameter=7, confirm=True)
+    assert level in range(1,8)
+    c.tool("sw_flow_project", **mesh, expected=level+1, value=level, expect_error=True)
+    for old, new in ((level,4),(4,level)):
+        changed = c.tool("sw_flow_project", **mesh, expected=old, value=new)
+        assert changed["mesh"]["level"] == new and changed["updated"] == new
+    faces = c.tool("sw_geometry", document=doc, kind="faces", limit=200)["items"]
+    # The native valve has a planar inner lid at -157.5 mm and a cylindrical throat adjoining it.
+    def at_x(x0, x1):
+        items = [f for f in faces if abs(f["approximateBoxMm"][0]-x0)<0.1 and abs(f["approximateBoxMm"][3]-x1)<0.1]
+        assert len(items) == 1
+        return items[0]["handle"]
+
+    lid, throat = at_x(-157.5,-157.5), at_x(-157.5,-83.39)
+    def add(kind, name, face, **kw):
+        return c.tool("sw_flow_feature", document=doc, uuid=uid, kind=kind, feature=name, faces=[face], **kw)
+
+    add("goal", "CLI_average_pressure", lid, goalParameter=3, expect_error=True)
+    add("ideal-wall", "CLI_Wall", throat, confirm=True)
+    add("ideal-wall", "CLI_Wall", throat, confirm=True, expect_error=True)
+    add("local-mesh", "CLI_Mesh", throat, confirm=True, value=1)
+    result = add("goal", "CLI_average_pressure", lid, confirm=True, goalParameter=3)
+    features = {f["name"]:f for f in result["features"]}
+    assert features["CLI_average_pressure"]["goal"] == {"parameter":3,"aggregation":2}
+    assert all(features[f]["references"] for f in ["CLI_Wall","CLI_Mesh","CLI_average_pressure"])
+    assert next(p["value"] for p in features["CLI_Wall"]["parameters"] if p["type"] == 41) == 14
+    assert next(p["value"] for p in features["CLI_Mesh"]["parameters"] if p["type"] == 69) == 1
+    xml = folder / "Parameters.xml"
+    export = dict(action="export", document=doc, uuid=uid, outputPath=str(xml))
+    response = c.tool("sw_flow_project", **export)
+    assert response["elements"] > 10 and response["sha256"] == hashlib.sha256(xml.read_bytes()).hexdigest()
+    assert ET.parse(xml).getroot().tag == "settings"
+    c.tool("sw_flow_project", **export, expect_error=True)
+    save_flow_fixture(c, doc, folder)
+    built = c.tool("sw_flow_project", document=doc, uuid=uid, action="build-mesh", confirm=True)
+    assert built["mesh"]["buildAccepted"]
+    save_flow_fixture(c, doc, folder)
+    data = c.tool("sw_flow_run", document=doc, projectName=clone["projectName"], nativeExistingProject=True,
+                  requireAddIn=True, rebuildMesh=True, recalculate=True)
+    assert data["uuid"] == uid and len(data["goals"]) == 9
+    assert data["flow"]["maxStaticPressurePa"] > data["flow"]["minStaticPressurePa"]
+    goal = next(g for g in data["goals"] if g["name"] == "CLI_average_pressure")
+    assert 50000 < goal["value"] < 200000
+    fld = Path(built["resultFile"])
+    assert fld.is_file() and fld.resolve().is_relative_to(folder)
+    target = folder / "Fields.json"
+    results = dict(path=str(fld), pointsMm=[[-120,0,0],[120,0,0]], outputPath=str(target))
+    fields = c.tool("sw_flow_results", **results)
+    assert fields["cells"] > 100 and fields["iterations"] > 1
+    assert fields["solver"]["matched"] and fields["solver"]["finished"]
+    saved = json.loads(target.read_text(encoding="utf8"))
+    assert fields["samples"] == saved["samples"]
+    assert math.isclose(fields["fields"][0]["max"],data["flow"]["maxStaticPressurePa"])
+    for point in fields["samples"]:
+        pressure, temperature, speed, x, y, z = point["valuesSI"]
+        assert 50000 < pressure < 200000 and 285 < temperature < 305 and speed > 0
+        assert math.isclose(speed,math.sqrt(x*x+y*y+z*z),rel_tol=0.1)
+    series = next(g for g in fields["goals"] if g["name"] == goal["name"])
+    assert series["history"] and math.isclose(series["last"], goal["value"])
+    c.tool("sw_flow_results", **results, expect_error=True)
+    return dict(data, mesh=built["mesh"], newFeatures=[v for k,v in features.items() if k.startswith("CLI_")],
+                parameters=response, fields=fields)
+
+
+def inspection(c, folder, owned, template):
+    model = plate(c, folder, owned, False)
+    opts = {"template": str(template.resolve())} if template else {}
+    doc = c.tool("sw_document_new", kind="drawing", **opts)["document"]
+    owned.append(doc)
+    for name, x, y in [("*Front", 105, 190), ("*Top", 105, 90), ("*Right", 245, 190)]:
+        c.tool("sw_drawing", action="view", document=doc, model=model, viewName=name, xMm=x, yMm=y)
+    assert c.tool("sw_drawing", action="dimensions", document=doc)["dimensionCount"] == 3
+    file = folder / "Plate.SLDDRW"
+    c.tool("sw_document_save", document=doc, path=str(file))
+    c.tool("sw_addins", action="bind", plugin="Inspection.ExtSwAddin")
+    assert not c.tool("sw_inspection_project", document=doc)["active"]
+    project = c.tool("sw_inspection_project", action="create", document=doc)
+    assert project["execution"] == "inProcess" and project["count"] == 3, project
+    c.tool("sw_inspection_project", action="create", document=doc, expect_error=True)
+    assert c.tool("sw_inspection_project", action="balloons", document=doc)["balloonCommandAccepted"]
+    c.tool("sw_document_save", document=doc, path="", overwrite=True)
+    c.tool("sw_document_save", document=doc, path=str(folder / "Inspection.pdf"))
+    c.tool("sw_document_close", document=doc, discardChanges=True)
+    owned.remove(doc)
+    doc = c.tool("sw_document_open", path=str(file), readOnly=False)["document"]["document"]
+    owned.append(doc)
+    state = c.tool("sw_inspection_project", document=doc)
+    assert state["active"] and state["characteristicIds"] == project["characteristicIds"]
+    return state
+
+
+def startup_value():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, FLOW_STARTUP) as key:
+            return winreg.QueryValueEx(key, "")
+    except FileNotFoundError:
+        return None
+
+
+FLOW_STARTUP = r"Software\SolidWorks\AddInsStartup\{85914DF7-BA25-4A2A-808A-769E28ADDA94}"
+
+
+def restore_flow_startup(previous):
+    # SW may persist LoadAddIn at process exit even after the immediate value was restored.
+    if startup_value() == (1, winreg.REG_DWORD) and previous in (None, (0, winreg.REG_DWORD)):
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, FLOW_STARTUP, 0, winreg.KEY_SET_VALUE) as key:
+            if previous is None:
+                winreg.DeleteValue(key, "")
+            else:
+                winreg.SetValueEx(key, "", 0, winreg.REG_DWORD, 0)
+    assert startup_value() == previous, "Flow 启动选项与测试前不一致"
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dll", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--case", choices=["drawing", "drafting", "inspection", "cam", "dfm", "plastics", "motion", "scanto3d", "featureworks", "toolbox", "routing", "tolerance", "visual", "flow"], required=True)
+    parser.add_argument("--template", type=Path, help="A3 landscape drawing template")
+    opts = parser.parse_args()
+    pwsh = resolve_pwsh()
+    if list_sw_pids(pwsh):
+        raise RuntimeError("需要独占的空白测试环境。")
+    dll = opts.dll.resolve()
+    folder = opts.output.resolve()
+    folder.mkdir(parents=True)
+    c = Client(dll, folder / "server.log")
+    owned = []
+    proc = None
+    report = dict(case=opts.case, binarySha256=c.binary_sha256, success=False)
+    if opts.case == "flow":
+        original_flow_startup = startup_value()
+    if opts.case in ("scanto3d", "motion"):
+        report["nativeBridgeSha256"] = hashlib.sha256(dll.with_name("SolidworksMcp.NativeBridge.dll").read_bytes()).hexdigest()
+    if opts.case == "inspection":
+        report["bridgeSha256"] = hashlib.sha256(dll.with_name("SolidworksMcp.InspectionBridge.dll").read_bytes()).hexdigest()
+    try:
+        if opts.case in ("flow", "inspection"):
+            exe = resolve_sw_exe(None, dll)
+            if opts.case == "flow":
+                model, _ = copy_samples(resolve_examples_dir(exe, None), folder / "samples")
+            conn, proc = launch_normal_sw(pwsh, exe, c)
+        else:
+            conn = c.tool("sw_connect", launch=True)
+        report["revision"] = conn["revision"]
+        assert not c.tool("sw_documents")
+        report["plugins"] = c.tool("sw_addins", action="probe")
+        if opts.case == "flow":
+            report["actual"] = flow(c, folder, owned, model)
+            year = str(int(str(conn["revision"]).split(".")[0]) + 1992)
+            report["actual"]["tube"] = flow_pipe(c, folder, owned, year)
+        else:
+            c.tool("sw_events", action="start", trackAddIns=True)
+            if opts.case == "inspection":
+                report["actual"] = inspection(c, folder, owned, opts.template)
+            elif opts.case == "drafting":
+                report["actual"] = drafting(c, folder, owned, opts.template)
+            elif opts.case == "drawing":
+                report["actual"] = drawing(c, folder, owned, opts.template)
+            elif opts.case == "tolerance":
+                report["actual"] = tolerance(c, folder, owned)
+            elif opts.case == "routing":
+                report["actual"] = routing(c, folder, owned)
+            elif opts.case == "toolbox":
+                report["actual"] = toolbox(c, folder, owned)
+            elif opts.case == "featureworks":
+                report["actual"] = featureworks(c, folder, owned)
+            elif opts.case == "scanto3d":
+                report["actual"] = scanto3d(c, folder, owned)
+            elif opts.case == "motion":
+                report["actual"] = legacy_motion(c, folder, owned)
+            elif opts.case == "plastics":
+                report["actual"] = plastics(c, folder, owned)
+            elif opts.case == "dfm":
+                report["actual"] = dfm(c, folder, owned)
+            elif opts.case == "cam":
+                report["actual"] = cam(c, folder, owned)
+                if any(p["entry"]["title"] == "SOLIDWORKS CAM 2026" and not p["callback"]
+                       for p in report["plugins"]["plugins"]):
+                    assert "addInCallbackChanged" in {i["name"] for i in c.tool("sw_events")["items"]}
+            else:
+                report["actual"] = visual(c, folder, owned)
+                assert c.tool("sw_dfmxpress", action="load")["callback"]
+            assert not c.tool("sw_events", action="stop")["subscriptions"]
+        report["coverage"] = c.tool("sw_coverage")
+        report["success"] = True
+    finally:
+        try:
+            if proc:
+                close_test_sw(pwsh, c, owned, proc, folder)
+                if opts.case == "flow":
+                    restore_flow_startup(original_flow_startup)
+            else:
+                for i, doc in enumerate(reversed(owned)):
+                    status = c.tool("sw_document_close", document=doc, discardChanges=True,
+                                    releaseProcess=i == len(owned) - 1)
+                    assert not status.get("camRestoreWarning") and not status.get("addInWarnings"), status
+                if owned:
+                    report["release"] = status
+                    assert status["processReleased"] and not status["remainingDocuments"], status
+        except BaseException:
+            report["success"] = False
+            raise
+        finally:
+            if not c.log.closed:
+                c.stop()
+            report["checks"] = [dict(name=opts.case, passed=report["success"])]
+            report["calls"] = c.calls
+            (folder / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf8")
+            print(opts.case, report["success"], flush=True)
+
+
+if __name__ == "__main__":
+    main()

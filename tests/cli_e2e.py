@@ -2,7 +2,7 @@
 
 覆盖范围：
 1. MCP 配置彻底拆除核验（mcp_config.json 无 solidworks、合法 JSON）
-2. 全局 CLI 可达性与三层渐进式披露核验（70 项底层能力 100% 覆盖 + 错误退出码）
+2. 全局 CLI 可达性与三层渐进式披露核验（全部已声明工具的覆盖 + 错误退出码）
 3. 热 Daemon 生命周期、并发冷启动单实例保护、热延迟 (<200ms) 与优雅退出
 4. SOLIDWORKS 真机端到端：只读探测、sw batch 多步建模（上视基准面矩形→完全定义→拉伸→倒角/圆角）、
    view validate / view geometry 几何与体积精度核验、view capture 无 base64 PNG 落盘校验、
@@ -30,6 +30,8 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 USER_HOME = pathlib.Path.home()
 MCP_CONFIG_PATH = USER_HOME / ".gemini" / "config" / "mcp_config.json"
 GLOBAL_SKILL_DIR = USER_HOME / ".agents" / "skills" / "solidworks"
+if not GLOBAL_SKILL_DIR.is_dir():
+    GLOBAL_SKILL_DIR = USER_HOME / ".codex" / "skills" / "solidworks"
 REPO_SKILL_DIR = REPO_ROOT / "skills" / "solidworks"
 DEFAULT_TEMP_DIR = pathlib.Path(tempfile.gettempdir()) / "sw-cli-test"
 NON_PROJECT_CWD = USER_HOME
@@ -164,7 +166,7 @@ def verify_cli_progressive_disclosure(runner: CheckRunner) -> dict[str, set[str]
         group_stats[g] = len(out_g.splitlines())
     runner.check("2.2 全部10个一级分组 --help 可达", len(group_stats) == 10, group_stats)
 
-    # Read 70 legacy tool names from source
+    # Read all legacy tool names from source
     src_dir = REPO_ROOT / "src" / "SolidworksMcp"
     legacy_tools: set[str] = set()
     for cs in src_dir.glob("SwTools*.cs"):
@@ -178,8 +180,8 @@ def verify_cli_progressive_disclosure(runner: CheckRunner) -> dict[str, set[str]
     missing = sorted(legacy_tools - set(mapped.keys()))
     extra = sorted(set(mapped.keys()) - legacy_tools)
     runner.check(
-        "2.3 sw search 覆盖全部70个底层能力零遗漏",
-        len(legacy_tools) == 70 and len(mapped) == 70 and not missing and not extra,
+        f"2.3 sw search 覆盖全部 {len(legacy_tools)} 个底层能力零遗漏",
+        "sw_addins" in legacy_tools and len(mapped) == len(legacy_tools) and not missing and not extra,
         {"sourceCount": len(legacy_tools), "mappedCount": len(mapped), "missing": missing, "extra": extra},
     )
 
@@ -204,8 +206,8 @@ def verify_cli_progressive_disclosure(runner: CheckRunner) -> dict[str, set[str]
         valid_cmds[cmd] = flags
     elapsed_s = time.perf_counter() - t0
     runner.check(
-        "2.4 全部70项 <group> <action> --help 与 sw schema 校验通过",
-        len(valid_cmds) == 70,
+        f"2.4 全部 {len(legacy_tools)} 项 <group> <action> --help 与 sw schema 校验通过",
+        len(valid_cmds) == len(legacy_tools),
         {"count": len(valid_cmds), "elapsedSeconds": round(elapsed_s, 2)},
     )
 
@@ -237,19 +239,30 @@ def verify_cli_progressive_disclosure(runner: CheckRunner) -> dict[str, set[str]
         "2.7 sw doctor 只读自检通过且不启动SW",
         doc_data.get("passed") is True
         and doc_data.get("startsSolidworks") is False
-        and doc_data.get("cli", {}).get("toolCount") == 70
+        and doc_data.get("cli", {}).get("toolCount") == len(legacy_tools)
         and doc_data.get("solidworks", {}).get("coreInteropsPassed") is True,
         {"ms": round(doc_ms, 1), "targetYear": doc_data.get("cli", {}).get("targetYear")},
     )
 
     sk_payload, sk_ms, _ = sw_json(["skill", "status"])
     sk_data = sk_payload.get("data", {})
+    sk_hosts = sk_data.get("hosts", [])
+    managed_hosts = [h for h in sk_hosts if h.get("installed") and h.get("ownership") == "managed"]
+    managed_out_of_sync = [h.get("host") for h in managed_hosts if not h.get("inSync")]
+    plugin_out_of_sync = [
+        h.get("host") for h in sk_hosts if h.get("installed") and h.get("ownership") == "plugin" and not h.get("inSync")
+    ]
     runner.check(
-        "2.8 sw skill status 检测到内置Skill且全部已装宿主同步一致",
+        "2.8 sw skill status 检测到内置Skill且全部受管宿主同步一致",
         sk_data.get("bundledAvailable") is True
         and sk_data.get("installedHostCount", 0) >= 1
-        and sk_data.get("outOfSyncHostCount") == 0,
-        {"ms": round(sk_ms, 1), "installedHostCount": sk_data.get("installedHostCount")},
+        and len(managed_out_of_sync) == 0,
+        {
+            "ms": round(sk_ms, 1),
+            "installedHostCount": sk_data.get("installedHostCount"),
+            "managedOutOfSync": managed_out_of_sync,
+            "pluginOutOfSync": plugin_out_of_sync,
+        },
     )
     return valid_cmds
 
@@ -669,6 +682,7 @@ def verify_skill_consistency(runner: CheckRunner, valid_cmds: dict[str, set[str]
         "references/3d-print.md",
         "references/parts-and-batch.md",
         "references/assemblies.md",
+        "references/native-workflows.md",
         "references/analysis-and-sim.md",
         "references/api-escape-hatch.md",
     ]

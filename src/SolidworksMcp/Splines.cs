@@ -21,7 +21,24 @@ public sealed partial class SwWorker
         var data=(ISplineParamData)sm.CreateSplineParamData();
         data.Dimension=3;data.Order=4;data.ControlPointsCount=n;data.Periodic=0;
         Need(data.SetControlPoints(points.SelectMany(p=>p).ToArray())&&data.SetKnotPoints(knots),"样条参数被 SOLIDWORKS 拒绝。");
-        var segments=Items(sm.CreateSplinesByEqnParams2((SplineParamData)data));
+        bool oldAddToDb = sm.AddToDB;
+        Exception? splineError = null;
+        object? rawSegments;
+        try
+        {
+            sm.AddToDB = true;
+            rawSegments = sm.CreateSplinesByEqnParams2((SplineParamData)data);
+        }
+        catch (Exception ex)
+        {
+            splineError = ex;
+            throw;
+        }
+        finally
+        {
+            RunCleanup(splineError, () => sm.AddToDB = oldAddToDb, "创建样条后恢复 AddToDB 状态失败");
+        }
+        var segments=Items(rawSegments);
         Need(segments.Length==1,"样条未返回唯一曲线；请检查当前草图。");
         var seg=Required<ISketchSegment>(segments[0],"样条");
         var curve=(ICurve)seg.GetCurve();curve.GetEndParams(out double lo,out double hi,out bool closed,out bool periodic);
@@ -41,7 +58,23 @@ public sealed partial class SwWorker
         }
         Need(maximum<=1e-10,"实际样条与控制点定义不一致；已创建曲线需要检查。");
         if(fixedShape)
-        { Select(document,[Ref(seg,document)],0,false);d.SketchAddConstraints("sgFIXED");d.ClearSelection2(true); }
+        {
+            Exception? fixError = null;
+            try
+            {
+                Select(document,[Ref(seg,document)],0,false);
+                d.SketchAddConstraints("sgFIXED");
+            }
+            catch (Exception ex)
+            {
+                fixError = ex;
+                throw;
+            }
+            finally
+            {
+                RunCleanup(fixError, () => d.ClearSelection2(true), "固定样条后清除选择失败");
+            }
+        }
         return new { segment=Pack(seg,document),degree=3,controlPointsMm,knots,fixedShape,
             maximumReadbackDeviationMm=maximum*1000,samples=samples.Length,constrainedStatus=sk.GetConstrainedStatus(),
             note="控制多边形定义形状；fixedShape=true 明确固定此输入曲线，不代表其他设计尺寸已约束。" };

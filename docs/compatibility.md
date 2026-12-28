@@ -1,6 +1,6 @@
 # SOLIDWORKS 2025 / 2026 兼容说明
 
-按本机 SOLIDWORKS 主版本分别构建。2025 为基线，2026 为实验支持。每次验证只适用于记录的二进制与环境。当前实测摘要及前一轮 [Issue #2](https://github.com/lyufeng000/Solidworks-MCP/issues/2) 结果见[实机验证记录](verification.md)。
+按本机 SOLIDWORKS 主版本分别构建。**SOLIDWORKS 2026** 为当前主线基线（89 项工具），**SOLIDWORKS 2025** 已弃用并归档于 `v1.1.1`。每次验证只适用于记录的二进制与环境。当前验证状态及历史 [Issue #2](https://github.com/lyufeng000/Solidworks-MCP/issues/2) 结果见[实机验证记录](verification.md)。
 
 ### 调用方升级注意事项
 
@@ -37,7 +37,8 @@ $env:SW_INSTALL_DIR = 'D:\Program Files\SOLIDWORKS Corp\SOLIDWORKS'
 
 - Flow 会话绑定文档句柄和配置，首次保存不丢失，关闭或切换实例时清除。每次估算重测几何，即使 recalculate=false 也不会直接返回历史估算。边界面变化后重新选择并设置。
 - sw_flow_setup 只配置会话估算，网格字段仅记录偏好。不同流量约束不一致时拒绝计算。检查 resultKind、converged、bulkTempResidualK、stopReason 和 boundaryBalance。工程估算只适用于其模型假设，不能代替 CFD 验收。
-- 已有原生 Flow 工程须事先在 SW 内完成配置、保存并激活。仅在明确指定 projectName、requireAddIn=true 和 nativeExistingProject=true 时调用 sw_flow_run 原生路径；`sw_flow` 的 `native_read` / `native_sync` 与 `sw_flow_run` 原生路径均会自动加载 `FW03.dll` 并带短重试附加 `NIKCommonApi2`。校验 PID、文件路径、活动配置和工程名，禁止与同名会话项目混用。不可读的初始条件字段（如 `solidTemperatureK`，`type=94` / `status=4`）会披露在 `unavailableParameters`，`native_sync` 显式写入不可用字段时原子拒绝、零部分写入；`LoadLastResults()` 正常加载全部 Goals 及全场极值，但仍不根据全场极值推断压降、均值或收敛。
+- SW 2026 SP5.2 的前台原生工作流按简体中文桌面验证。DFMXpress、Plastics、TolAnalyst、FeatureWorks 和 ScanTo3D 曲面向导需要目标窗口处于预期状态。适用范围、共享目录和插件要求见[原生工作流](../skills/solidworks/references/native-workflows.md)。
+- 使用 `sw_flow_project` 从模板新建、克隆或读取原生 Flow 工程。通过 `sw_flow_feature` 配置边界、局部网格和面目标。原生求解前须保存并激活目标配置。仅在明确指定 projectName、requireAddIn=true 和 nativeExistingProject=true 时调用 sw_flow_run 原生路径；`sw_flow` 的 `native_read` / `native_sync` 与 `sw_flow_run` 原生路径均会自动加载 `FW03.dll` 并带短重试附加 `NIKCommonApi2`。校验 PID、文件路径、活动配置和工程名，禁止与同名会话项目混用。不可读的初始条件字段（如 `solidTemperatureK`，`type=94` / `status=4`）会披露在 `unavailableParameters`，`native_sync` 显式写入不可用字段时原子拒绝、零部分写入；`LoadLastResults()` 正常加载全部 Goals 及全场极值，但仍不根据全场极值推断压降、均值或收敛。
 - 原生 Flow 路径须连接常规启动的 `SLDWORKS.exe` 会话。通过 COM 激活（如 `sw_connect(launch=true)`）拉起的实例命令行含 `-Embedding` / `/Automation`（SW 打开文档后还会将其原地改写为无前缀 `  Embedding`），该模式下 `FW03.dll` 无法注册原生 ROT 且在有打开文档时调用 `LoadAddIn(FW03.dll)` 会触发 `0xC0000005` 崩溃；服务已在加载前拦截并给出明确诊断，不会影响 `requireAddIn=false` 的内置估算路径。
 - sw_plastics 支持探测、材料查询与内置估算。原生批处理无法核实本次文档、材料、浇口和工艺参数，因此严格模式拒绝运行。未核验的结果不能用于生产放行。
 - 服务不再按进程名终止求解器。closeEmptyInstances 仅保留兼容提示。releaseProcess 只会请求本会话启动且无文档的实例正常退出。须检查 processReleased 和 releaseWarning。

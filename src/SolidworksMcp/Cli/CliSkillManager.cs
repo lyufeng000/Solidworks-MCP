@@ -134,7 +134,7 @@ internal static class CliSkillManager
 
                 var synced = new JsonArray();
                 var skipped = new JsonArray();
-                if (targets.Count == 0 && pluginSkills.Count > 0)
+                if (pluginSkills.Count > 0)
                 {
                     foreach (var p in pluginSkills)
                     {
@@ -308,10 +308,13 @@ internal static class CliSkillManager
             if (token.Equals("auto", StringComparison.OrdinalIgnoreCase))
             {
                 // Codex and Antigravity scan ~/.agents/skills too. Reuse legacy/plugin installs without creating duplicates.
+                // When Antigravity plugin/legacy suppresses ~/.agents, still install ~/.codex if Codex host is present.
                 bool hasAgents = IsValidSkillDir(Path.Combine(userHome, ".agents", "skills", SkillFolderName));
                 bool codexLegacyOnly = !hasAgents && IsValidSkillDir(Path.Combine(userHome, ".codex", "skills", SkillFolderName));
                 bool agyLegacyOnly = !hasAgents && IsValidSkillDir(Path.Combine(userHome, ".gemini", "config", "skills", SkillFolderName));
                 bool hasAgyPlugin = FindAntigravityPluginSkills(userHome).Count > 0;
+                bool hasCodexHost = Directory.Exists(Path.Combine(userHome, ".codex"));
+                bool agentsSuppressedByAgy = !hasAgents && (agyLegacyOnly || hasAgyPlugin);
                 foreach (var host in KnownHosts.OrderBy(h => h.Key == "agents" ? 0 : 1))
                 {
                     var skillPath = Path.Combine(userHome, host.SkillRelativePath);
@@ -319,7 +322,7 @@ internal static class CliSkillManager
                     bool include = forUninstall ? Directory.Exists(skillPath) : host.Key switch
                     {
                         "agents" => hasAgents || (!codexLegacyOnly && !agyLegacyOnly && !hasAgyPlugin),
-                        "codex" => codexLegacyOnly,
+                        "codex" => codexLegacyOnly || (agentsSuppressedByAgy && hasCodexHost),
                         "antigravity" => agyLegacyOnly,
                         _ => Directory.Exists(hostRoot)
                     };
@@ -392,14 +395,25 @@ internal static class CliSkillManager
 
     // A receipt travels with the managed copy. A matching payload alone never implies ownership.
     const string Receipt = ".sw-managed.sha256";
-    static bool IsLink(string path) => new DirectoryInfo(path).LinkTarget != null;
+
+    // Only treat real symlinks/junctions/mount points as links (LinkTarget != null),
+    // not OneDrive cloud placeholder files which also carry FileAttributes.ReparsePoint.
+    internal static bool IsReparseLink(FileSystemInfo entry) =>
+        entry.Exists && entry.Attributes.HasFlag(FileAttributes.ReparsePoint) && entry.LinkTarget != null;
+
+    static bool IsLink(string path)
+    {
+        if (Directory.Exists(path)) return IsReparseLink(new DirectoryInfo(path));
+        if (File.Exists(path)) return IsReparseLink(new FileInfo(path));
+        return false;
+    }
 
     static bool HasNestedLink(string dir)
     {
         if (!Directory.Exists(dir)) return false;
         foreach (var entry in new DirectoryInfo(dir).EnumerateFileSystemInfos())
         {
-            if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) return true;
+            if (IsReparseLink(entry)) return true;
             if (entry is DirectoryInfo child && HasNestedLink(child.FullName)) return true;
         }
         return false;
@@ -429,6 +443,76 @@ internal static class CliSkillManager
         stream.Write(System.Text.Encoding.ASCII.GetBytes(digest));
     }
 
+    static void WriteReceiptAtomic(string receipt, string digest)
+    {
+        string dir = Path.GetDirectoryName(receipt)!;
+        string staging = Path.Combine(dir, $".sw-receipt-{Path.GetRandomFileName()}");
+        try
+        {
+            WriteReceipt(staging, digest);
+            File.Move(staging, receipt, overwrite: true);
+        }
+        finally
+        {
+            try { if (File.Exists(staging)) File.Delete(staging); } catch { }
+        }
+    }
+
+    static void ReplaceDirectoryAtomicallyOrInPlace(string src, string dst, string expectedDigest, bool hadExistingDir)
+    {
+        string? parent = Path.GetDirectoryName(dst);
+        if (!string.IsNullOrEmpty(parent))
+            Directory.CreateDirectory(parent);
+
+        string stagingDir = Path.Combine(parent ?? Path.GetTempPath(), $".{SkillFolderName}.staging-{Guid.NewGuid():N}");
+        string backupDir = Path.Combine(parent ?? Path.GetTempPath(), $".{SkillFolderName}.backup-{Guid.NewGuid():N}");
+        bool movedToBackup = false;
+        try
+        {
+            MirrorSkillDirectory(src, stagingDir);
+            if (ComputeDirectoryDigest(stagingDir) != expectedDigest)
+                throw new IOException("Skill 暂存目录校验失败。");
+            WriteReceipt(Path.Combine(stagingDir, Receipt), expectedDigest);
+
+            if (!hadExistingDir)
+            {
+                Directory.Move(stagingDir, dst);
+                return;
+            }
+
+            try
+            {
+                Directory.Move(dst, backupDir);
+                movedToBackup = true;
+                Directory.Move(stagingDir, dst);
+                movedToBackup = false;
+                try { Directory.Delete(backupDir, recursive: true); } catch { }
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (movedToBackup && !Directory.Exists(dst) && Directory.Exists(backupDir))
+                {
+                    try { Directory.Move(backupDir, dst); } catch { }
+                    movedToBackup = false;
+                }
+            }
+        }
+        finally
+        {
+            if (!movedToBackup && Directory.Exists(stagingDir))
+                try { Directory.Delete(stagingDir, recursive: true); } catch { }
+        }
+
+        // Fallback when dst directory handle is locked (e.g. open shell CWD inside dst):
+        // update files in-place WITHOUT deleting the existing .sw-managed.sha256 beforehand,
+        // then atomically replace the receipt file.
+        MirrorSkillDirectory(src, dst);
+        if (ComputeDirectoryDigest(dst) != expectedDigest)
+            throw new IOException("Skill 写入后校验失败。");
+        WriteReceiptAtomic(Path.Combine(dst, Receipt), expectedDigest);
+    }
+
     public static string SyncDirectory(string source, string path, bool adopt = false)
     {
         string src = ResolveLinkDestination(source), dst = ResolveLinkDestination(path);
@@ -447,17 +531,15 @@ internal static class CliSkillManager
         if (adopt && (state != "external" || digest != expected)) return "adopt_mismatch";
         if (adopt)
         {
-            WriteReceipt(receipt, expected);
+            WriteReceiptAtomic(receipt, expected);
             return "adopted";
         }
         if (state is not ("absent" or "empty" or "managed")) return state;
         if (state == "managed" && digest == expected) return "unchanged";
         if (Version.TryParse(ReadVersion(dst), out var current) &&
             (!Version.TryParse(ReadVersion(src), out var next) || next < current)) return "newer";
-        if (state == "managed") File.Delete(receipt);
-        MirrorSkillDirectory(src, dst);
-        if (ComputeDirectoryDigest(dst) != expected) throw new IOException("Skill 写入后校验失败。");
-        WriteReceipt(receipt, expected);
+
+        ReplaceDirectoryAtomicallyOrInPlace(src, dst, expected, hadExistingDir: Directory.Exists(dst));
         return state == "managed" ? "updated" : "installed";
     }
 
@@ -684,10 +766,26 @@ internal static class CliSkillManager
     static List<string> EnumerateRelativeFiles(string root)
     {
         if (!Directory.Exists(root)) return [];
-        return Directory.GetFiles(root, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false })
-            .Select(f => Path.GetRelativePath(root, f))
-            .Where(r => !r.Equals(Receipt, StringComparison.OrdinalIgnoreCase))
-            .OrderBy(r => r, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var list = new List<string>();
+        void Walk(DirectoryInfo current)
+        {
+            foreach (var entry in current.EnumerateFileSystemInfos())
+            {
+                if (IsReparseLink(entry)) continue;
+                if (entry is DirectoryInfo sub)
+                {
+                    Walk(sub);
+                }
+                else if (entry is FileInfo)
+                {
+                    string rel = Path.GetRelativePath(root, entry.FullName);
+                    if (!rel.Equals(Receipt, StringComparison.OrdinalIgnoreCase))
+                        list.Add(rel);
+                }
+            }
+        }
+        Walk(new DirectoryInfo(root));
+        list.Sort(StringComparer.OrdinalIgnoreCase);
+        return list;
     }
 }

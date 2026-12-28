@@ -2,7 +2,7 @@
 name: solidworks
 description: 使用本机 `sw` CLI（极速薄客户端 + 热命名管道守护进程）驱动 SOLIDWORKS 完成机械零件建模、FDM 3D 打印建模与配合校准、装配体定位与干涉检查、工艺/DFM/公差分析、有限元/运动/流体/注塑仿真、半成品人机协同修改及底层 COM API 调用。凡涉及创建、修改、检查、仿真或导出 SOLIDWORKS 模型（.sldprt/.sldasm/.step/.stl/.3mf）时触发；也用于安装、检查或更新配套 sw CLI 和 Skill。纯 CAD 理论问答不触发。
 metadata:
-  compatibility: Windows x64, SOLIDWORKS 2025 or 2026 and matching sw CLI. Automated setup supports 64-bit Windows PowerShell 5.1 or PowerShell 7.
+  compatibility: Windows x64, SOLIDWORKS 2026 and matching sw CLI. Automated setup supports 64-bit Windows PowerShell 5.1 or PowerShell 7.
   author: lyufeng000
   version: "1.1.1"
 ---
@@ -33,24 +33,28 @@ sw --help                        # 第 1 层：查看 10 个一级命令组与�
 sw <group> --help                # 第 2 层：查看该分组全部子命令
 sw <group> <action> --help       # 第 3 层：查看具体命令完整参数、类型、默认值与示例
 sw schema <group> <action>       # 获取机器可读 JSON Schema（兼容 sw schema <legacy_sw_name>）
-sw search <keyword>              # 按关键词跨全部 70 项能力检索对应命令
+sw search <keyword>              # 按关键词跨全部 89 项能力检索对应命令
 sw doctor                        # 只读检查本机 SW、Interop、运行时与 Skill 同步状态
 sw skill status                  # 检查内置 Skill 与各 Agent 宿主目录同步状态
 ```
 
-一级命令组总览（覆盖全部 70 项底层能力 + 守护进程与批处理）：
+下列命令组包含 89 项工具及守护进程和批处理命令。
 - `daemon`：守护进程管理（`status` / `start` / `stop` / `restart` / `serve`，支持 `--idle-minutes N`）
-- `doc`（9）：会话与文档（`capabilities` / `connect` / `status` / `list` / `new` / `open` / `activate` / `save` / `close`）
-- `sketch`（8）：二维草图（`begin` / `entities` / `spline` / `relation` / `dim-add` / `dim-set` / `fully-define` / `end`）
-- `feature`（10）：三维特征（`list` / `plane` / `extrude` / `revolve` / `fillet` / `chamfer` / `linear-pattern` / `circular-pattern` / `sweep` / `loft`）
-- `asm`（6）：装配体（`add` / `list` / `transform` / `entity` / `mate` / `interference`）
-- `view`（4）：视图与几何核验（`capture` / `geometry` / `validate` / `curve-check`）
-- `select`（7）：选择集、持久引用与原生 API（`select` / `ref-create` / `ref-resolve` / `api-search` / `api-describe` / `api-invoke` / `array-read`）
-- `inspect`（12）：工艺与质量分析（`dfm` / `undercut` / `symmetry` / `geometry-analysis` / `thickness` / `compare` / `draft` / `hole-alignment` / `curvature` / `design-checker` / `dimxpert` / `tolanalyst`）
-- `sim`（14）：仿真与工程核算（`fea*` / `motion*` / `flow*` / `plastics` / `costing` / `sustainability`）
+- `doc`（14）包含会话与文档、插件、工程图和标注、事件与工具调用记录。可用操作为 `drawing` / `drawing-annotation` / `events` / `coverage` / `capabilities` / `addins` / `connect` / `status` / `list` / `new` / `open` / `activate` / `save` / `close`。
+- `sketch`（8）包含二维草图、三维点线、样条、几何关系、驱动尺寸和完全定义。可用操作为 `begin` / `entities` / `spline` / `relation` / `dim-add` / `dim-set` / `fully-define` / `end`。
+- `feature`（12）包含三维特征、ScanTo3D 网格重建与 FeatureWorks 识别。可用操作为 `list` / `plane` / `extrude` / `revolve` / `fillet` / `chamfer` / `linear-pattern` / `circular-pattern` / `sweep` / `loft` / `recognize` / `scan`。
+- `asm`（8）包含组件定位、配合与干涉检查、Toolbox、Routing。可用操作为 `add` / `list` / `transform` / `entity` / `mate` / `interference` / `routing` / `toolbox`。
+- `view`（5）包含视图、几何与精度核验、Visualize 渲染与动画。可用操作为 `visualize` / `capture` / `geometry` / `validate` / `curve-check`。
+- `select`（7）包含选择集、持久引用与通用 COM 查询及调用。可用操作为 `select` / `ref-create` / `ref-resolve` / `api-search` / `api-describe` / `api-invoke` / `array-read`。
+- `inspect`（15）包含Inspection、DFMXpress、几何与工艺分析、DimXpert、TolAnalyst。可用操作为 `inspection` / `dfmxpress` / `dfm` / `undercut` / `symmetry` / `geometry-analysis` / `thickness` / `compare` / `draft` / `hole-alignment` / `curvature` / `design-checker` / `dimxpert` / `tol-study` / `tolanalyst`。
+- `sim`（20）包含Simulation、Motion、Flow、Plastics、CAM、Costing、Sustainability。可用操作为 `cam` / `flow-feature` / `flow-results` / `flow-project` / `motion-legacy` / `fea` / `fea-setup` / `fea-run` / `fea-results` / `fea-advanced` / `motion` / `motion-setup` / `motion-run` / `flow` / `flow-setup` / `flow-run` / `plastics-study` / `plastics` / `costing` / `sustainability`。
 - `batch`：声明式批处理（`sw batch --file <path>` / `--stdin` / `--json '<json>'`）
 
-**传参规则**：参数默认 `--kebab-case`（同时兼容 `--camelCase`）；布尔支持 `--flag`、`--flag true/false`、`--no-flag`；数组支持 JSON 字符串或逗号分隔（如 `--entities <ref1>,<ref2>`、`--position-mm 10,20,0`）；支持 `--json` / `--json-file` / `--stdin` 与命令行 flags 混合（flags 优先覆盖）。应急兼容直通：`sw call <legacy_sw_name>`。
+[工程图、原生插件与事件](references/native-workflows.md) 包含实机核验方法和已知限制。原生 Plastics、DFMXpress、TolAnalyst、FeatureWorks 和曲面向导等前台流程应独占测试桌面。先确认版本、界面语言、活动文档和插件状态。
+
+**SOLIDWORKS 2026**　自动化新建或打开文档时，优先使用空实例。CLI 临时停用已加载的 CAM，以避免原生退出。通过同一会话关闭最后一个文档后确认 `camRestoreWarning` 为空。若在界面关闭文档或重启了守护进程，检查 `sw doc addins`，必要时在空实例执行 `sw doc addins --action restore_cam`。保留 CAM 新建零件可用 `sw doc new --kind part --keep-cam true`，不要在有未保存工作的实例测试装配体创建。
+
+**传参规则**：参数默认 `--kebab-case`（同时兼容 `--camelCase`）；布尔支持 `--flag`、`--flag true/false`、`--no-flag`；字符串数组支持 JSON 数组或重复传参（如 `--entities '["<ref1>","<ref2>"]'` 或 `--entities <ref1> --entities <ref2>`），数值数组支持 JSON 数组或逗号分隔（如 `--position-mm 10,20,0`）；支持 `--json` / `--json-file` / `--stdin` 与命令行 flags 混合（flags 优先覆盖）。应急兼容直通：`sw call <legacy_sw_name>`。
 
 ## 2. 守护进程与 `sw batch` 批处理套路
 

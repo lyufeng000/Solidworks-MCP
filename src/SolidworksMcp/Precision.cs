@@ -71,9 +71,12 @@ public sealed partial class SwWorker
     {
         IModelDoc2? temporary = null;
         var copies = new List<(IBody2 Original, IBody2 Copy)>();
+        var tempFeatures = new List<object>();
+        var tempBodies = new List<object>();
         var reports = new List<RefinementInfo>();
         string title = source.GetTitle(); bool dirty = source.GetSaveFlag();
         int errors = 0, warnings = 0;
+        Exception? primaryError = null;
         try
         {
             foreach (var body in bodies)
@@ -84,27 +87,49 @@ public sealed partial class SwWorker
                     copies.Add((body, refined.Body)); reports.Add(refined.Info);
                     Need(refined.Info.Converged, "STEP 精度预处理未收敛；未导出。请检查 volumeRefinement 诊断。");
                 }
-                else copies.Add((body, Required<IBody2>(body.Copy(), "复制导出实体")));
+                else copies.Add((body, Required<IBody2>(body.Copy2(true), "复制导出实体")));
             }
             string template = App.GetDocumentTemplate(1, "", 0, 0, 0);
             Need(!string.IsNullOrEmpty(template) && File.Exists(template), "精细 STEP 导出需要有效零件模板。");
             temporary = Required<IModelDoc2>(App.NewDocument(template, 0, 0, 0), "临时导出文档");
             foreach (var pair in copies)
-                Required<IFeature>(((IPartDoc)temporary).CreateFeatureFromBody3(pair.Copy, false, 0), "插入临时导出实体");
-            Need(Items(((IPartDoc)temporary).GetBodies2(0, false)).Length == bodies.Length, "临时导出实体数量不一致。");
+                tempFeatures.Add(Required<IFeature>(((IPartDoc)temporary).CreateFeatureFromBody3(pair.Copy, false, 0), "插入临时导出实体"));
+            var exportedBodies = Items(((IPartDoc)temporary).GetBodies2(0, true));
+            tempBodies.AddRange(exportedBodies);
+            Need(exportedBodies.Length == bodies.Length, "临时导出实体数量不一致。");
             temporary.ClearSelection2(true);
-            bool ok = temporary.Extension.SaveAs(path, 0, 1, null, ref errors, ref warnings);
+            bool ok = temporary.Extension.SaveAs3(path, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
+                (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref errors, ref warnings);
             Need(ok && errors == 0 && File.Exists(path) && new FileInfo(path).Length > 0,
                 $"精细 STEP 导出失败：ok={ok}, errors={errors}, warnings={warnings}。");
+        }
+        catch (Exception ex)
+        {
+            primaryError = ex;
+            throw;
         }
         finally
         {
             try
             {
-                if (temporary != null) App.CloseDoc(temporary.GetTitle());
-                int error = 0; App.ActivateDoc3(title, false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref error);
+                foreach (var b in tempBodies.Distinct(ReferenceEqualityComparer.Instance)) SafeReleaseCom(b);
+                foreach (var f in tempFeatures.Distinct(ReferenceEqualityComparer.Instance)) SafeReleaseCom(f);
+                RunCleanup(primaryError, () =>
+                {
+                    if (temporary != null)
+                    {
+                        string tempTitle = temporary.GetTitle();
+                        App.CloseDoc(tempTitle);
+                    }
+                    int error = 0;
+                    App.ActivateDoc3(title, false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref error);
+                }, "精细 STEP 导出后关闭临时文档/恢复源文档失败");
             }
-            finally { foreach (var pair in copies) ReleaseCopy(pair.Original, pair.Copy); }
+            finally
+            {
+                SafeReleaseCom(temporary);
+                foreach (var pair in copies) ReleaseCopy(pair.Original, pair.Copy);
+            }
         }
         return new { path, bytes = new FileInfo(path).Length, errors, warnings,
             precision = new { applied = true, method = "periodic_face_subdivision", sourceBodies = bodies.Length,

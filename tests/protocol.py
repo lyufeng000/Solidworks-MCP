@@ -6,6 +6,25 @@ from mcp_client import Client
 
 
 EXPECTED_NEW_TOOLS = {
+    "sw_addins",
+    "sw_drawing",
+    "sw_events",
+    "sw_coverage",
+    "sw_inspection_project",
+    "sw_cam",
+    "sw_visualize",
+    "sw_dfmxpress",
+    "sw_flow_project",
+    "sw_drawing_annotation",
+    "sw_flow_feature",
+    "sw_flow_results",
+    "sw_plastics_study",
+    "sw_tolanalyst_study",
+    "sw_toolbox",
+    "sw_routing",
+    "sw_motion_legacy",
+    "sw_featureworks",
+    "sw_scanto3d",
     "sw_costing",
     "sw_sustainability",
     "sw_design_checker",
@@ -58,6 +77,7 @@ def main():
     c = Client(args.dll, args.output / "server.log")
     checks = []
     failure = None
+    expected_checks = 21
     def check(name, value):
         checks.append({"name":name,"passed":bool(value)})
         if not value:
@@ -90,6 +110,70 @@ def main():
             "designCheckerInteropLoaded",
             "dimXpertInteropLoaded",
         ]))
+        addins = c.tool("sw_addins")
+        check("离线插件清单不连接 SW", addins["connected"] is False and
+              len({r["clsid"] for r in addins["registered"]}) == len(addins["registered"])
+              and addins["simulation"]["callbackAvailable"] is None)
+        for invalid in [dict(action="other"), dict(action="list", license="premium"),
+                        dict(action="simulation", license="other"), dict(action="bind", plugin="not-registered")]:
+            c.tool("sw_addins", **invalid, expect_error=True)
+        libraries = {row["name"].split(".")[-1]: row for row in api["libraries"]}
+        check("接口库统计与目录一致", sum(r["interfaces"] for r in libraries.values()) == api["interfaces"]
+              and sum(r["enums"] for r in libraries.values()) == api["enums"])
+        optional = {"fworks": "IFeatureWorksApp", "sldtoolboxconfigureaddin": "IToolboxConfiguratorAddin",
+                    "sw3dprinter": "ISw3DPrinter", "swbrowser": "IPDMDocManager",
+                    "swcommands": "swCommands_e", "swdocumentmgr": "ISwDMDocument",
+                    "swpublished": "IPropertyManagerPageHandler", "SWRoutingLib": "IRouteManager",
+                    "swinspectionAddIn": "IInspectionAddinMgr"}
+        for lib, name in optional.items():
+            if lib not in libraries:
+                continue
+            page = c.tool("sw_api_search", query=name, library=lib)
+            assert page["metadataOnly"] == (lib in {"swdocumentmgr", "swpublished"})
+            assert any(x["name"] == name for x in page["items"]), lib
+            assert c.tool("sw_api_describe", type=name, member="__none__")["library"] == libraries[lib]["name"]
+        check("可选接口库按库检索隔离", not c.tool("sw_api_search", query="ICWStudy", library="sldworks")["items"])
+        raw = api["nativeTypeLibraries"]
+        assert len({lib["name"].casefold() for lib in raw}) == len(raw)
+        for lib in raw:
+            assert lib["source"] and (lib["libId"] or lib["error"])
+            if lib["error"]:
+                continue
+            page = c.tool("sw_api_search", query="", library=lib["name"], limit=2)
+            assert page["metadataOnly"] and page["complete"] == (not page["errors"])
+            assert (page["total"] > 0 and 0 < len(page["items"]) <= 2) or page["errors"]
+            supplemental = page.get("localDeclarations", [])
+            assert all(x["index"] in {e["index"] for e in page["errors"]} for x in supplemental)
+            if (str(lib.get("libId")).lower()=="de752da2-6634-4a5b-8c5f-2321f288f0ea"
+                    and lib["typeCount"] == 14 and len(page["errors"]) == 6):
+                expected_checks += 3
+                counts = {x["name"]:x["directFunctions"] for x in supplemental}
+                check("Visualize 未解析引用保留错误和直接声明",
+                      not page["complete"] and len(counts)==6 and sum(counts.values())==47
+                      and counts.get("CldDeviationAnalysis")==38 and counts.get("CldGeom")==0)
+                entries = c.tool("sw_api_search", query="CldImportOperator SetAxisSystem", library=lib["name"])
+                member, = entries["items"]
+                p0, = member["parameters"]
+                check("使用本地签名，外部引用以库名和 IID 标识",
+                      member["declaredOnly"] and member["signatureKind"]=="vtable"
+                      and member["dispId"]==1610940419 and p0["name"]=="iAxisSystem"
+                      and "MecModTypeLib.tlb#6e1073c2-d7cb-11d3-85a0-00108301432b" in p0["signature"])
+                pages = [c.tool("sw_api_search", query="CldDeviationAnalysis Threshold", library=lib["name"],
+                                offset=j,limit=1)["items"][0] for j in range(2)]
+                check("同名属性按读写分开分页", {x["invokeKind"] for x in pages} ==
+                      {"INVOKE_PROPERTYGET","INVOKE_PROPERTYPUT"} and pages[0]["dispId"]==pages[1]["dispId"])
+        current = {r["name"] for r in raw}
+        if "camworks" in current:
+            cam = c.tool("sw_api_search", library="camworks", query="ICWApp5 GetMachines")
+            p = next(x for x in cam["items"] if x["name"] == "GetMachines")["parameters"][0]
+            assert p["nameKnown"] and p["isIn"] and not p["isOut"] and p["signature"] == "VT_I4"
+        if "nikcommonapi2" in current:
+            assert c.tool("sw_api_search", library="nikcommonapi2", query="IModelDoc CloneProject")["total"] > 0
+        coverage = c.tool("sw_coverage")["tools"]
+        assert {t["tool"] for t in coverage} == tool_names
+        assert next(t for t in coverage if t["tool"] == "sw_addins")["failed"] >= 4
+        error = c.tool("sw_api_search", query="", library="../unknown.tlb", expect_error=True)
+        check("只读类型库拒绝任意路径", error["type"] == "ArgumentException")
         sim_search = c.tool("sw_api_search", query="ICWStudy", limit=10)
         check("Simulation API 检索", any(x["name"] == "ICWStudy" for x in sim_search["items"]))
         sim_enum = c.tool("sw_api_describe", type="swsAnalysisStudyType_e")
@@ -142,6 +226,8 @@ def main():
         check("属性赋值参数签名", prop["setParameters"][-1]["name"]=="value" and prop["setParameters"][-1]["comName"])
         c.tool("sw_api_search", query="Sketch", offset=-1, expect_error=True)
         c.tool("sw_api_describe", type="INotARealInterface", expect_error=True)
+        if len(checks) != expected_checks:
+            raise AssertionError(f"Expected {expected_checks} protocol checks, got {len(checks)}")
         if args.schema:
             args.schema.write_text(json.dumps({"tools":tools},ensure_ascii=False,indent=2),encoding="utf-8")
         print(json.dumps(checks,ensure_ascii=False),flush=True)
@@ -150,7 +236,7 @@ def main():
         raise
     finally:
         c.stop()
-        (args.output / "result.json").write_text(json.dumps({"success":failure is None and len(checks)==17 and all(x["passed"] for x in checks),"binarySha256":c.binary_sha256,"failure":failure,"checks":checks,"calls":c.calls},ensure_ascii=False,indent=2),encoding="utf-8")
+        (args.output / "result.json").write_text(json.dumps({"success":failure is None and len(checks)==expected_checks and all(x["passed"] for x in checks),"binarySha256":c.binary_sha256,"failure":failure,"checks":checks,"calls":c.calls},ensure_ascii=False,indent=2),encoding="utf-8")
 
 
 if __name__ == "__main__":

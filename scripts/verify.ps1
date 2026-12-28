@@ -1,6 +1,7 @@
 ﻿param(
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
-    [string]$PrecisionPython
+    [string]$PrecisionPython,
+    [string]$NativeDrawingTemplate
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
@@ -9,10 +10,35 @@ if (-not (Test-Path -LiteralPath $server)) { throw '请先运行 scripts\build.p
 if (-not [IO.Path]::IsPathFullyQualified($OutputDirectory)) { throw '输出目录必须为绝对路径。' }
 if (Test-Path -LiteralPath $OutputDirectory) { throw '请选择不存在的输出目录，避免覆盖。' }
 $env:PYTHONIOENCODING = 'utf-8'
+# Some add-ins fail to provide a callback when loaded via a DOS 8.3 path.
+$swDir = $env:SW_INSTALL_DIR
+if (-not $swDir) {
+    $target = Get-Content -LiteralPath (Join-Path $projectRoot 'artifacts\server\sw-target.json') -Raw | ConvertFrom-Json
+    $progId = "SldWorks.Application.$([int]$target.year - 1992)"
+    $classId = (Get-Item -LiteralPath "Registry::HKEY_CLASSES_ROOT\$progId\CLSID").GetValue('')
+    $command = (Get-Item -LiteralPath "Registry::HKEY_CLASSES_ROOT\CLSID\$classId\LocalServer32").GetValue('')
+    if ($command -notmatch '^"?(.+?\.exe)"?(?:\s|$)') { throw '请设置 SW_INSTALL_DIR。' }
+    $swDir = Split-Path -Parent $Matches[1]
+}
+$env:SW_INSTALL_DIR = (Get-Item -LiteralPath $swDir -ErrorAction Stop).FullName
+if ($NativeDrawingTemplate) {
+    if ($env:SW_TEST_PROCESS_ID -or (Get-Process -Name SLDWORKS -ErrorAction SilentlyContinue)) {
+        throw '原生专项需要独占的空白桌面，不能指定已有 SW 实例。'
+    }
+    $NativeDrawingTemplate = (Get-Item -LiteralPath $NativeDrawingTemplate -ErrorAction Stop).FullName
+}
 dotnet run --project (Join-Path $projectRoot 'tests\Offline\Offline.csproj')
 if ($LASTEXITCODE -ne 0) { throw '版本及内置 Flow 离线测试未通过。' }
 python (Join-Path $projectRoot 'tests\protocol.py') --dll $server --output (Join-Path $OutputDirectory 'protocol') --schema (Join-Path $OutputDirectory 'tool-schema.json')
 if ($LASTEXITCODE -ne 0) { throw 'MCP 协议与目录验收未通过；查看 protocol\result.json。' }
+if ($NativeDrawingTemplate) {
+    $nativeCases = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'native-suites.json') -Raw | ConvertFrom-Json
+    foreach ($case in $nativeCases) {
+        $caseOutput = Join-Path $OutputDirectory "native-$case"
+        python (Join-Path $projectRoot 'tests\native_workflows.py') --dll $server --output $caseOutput --case $case --template $NativeDrawingTemplate
+        if ($LASTEXITCODE -ne 0) { throw "原生专项 $case 失败，请检查 $caseOutput。" }
+    }
+}
 if ($env:SW_TEST_PROCESS_ID) {
     python (Join-Path $projectRoot 'tests\cli_safety.py') --exe (Join-Path $projectRoot 'artifacts\server\SolidworksMcp.exe') --output (Join-Path $OutputDirectory 'cli-safety')
     if ($LASTEXITCODE -ne 0) { throw 'CLI 写入保护回归失败。' }

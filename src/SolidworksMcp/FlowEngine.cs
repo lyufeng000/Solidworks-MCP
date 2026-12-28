@@ -790,8 +790,12 @@ internal static class FlowHydraulicThermalSolver
         FlowGeometryMetrics geom,
         FlowNativeProbeResult nativeProbe,
         bool rebuildMesh,
-        bool includeGoalHistory)
+        bool includeGoalHistory,
+        int maxIterations = 30)
     {
+        if (string.Equals(geom.DocumentType, "drawing", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Flow Simulation 仅支持零件和装配体文档，不支持工程图文档（swDocDRAWING）。");
+        int iterLimit = Math.Clamp(maxIterations, 1, 200);
         var s = project.Settings;
         var bcs = project.BoundaryConditions;
         var notes = new List<string>();
@@ -842,8 +846,8 @@ internal static class FlowHydraulicThermalSolver
         bool converged = false;
         bool clipped = false;
 
-        // 多轮热物性-流动-换热外迭代耦合（更新 T_bulk 对应的 mu(T), rho(T), cp(T), k(T)）
-        for (var iter = 1; iter <= 4; iter++)
+        // 多轮热物性-流动-换热外迭代耦合（更新 T_bulk 对应的 mu(T), rho(T), cp(T), k(T)），带收敛早停
+        for (var iter = 1; iter <= iterLimit; iter++)
         {
             var props = FlowMediaCatalog.EvaluateFluid(s.Fluid, 0.5 * (pIn + pOut), tBulk);
             pr = props.PrandtlNumber;
@@ -1056,9 +1060,10 @@ internal static class FlowHydraulicThermalSolver
         var staticPressBcs = bcs.Where(b => b.Kind == FlowBcKind.StaticPressure).ToList();
         var envPressBcs = bcs.Where(b => b.Kind == FlowBcKind.EnvironmentPressure).ToList();
 
-        pOut = envPressBcs.FirstOrDefault()?.Value
-             ?? staticPressBcs.LastOrDefault()?.Value
-             ?? s.ReferencePressurePa;
+        // 按物理压力高低确定进出口，消除对边界列表输入顺序的依赖
+        pOut = envPressBcs.Count > 0
+             ? envPressBcs.Min(b => b.Value)
+             : (staticPressBcs.Count > 0 ? staticPressBcs.Min(b => b.Value) : s.ReferencePressurePa);
 
         double Mass(FlowBcSpec bc) => bc.Kind switch
         {
@@ -1132,9 +1137,12 @@ internal static class FlowHydraulicThermalSolver
             return;
         }
 
-        // 压差驱动模式（未给流量/速度，但设定了进出口压力差）
-        double? pHigh = highPressBcs.FirstOrDefault()?.Value
-                     ?? (staticPressBcs.Count >= 2 ? staticPressBcs[0].Value : (double?)null);
+        // 压差驱动模式（未给流量/速度，但设定了进出口压力差；按压力极值确定性归类，与列表顺序无关）
+        double? pHigh = highPressBcs.Count > 0
+                     ? highPressBcs.Max(b => b.Value)
+                     : (staticPressBcs.Count >= 2
+                         ? staticPressBcs.Max(b => b.Value)
+                         : (staticPressBcs.Count == 1 && envPressBcs.Count > 0 ? staticPressBcs[0].Value : (double?)null));
         if (pHigh.HasValue && pHigh.Value > pOut + 1e-6)
         {
             dP = pHigh.Value - pOut;

@@ -18,16 +18,32 @@ internal sealed class SwDaemonServer : IDisposable
     long lastActivityTick = Environment.TickCount64;
     int activeRequests;
     long requestsHandled;
+    string? workerError;
 
     sealed record RuntimeContext(ApiCatalog Catalog, SwWorker Worker, SwTools Tools);
 
     SwDaemonServer(string pipeName, int idleMinutes)
     {
-        this.pipeName = pipeName;
+        this.pipeName = IpcProtocol.ValidatePipeName(pipeName);
         idleTimeout = idleMinutes > 0 ? TimeSpan.FromMinutes(idleMinutes) : Timeout.InfiniteTimeSpan;
         runtimeTask = new Lazy<Task<RuntimeContext>>(
-            () => Task.Run(InitializeRuntime),
+            () => Task.Run(InitializeRuntimeWithGuard),
             LazyThreadSafetyMode.ExecutionAndPublication);
+    }
+
+    RuntimeContext InitializeRuntimeWithGuard()
+    {
+        try
+        {
+            return InitializeRuntime();
+        }
+        catch (Exception ex)
+        {
+            Volatile.Write(ref workerError, ex.Message);
+            Console.Error.WriteLine($"[sw-daemon] 后台运行时初始化失败，守护进程将自动退出以便下次重建: {ex}");
+            RequestShutdown();
+            throw;
+        }
     }
 
     static RuntimeContext InitializeRuntime()
@@ -35,39 +51,84 @@ internal sealed class SwDaemonServer : IDisposable
         SwCompatibility.VerifyInstalledInterop();
         var catalog = new ApiCatalog();
         var worker = new SwWorker(catalog);
-        var tools = new SwTools(worker, catalog);
-        return new RuntimeContext(catalog, worker, tools);
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public static async Task<int> RunAsync(string pipeName, int idleMinutes)
-    {
-        string mutexName = IpcProtocol.GetMutexName(pipeName);
-        using var singleInstanceMutex = new Mutex(initiallyOwned: true, name: mutexName, out bool createdNew);
-        if (!createdNew)
-        {
-            Console.Error.WriteLine($"[sw-daemon] 守护进程已在运行（管道: {pipeName}），本次重复启动自动退出。");
-            return CliExitCodes.Ok;
-        }
-
-        using var server = new SwDaemonServer(pipeName, idleMinutes);
-        ConsoleCancelEventHandler cancelHandler = (_, e) =>
-        {
-            e.Cancel = true;
-            server.RequestShutdown();
-        };
-        Console.CancelKeyPress += cancelHandler;
-
         try
         {
-            await server.ServeLoopAsync();
-            return CliExitCodes.Ok;
+            var tools = new SwTools(worker, catalog);
+            return new RuntimeContext(catalog, worker, tools);
         }
-        finally
+        catch
         {
-            Console.CancelKeyPress -= cancelHandler;
-            try { singleInstanceMutex.ReleaseMutex(); } catch { }
+            try { worker.Dispose(); } catch { }
+            throw;
         }
+    }
+
+    internal const int ReadLineTimeoutMs = 10_000;
+    internal const int MaxRequestLineChars = 16 * 1024 * 1024;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static Task<int> RunAsync(string pipeName, int idleMinutes)
+    {
+        var tcs = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ownerThread = new Thread(() =>
+        {
+            string mutexName = IpcProtocol.GetMutexName(pipeName);
+            bool acquired = false;
+            using var singleInstanceMutex = new Mutex(initiallyOwned: false, name: mutexName);
+            try
+            {
+                try
+                {
+                    acquired = singleInstanceMutex.WaitOne(0, false);
+                }
+                catch (AbandonedMutexException)
+                {
+                    acquired = true;
+                }
+
+                if (!acquired)
+                {
+                    Console.Error.WriteLine($"[sw-daemon] 守护进程已在运行（管道: {pipeName}），本次重复启动自动退出。");
+                    tcs.TrySetResult(CliExitCodes.Ok);
+                    return;
+                }
+
+                using var server = new SwDaemonServer(pipeName, idleMinutes);
+                ConsoleCancelEventHandler cancelHandler = (_, e) =>
+                {
+                    e.Cancel = true;
+                    server.RequestShutdown();
+                };
+                Console.CancelKeyPress += cancelHandler;
+
+                try
+                {
+                    server.ServeLoopAsync().GetAwaiter().GetResult();
+                    tcs.TrySetResult(CliExitCodes.Ok);
+                }
+                finally
+                {
+                    Console.CancelKeyPress -= cancelHandler;
+                }
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetException(ex);
+            }
+            finally
+            {
+                if (acquired)
+                {
+                    try { singleInstanceMutex.ReleaseMutex(); } catch { }
+                }
+            }
+        })
+        {
+            Name = "SwDaemonMutexOwner",
+            IsBackground = false
+        };
+        ownerThread.Start();
+        return tcs.Task;
     }
 
     void TouchActivity() => Volatile.Write(ref lastActivityTick, Environment.TickCount64);
@@ -82,7 +143,11 @@ internal sealed class SwDaemonServer : IDisposable
         var ct = shutdownCts.Token;
 
         // Pre-warm ApiCatalog + SwWorker in background after pipe loop starts
-        _ = Task.Run(() => _ = runtimeTask.Value, CancellationToken.None);
+        _ = Task.Run(async () =>
+        {
+            try { await runtimeTask.Value; }
+            catch { /* InitializeRuntimeWithGuard 已记录 workerError 并触发优雅退出 */ }
+        }, CancellationToken.None);
 
         // Idle watchdog
         Task? watchdog = null;
@@ -126,7 +191,7 @@ internal sealed class SwDaemonServer : IDisposable
                         PipeDirection.InOut,
                         NamedPipeServerStream.MaxAllowedServerInstances,
                         PipeTransmissionMode.Byte,
-                        PipeOptions.Asynchronous);
+                        PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
                     await pipe.WaitForConnectionAsync(ct);
                     var accepted = pipe;
@@ -169,6 +234,32 @@ internal sealed class SwDaemonServer : IDisposable
         }
     }
 
+    internal static async Task<string?> ReadBoundedLineAsync(StreamReader reader, int maxChars, CancellationToken ct)
+    {
+        var sb = new System.Text.StringBuilder();
+        var buffer = new char[4096];
+        bool sawAny = false;
+        while (true)
+        {
+            int read = await reader.ReadAsync(buffer.AsMemory(), ct);
+            if (read == 0)
+                return sawAny ? sb.ToString() : null;
+            sawAny = true;
+            for (int i = 0; i < read; i++)
+            {
+                char c = buffer[i];
+                if (c == '\n')
+                {
+                    if (sb.Length > 0 && sb[^1] == '\r') sb.Length--;
+                    return sb.ToString();
+                }
+                if (sb.Length >= maxChars)
+                    throw new InvalidDataException($"IPC 请求长度超过上限（{maxChars} 字符）。");
+                sb.Append(c);
+            }
+        }
+    }
+
     async Task HandleConnectionAsync(NamedPipeServerStream pipe, CancellationToken serverCt)
     {
         Interlocked.Increment(ref activeRequests);
@@ -180,7 +271,25 @@ internal sealed class SwDaemonServer : IDisposable
                 using var reader = new StreamReader(pipe, IpcProtocol.Utf8NoBom, detectEncodingFromByteOrderMarks: false, bufferSize: 16384, leaveOpen: true);
                 using var writer = new StreamWriter(pipe, IpcProtocol.Utf8NoBom, bufferSize: 16384, leaveOpen: true) { AutoFlush = true };
 
-                string? line = await reader.ReadLineAsync(serverCt);
+                string? line;
+                using (var readTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(serverCt))
+                {
+                    readTimeoutCts.CancelAfter(ReadLineTimeoutMs);
+                    try
+                    {
+                        line = await ReadBoundedLineAsync(reader, MaxRequestLineChars, readTimeoutCts.Token);
+                    }
+                    catch (InvalidDataException ex)
+                    {
+                        await WriteResponseAsync(writer, pipe, ErrorResponse(CliExitCodes.ArgumentError, ex.Message));
+                        return;
+                    }
+                    catch (OperationCanceledException) when (!serverCt.IsCancellationRequested)
+                    {
+                        await WriteResponseAsync(writer, pipe, ErrorResponse(CliExitCodes.DaemonError, "读取 IPC 请求超时。"));
+                        return;
+                    }
+                }
                 if (string.IsNullOrWhiteSpace(line)) return;
 
                 IpcRequest? req;
@@ -190,7 +299,7 @@ internal sealed class SwDaemonServer : IDisposable
                 }
                 catch (Exception ex)
                 {
-                    await WriteResponseAsync(writer, new IpcResponse
+                    await WriteResponseAsync(writer, pipe, new IpcResponse
                     {
                         Ok = false,
                         ExitCode = CliExitCodes.ArgumentError,
@@ -201,6 +310,11 @@ internal sealed class SwDaemonServer : IDisposable
                 }
 
                 if (req == null) return;
+                if (string.IsNullOrWhiteSpace(req.Type))
+                {
+                    await WriteResponseAsync(writer, pipe, ErrorResponse(CliExitCodes.ArgumentError, "IPC 请求缺少有效的 type 字段。"));
+                    return;
+                }
 
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(serverCt);
                 if (req.DeadlineTick is long end)
@@ -212,7 +326,7 @@ internal sealed class SwDaemonServer : IDisposable
                 bool triggerShutdown = false;
                 IpcResponse resp;
 
-                switch (req.Type.ToLowerInvariant())
+                switch (req.Type.Trim().ToLowerInvariant())
                 {
                     case "ping":
                         resp = new IpcResponse
@@ -276,7 +390,7 @@ internal sealed class SwDaemonServer : IDisposable
                         break;
                 }
 
-                await WriteResponseAsync(writer, resp);
+                await WriteResponseAsync(writer, pipe, resp);
                 if (triggerShutdown)
                     RequestShutdown();
             }
@@ -293,11 +407,20 @@ internal sealed class SwDaemonServer : IDisposable
         }
     }
 
-    static async Task WriteResponseAsync(StreamWriter writer, IpcResponse resp)
+    static async Task WriteResponseAsync(StreamWriter writer, NamedPipeServerStream pipe, IpcResponse resp)
     {
         string json = JsonSerializer.Serialize(resp, CliJson.Compact);
-        await writer.WriteLineAsync(json);
-        await writer.FlushAsync();
+        try
+        {
+            await writer.WriteLineAsync(json);
+            await writer.FlushAsync();
+            if (OperatingSystem.IsWindows() && pipe.IsConnected)
+                pipe.WaitForPipeDrain();
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+        {
+            // Client already disconnected before drain completed.
+        }
     }
 
     IpcResponse BuildStatusResponse()
@@ -305,6 +428,9 @@ internal sealed class SwDaemonServer : IDisposable
         double uptimeSec = Math.Round((DateTime.UtcNow - startedUtc).TotalSeconds, 2);
         double idleSec = Math.Round((Environment.TickCount64 - Volatile.Read(ref lastActivityTick)) / 1000.0, 2);
         bool ready = runtimeTask.IsValueCreated && runtimeTask.Value.IsCompletedSuccessfully;
+        string? currentWorkerError = Volatile.Read(ref workerError);
+        if (currentWorkerError == null && runtimeTask.IsValueCreated && runtimeTask.Value.IsFaulted)
+            currentWorkerError = runtimeTask.Value.Exception?.GetBaseException().Message ?? "后台运行时初始化失败。";
 
         JsonNode? swSession = null;
         if (ready)
@@ -322,11 +448,15 @@ internal sealed class SwDaemonServer : IDisposable
             ["running"] = true,
             ["pid"] = Environment.ProcessId,
             ["pipe"] = pipeName,
+            ["targetYear"] = SwCompatibility.Profile.Year,
+            ["cliVersion"] = CliApp.ProductVersion,
+            ["swInstallDir"] = SwCompatibility.InstallDir,
             ["uptimeSeconds"] = uptimeSec,
             ["idleSeconds"] = idleSec,
             ["idleTimeoutMinutes"] = idleTimeout == Timeout.InfiniteTimeSpan ? 0 : (int)idleTimeout.TotalMinutes,
             ["requestsHandled"] = Interlocked.Read(ref requestsHandled),
             ["workerReady"] = ready,
+            ["workerError"] = currentWorkerError,
             ["swSession"] = swSession
         };
 
@@ -467,11 +597,17 @@ internal sealed class SwDaemonServer : IDisposable
         CancellationToken ct)
     {
         CliArgParser.ValidateArgsObject(tool, argsObj);
-        string document = argsObj["document"]!.GetValue<string>();
-        string? requestedOut = argsObj["out"]?.GetValue<string>();
-        int view = argsObj["view"] != null ? argsObj["view"]!.GetValue<int>() : 7;
-        int width = argsObj["width"] != null ? argsObj["width"]!.GetValue<int>() : 1280;
-        int height = argsObj["height"] != null ? argsObj["height"]!.GetValue<int>() : 960;
+        var paramMap = tool.Parameters.ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
+        T GetNormalizedArg<T>(string name, T defaultValue) =>
+            argsObj.TryGetPropertyValue(name, out var node) && node != null
+                ? (T)CliArgParser.ConvertJsonNodeToClr(paramMap[name], node)!
+                : defaultValue;
+
+        string document = GetNormalizedArg("document", "");
+        string? requestedOut = GetNormalizedArg<string?>("out", null);
+        int view = GetNormalizedArg("view", 7);
+        int width = GetNormalizedArg("width", 1280);
+        int height = GetNormalizedArg("height", 960);
 
         string outPngPath = ResolveCapturePngPath(requestedOut, cwd, view);
         string tempBmp = Path.Combine(Path.GetTempPath(), $"sw-cap-{Guid.NewGuid():N}.bmp");
@@ -504,11 +640,13 @@ internal sealed class SwDaemonServer : IDisposable
                 if (metaNode["height"] != null) data["height"] = metaNode["height"]!.DeepClone();
             }
 
+            SwTools.RecordAttempt(tool.Method.Name, ok: true);
             var env = new JsonObject { ["ok"] = true, ["data"] = data };
             return (true, data, null, env);
         }
         catch (Exception ex)
         {
+            SwTools.RecordAttempt(tool.Method.Name, ok: false, ex.Message);
             Console.Error.WriteLine(ex.ToString());
             var env = new JsonObject
             {
@@ -525,7 +663,7 @@ internal sealed class SwDaemonServer : IDisposable
         }
     }
 
-    static string ResolveCapturePngPath(string? requestedOut, string? cwd, int view)
+    internal static string ResolveCapturePngPath(string? requestedOut, string? cwd, int view)
     {
         string autoName = $"capture-{DateTime.Now:yyyyMMdd-HHmmss-fff}-v{view}-{Guid.NewGuid().ToString("N")[..6]}.png";
 
@@ -535,7 +673,9 @@ internal sealed class SwDaemonServer : IDisposable
             return Path.Combine(dir, autoName);
         }
 
-        string candidate = requestedOut.Trim();
+        string trimmed = requestedOut.Trim();
+        bool hadTrailingSeparator = trimmed.EndsWith('\\') || trimmed.EndsWith('/');
+        string candidate = trimmed;
         if (!Path.IsPathFullyQualified(candidate))
         {
             string baseDir = !string.IsNullOrWhiteSpace(cwd) && Directory.Exists(cwd)
@@ -545,7 +685,9 @@ internal sealed class SwDaemonServer : IDisposable
         }
         candidate = Path.GetFullPath(candidate);
 
-        bool looksLikeDir = requestedOut.EndsWith('\\') || requestedOut.EndsWith('/') || Directory.Exists(candidate);
+        bool looksLikeDir = hadTrailingSeparator
+            || Directory.Exists(candidate)
+            || string.IsNullOrEmpty(Path.GetFileName(candidate));
         if (looksLikeDir)
         {
             Directory.CreateDirectory(candidate);
@@ -609,9 +751,17 @@ internal sealed class SwDaemonServer : IDisposable
     public void Dispose()
     {
         RequestShutdown();
-        if (runtimeTask.IsValueCreated && runtimeTask.Value.IsCompletedSuccessfully)
+        if (runtimeTask.IsValueCreated)
         {
-            try { runtimeTask.Value.Result.Worker.Dispose(); } catch { }
+            var task = runtimeTask.Value;
+            if (!task.IsCompleted)
+            {
+                try { task.Wait(TimeSpan.FromSeconds(2)); } catch { }
+            }
+            if (task.IsCompletedSuccessfully)
+            {
+                try { task.Result.Worker.Dispose(); } catch { }
+            }
         }
         shutdownCts.Dispose();
     }

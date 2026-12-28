@@ -60,7 +60,7 @@ internal static partial class BatchEngine
             {
                 if (token.IsIndex && actual is JsonArray array && token.Index < array.Count)
                     actual = array[token.Index];
-                else if (!token.IsIndex && actual is JsonObject obj && obj.TryGetPropertyValue(token.Property!, out var child))
+                else if (!token.IsIndex && actual is JsonObject obj && TryGetPropertyIgnoreCase(obj, token.Property!, out var child))
                     actual = child;
                 else
                     return $"验收字段 {path} 不存在。";
@@ -108,7 +108,7 @@ internal static partial class BatchEngine
                 CliArgParser.ValidateArgsObject(tool, args, (p, node) =>
                 {
                     if (!CheckReferences(node, available)) return false;
-                    if (node is JsonValue || p.ClrType == typeof(JsonElement)) return true;
+                    if (node is JsonValue || p.IsJsonElement) return true;
                     if (!p.ClrType.IsArray || node is not JsonArray array)
                         throw new CliArgumentException($"{p.Flag} 的参数结构无效。");
                     // Validate literal array items even when another item is a reference.
@@ -118,6 +118,10 @@ internal static partial class BatchEngine
                     CliArgParser.ConvertJsonNodeToClr(p, literals);
                     return true;
                 });
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex) when (ex is ArgumentException or CliArgumentException)
             {
@@ -257,6 +261,10 @@ internal static partial class BatchEngine
 
                 if (!stepOk && (stopOnError || require != null)) break;
             }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 prevData = null;
@@ -383,7 +391,8 @@ internal static partial class BatchEngine
             startIdx++;
         }
         else if (startIdx < tokens.Count && !tokens[startIdx].IsIndex
-            && tokens[startIdx].Property is "ok" or "error"
+            && (tokens[startIdx].Property!.Equals("ok", StringComparison.OrdinalIgnoreCase)
+                || tokens[startIdx].Property!.Equals("error", StringComparison.OrdinalIgnoreCase))
             && (current is not JsonObject co2 || !HasPropertyIgnoreCase(co2, tokens[startIdx].Property!))
             && fallbackEnv != null)
         {

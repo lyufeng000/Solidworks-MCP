@@ -346,7 +346,7 @@ public sealed partial class SwWorker
 
         try
         {
-            int loadErr = App.LoadAddIn(foundDllPath);
+            int loadErr = LoadOptionalAddIn(DesignCheckerUtil.ResolveClsidForAddIn(swYear), foundDllPath);
             if (loadErr is not (0 or 2)) return null;
             Activate(documentId);
             return TryGetDesignCheckerAddIn(swYear);
@@ -369,7 +369,7 @@ public sealed partial class SwWorker
                     $"本机未安装 SOLIDWORKS Design Checker 运行时插件组件（缺少 {expectedDllPath}，MSI 特性 SolidWorksDesignChecker 未勾选安装；SolidWorks.Interop.dsgnchk 元数据已正常加载）。请在 SOLIDWORKS 安装管理中勾选安装 SOLIDWORKS Design Checker 特性以启用 .swstd 标准检查，或调用 sw_design_checker(requireAddIn=false) 使用内置工程规范检查引擎。");
             }
 
-            int loadErr = App.LoadAddIn(foundDllPath);
+            int loadErr = LoadOptionalAddIn(DesignCheckerUtil.ResolveClsidForAddIn(swYear), foundDllPath);
             Need(loadErr is 0 or 2, $"加载 SOLIDWORKS Design Checker 插件失败（错误码 {loadErr}）：{foundDllPath}");
             Activate(documentId);
             addIn = TryGetDesignCheckerAddIn(swYear);
@@ -382,19 +382,22 @@ public sealed partial class SwWorker
     [MethodImpl(MethodImplOptions.NoInlining)]
     ISWDesignCheck? TryGetDesignCheckerAddIn(int swYear)
     {
-        string[] candidates =
-        [
+        var candidates = new string?[]
+        {
             $"SWDesignChecker.SWDesignCheck.{swYear}",
+            SwCompatibility.RegisteredClass($"SWDesignChecker.SWDesignCheck.{swYear}")?.ToUpperInvariant(),
             "SWDesignChecker.SWDesignCheck",
-            "{CBEE3758-293E-4B70-A151-E196B42270B5}",
-            "{AB7AB2CC-96B0-46B3-9898-9DAE350FE9C3}"
-        ];
+            SwCompatibility.RegisteredClass("SWDesignChecker.SWDesignCheck")?.ToUpperInvariant(),
+            swYear == 2026 ? DesignCheckerUtil.FallbackDesignChecker2026Clsid : null
+        }
+        .Where(static id => !string.IsNullOrWhiteSpace(id))
+        .Distinct(StringComparer.OrdinalIgnoreCase);
 
         foreach (var id in candidates)
         {
             try
             {
-                if (App.GetAddInObject(id) is ISWDesignCheck dc)
+                if (App.GetAddInObject(id!) is ISWDesignCheck dc)
                     return dc;
             }
             catch { }
@@ -461,8 +464,16 @@ public sealed partial class SwWorker
     }
 }
 
-internal static class DesignCheckerUtil
+internal static partial class DesignCheckerUtil
 {
+    internal const string FallbackDesignChecker2026Clsid = "{DF1AD3B3-B3BB-4436-898B-86A1D99C282B}";
+
+    internal static string? ResolveRegisteredClsid(int swYear) =>
+        SwCompatibility.RegisteredClass($"SWDesignChecker.SWDesignCheck.{swYear}")?.ToUpperInvariant()
+        ?? SwCompatibility.RegisteredClass("SWDesignChecker.SWDesignCheck")?.ToUpperInvariant();
+
+    internal static string ResolveClsidForAddIn(int swYear) =>
+        ResolveRegisteredClsid(swYear) ?? FallbackDesignChecker2026Clsid;
     internal sealed record EnvironmentProbe(
         string SwInstallDir,
         bool AddInInstalled,
@@ -501,24 +512,50 @@ internal static class DesignCheckerUtil
         string? foundDll = dllCandidates.FirstOrDefault(File.Exists);
 
         bool comRegistered = false;
+        string? registeredDll = null;
         try
         {
-            using var k1 = Registry.ClassesRoot.OpenSubKey(@"CLSID\{CBEE3758-293E-4B70-A151-E196B42270B5}");
-            using var k2 = Registry.ClassesRoot.OpenSubKey(@"CLSID\{AB7AB2CC-96B0-46B3-9898-9DAE350FE9C3}");
-            comRegistered = k1 != null || k2 != null
-                || Type.GetTypeFromProgID($"SWDesignChecker.SWDesignCheck.{swYear}") != null
-                || Type.GetTypeFromProgID("SWDesignChecker.SWDesignCheck") != null;
+            var clsidCandidates = new string?[]
+            {
+                SwCompatibility.RegisteredClass($"SWDesignChecker.SWDesignCheck.{swYear}")?.ToUpperInvariant(),
+                SwCompatibility.RegisteredClass("SWDesignChecker.SWDesignCheck")?.ToUpperInvariant(),
+                swYear == 2026 ? FallbackDesignChecker2026Clsid : null
+            }
+            .Where(static id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var clsid in clsidCandidates)
+            {
+                using var inproc = Registry.ClassesRoot.OpenSubKey($@"CLSID\{clsid}\InprocServer32");
+                var rawServer = (inproc?.GetValue(null) as string)?.Trim().Trim('"');
+                if (string.IsNullOrWhiteSpace(rawServer)) continue;
+                string expanded = System.Environment.ExpandEnvironmentVariables(rawServer);
+                string resolved = Path.IsPathRooted(expanded)
+                    ? Path.GetFullPath(expanded)
+                    : Path.GetFullPath(Path.Combine(swDir, expanded));
+                if (File.Exists(resolved))
+                {
+                    comRegistered = true;
+                    registeredDll = resolved;
+                    break;
+                }
+            }
         }
         catch { }
 
+        foundDll ??= registeredDll;
+
         var stdFiles = new List<string>();
+        string commonSwData = Path.Combine(
+            System.Environment.GetFolderPath(System.Environment.SpecialFolder.CommonApplicationData),
+            "SOLIDWORKS");
         string[] stdDirs =
         [
             Path.Combine(swDir, "dsgnchk", "Data"),
             Path.Combine(swDir, "dsgnchk", "data"),
             Path.Combine(swDir, "DsgnChk", "Data"),
-            Path.Combine(@"C:\ProgramData\SOLIDWORKS", $"SOLIDWORKS {swYear}", "Design Checker"),
-            Path.Combine(@"C:\ProgramData\SOLIDWORKS", $"SOLIDWORKS {swYear}", "dsgnchk", "Data")
+            Path.Combine(commonSwData, $"SOLIDWORKS {swYear}", "Design Checker"),
+            Path.Combine(commonSwData, $"SOLIDWORKS {swYear}", "dsgnchk", "Data")
         ];
 
         var existingDirs = new List<string>();
@@ -559,27 +596,6 @@ internal static class DesignCheckerUtil
             : $"未检测到 SOLIDWORKS Design Checker 运行时组件（缺少 {expectedDll}，MSI 特性 SolidWorksDesignChecker 未安装；SolidWorks.Interop.dsgnchk PIA 元数据已加载）。";
 
         return new EnvironmentProbe(swDir, installed, expectedDll, foundDll, comRegistered, existingDirs, stdFiles, diagnostic);
-    }
-
-    internal static string ResolveAddInOrNativeStandardForProbe(string? requested, IReadOnlyList<string> discovered, Func<string, string> toAbsolute)
-    {
-        if (!string.IsNullOrWhiteSpace(requested))
-        {
-            string trimmed = requested.Trim();
-            if (Path.IsPathFullyQualified(trimmed) || trimmed.Contains('\\') || trimmed.Contains('/'))
-            {
-                string abs = toAbsolute(trimmed);
-                if (!File.Exists(abs))
-                    throw new ArgumentException($"指定的标准检查文件不存在：{abs}");
-                return abs;
-            }
-            string stem = Path.GetFileNameWithoutExtension(trimmed);
-            var matched = discovered.FirstOrDefault(f =>
-                string.Equals(Path.GetFileName(f), trimmed, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(Path.GetFileNameWithoutExtension(f), stem, StringComparison.OrdinalIgnoreCase));
-            if (matched != null) return matched;
-        }
-        return discovered.FirstOrDefault() ?? "iso";
     }
 
     internal static string ResolveStandardFile(string? requested, IReadOnlyList<string> discovered, Func<string, string> toAbsolute)
@@ -675,7 +691,7 @@ internal static class DesignCheckerUtil
         {
             try
             {
-                var xdoc = XDocument.Load(file);
+                var xdoc = SafeXml.LoadFile(file);
                 if (xdoc.Root is { } root && root.Name == "Standard")
                 {
                     // SWDC.xsl uses only Standard/Check[@Status='2']. Nested Check nodes
@@ -925,7 +941,7 @@ internal static class DesignCheckerNativeEngine
         var rules = new List<string>();
         try
         {
-            var xdoc = XDocument.Load(path);
+            var xdoc = SafeXml.LoadFile(path);
             foreach (var elem in xdoc.Descendants())
             {
                 string? name = elem.Attribute("Name")?.Value ?? elem.Attribute("Title")?.Value;
@@ -1554,7 +1570,7 @@ internal static class DesignCheckerNativeEngine
                 || typeName.Equals("MaterialFolder", StringComparison.OrdinalIgnoreCase);
 
             bool suppressed = false;
-            try { suppressed = feat.IsSuppressed(); } catch { }
+            try { suppressed = SwWorker.IsFeatureSuppressed(feat); } catch { }
 
             if (!isFolderOrSystem)
             {

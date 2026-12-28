@@ -82,7 +82,7 @@ public sealed partial class SwWorker
             ray = RunRayCastThicknessAnalysis(doc, document, bodies, lower ?? maxWall!.Value / 2,
                 maxWall ?? lower!.Value * 3.5, "both", resolution);
         bool outside = ray?.MinThicknessMm < lower - 1e-9 || ray?.MaxThicknessMm > maxWall + 1e-9;
-        string wallStatus = outside ? (minWall.HasValue || ray?.MaxThicknessMm > maxWall ? "fail" : "warning")
+        string wallStatus = outside ? (minWall.HasValue || ray?.MaxThicknessMm > maxWall + 1e-9 ? "fail" : "warning")
             : ray?.MinThicknessMm == null || lower == null || (maxWall.HasValue && ray.MaxThicknessMm == null)
                 ? "unknown" : "pass";
         Add("wall_thickness", "打印壁厚", wallStatus,
@@ -93,10 +93,10 @@ public sealed partial class SwWorker
 
         int samples = 0, unmeasured = 0;
         var risky = new List<string>();
+        int faceSampleBudget = resolution == "high" ? 64 : resolution == "low" ? 16 : 32;
         foreach (var face in bodies.SelectMany(b => Items(b.GetFaces()).OfType<IFace2>()))
         {
-            var points = InspGeo.SampleFacePointsWithAreaWeights(face, face.GetArea()*1e6,
-                resolution == "high" ? 6 : resolution == "low" ? 2 : 3);
+            var points = InspGeo.SampleFacePointsWithAreaWeights(face, face.GetArea()*1e6, faceSampleBudget);
             bool risk = false;
             if (points.Count == 0) unmeasured++;
             foreach (var sample in points)
