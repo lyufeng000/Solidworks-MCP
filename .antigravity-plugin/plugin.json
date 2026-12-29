@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "solidworks",
   "displayName": "SOLIDWORKS CLI",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "使用本机 sw CLI 驱动 Windows SOLIDWORKS 完成零件建模、装配干涉检查、DFM 与工程仿真。",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

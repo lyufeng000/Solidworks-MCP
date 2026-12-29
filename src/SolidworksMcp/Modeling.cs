@@ -627,8 +627,8 @@ public sealed partial class SwWorker
         }).ToArray();
         // SW 2026 can reject a small rectangle at the current zoom. Never replay a
         // write on a populated sketch or after a partial native creation.
-        bool EmptySketch() => sm.ActiveSketch == sketch && sketch.GetSketchPointsCount2() == 0
-            && !Items(sketch.GetSketchSegments()).Any();
+        bool EmptySketch() => sketch.GetSketchPointsCount2() == 0 && !Items(sketch.GetSketchSegments()).Any()
+            && App.IsSame(sm.ActiveSketch, sketch) == (int)swObjectEquality.swObjectSame;
         var result = new List<object>();
         bool oldAddToDb = sm.AddToDB;
         bool suppressDisplay = parsed.Length > 1;
@@ -641,7 +641,8 @@ public sealed partial class SwWorker
         {
             foreach (var (kind, a, b, c, r) in parsed)
             {
-                bool canRetry = kind == "rectangle" && inferRelations && result.Count == 0 && EmptySketch();
+                bool firstRectangle = kind == "rectangle" && result.Count == 0 && EmptySketch();
+                bool retried = false;
                 object? value = kind switch
                 {
                     "point" => sm.CreatePoint(a[0], a[1], a[2]),
@@ -652,17 +653,20 @@ public sealed partial class SwWorker
                     "arc" => sm.CreateArc(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], (short)r),
                     _ => null
                 };
-                if (value == null && canRetry && EmptySketch())
+                if (value == null && firstRectangle && inferRelations && EmptySketch())
                 {
                     sm.AddToDB = true;
                     value = sm.CreateCornerRectangle(a[0], a[1], a[2], b[0], b[1], b[2]);
                     sm.AddToDB = false; // Restore inference for subsequent entities in this batch.
                     Need(value != null, "关闭自动推断后矩形仍创建失败，请读取草图后处理。");
-                    result.Add(new { kind, objects = Pack(value, document), retriedWithoutInference = true });
-                    continue;
+                    retried = true;
                 }
                 Need(value != null, $"第 {result.Count + 1} 个元素 {kind} 创建失败。之前成功的元素仍保留，请读取草图后处理。");
-                result.Add(new { kind, objects = Pack(value, document) });
+                bool corrected = kind == "rectangle" && CheckNewRectangle(App, sketch, value!, a, b, firstRectangle);
+                var entry = new Dictionary<string, object?> { ["kind"] = kind, ["objects"] = Pack(value, document) };
+                if (retried) entry["retriedWithoutInference"] = true;
+                if (corrected) entry["correctedEqualLength"] = true;
+                result.Add(entry);
             }
         }
         catch (Exception ex)

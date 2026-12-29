@@ -6,6 +6,8 @@
 
 成功时返回 `ok=true` 和 `data`。失败时返回 `ok=false` 和 `error`，并设置 MCP `isError=true`。按返回内容检查 `errorCode`、`type`、`hresult` 和 `recovery`。
 
+2.2.1 起，`sw_sketch_entities` 创建矩形后核对四边长度。仅在空草图首个矩形的两条相邻边出现意外等长关系且能独立修正对角点时，才会移除该关系、重新定位并复核四角。此时对应的 `entities[]` 条目返回 `correctedEqualLength=true`。请求正方形时保留等长关系。无法安全修正的尺寸偏差会报错，已创建的图元可能仍在草图中，请回读后再处理。
+
 ## 实验性功能
 
 `sw_capabilities` 和 `sw_coverage` 均返回 `data.experimental`。`evidenceCommit` 标明实机记录对应的源码提交。标记只改变功能说明，调用参数、许可要求、写入确认和错误保护保持原样。

@@ -17,7 +17,7 @@
 5. 设计要求完全定义时核对 `constrainedStatus=3`。`sw sketch fully-define` 只辅助补齐尺寸，仍需回读原点定位、实际边长和实体包围盒。严禁用全体 `sgFIXED` 掩盖欠约束。
 6. 用 `sw sketch end` 返回的**草图特征**句柄做拉伸/旋转，不把草图线段句柄当作轮廓特征。
 
-以原点为基准的矩形若出现意外等长关系，建图时可传 `--infer-relations false`。用 `ISketchLine.GetStartPoint2` 找到首角，核对坐标。显式添加该点与文档原点的 `sgCOINCIDENT` 关系，再补齐尺寸。
+精确绘制矩形时可传 `--infer-relations false`。2.2.1 开始回读四边长度。若 `correctedEqualLength=true`，表示已修正空草图首个矩形上误加的等长关系。已有几何时若边长不符，先核对新建实体与关联关系，不要盲目重试。用 `ISketchLine.GetStartPoint2` 找到首角，核对坐标。显式添加该点与文档原点的 `sgCOINCIDENT` 关系。用 `sw sketch dim-add` 分别标注水平边长、垂直边长、有孔时的孔径和孔心坐标，再核对尺寸读数与实体几何。仅约束原点后自动补齐尺寸仍可能改变边长。
 
 ## 3. `sw batch` 声明式批处理实战
 

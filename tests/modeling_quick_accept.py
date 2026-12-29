@@ -38,6 +38,10 @@ INTERF_TOL = 1e-5
 POS_TOL = 1e-6
 
 
+class QuickAcceptError(RuntimeError):
+    """Keep the failed command or assertion in the saved test report."""
+
+
 def parse_and_verify_png(path: pathlib.Path, expected_w: int, expected_h: int) -> dict[str, Any]:
     """纯标准库解码 8-bit RGB/RGBA PNG，校验文件头、尺寸及非纯色像素方差（拦截黑屏/白屏废图）。"""
     data = path.read_bytes()

@@ -28,8 +28,8 @@
 在源码根目录用 PowerShell 7 执行以下示例。它不会替换旧命令入口或全局 Skill。通过绝对路径调用新版本可避免 PATH 顺序造成混淆。
 
 ```powershell
-$app = Join-Path $env:LOCALAPPDATA 'SolidworksCli\2.2.0\app'
-$bin = Join-Path $env:LOCALAPPDATA 'SolidworksCli\2.2.0\commands'
+$app = Join-Path $env:LOCALAPPDATA 'SolidworksCli\2.2.1\app'
+$bin = Join-Path $env:LOCALAPPDATA 'SolidworksCli\2.2.1\commands'
 .\scripts\install-cli.ps1 -TargetYear 2026 -AppDir $app -BinDir $bin -SkipSkillSync -SkipPathUpdate
 & (Join-Path $bin 'sw.exe') doctor
 ```
