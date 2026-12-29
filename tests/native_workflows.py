@@ -544,6 +544,30 @@ def toolbox(c, folder, owned):
                 parts=[dict(config=v["configuration"], boxMm=v["boxMm"]) for v in (bolt, nut, washer, iso, hexbolt, din, bar, bearing, simple, detailed)])
 
 
+def same_reconstruction_source(before, after):
+    """Keep IDs, topology and feature history exact. Repeated mass-property
+    integrals can differ in their final binary digits after reactivation."""
+    if before.keys()!=after.keys() or any(before[k]!=after[k] for k in before if k!="solids"):
+        return False
+    def same_value(x,y):
+        return math.isfinite(x) and math.isfinite(y) and abs(x-y)<=max(1e-10,16*max(math.ulp(x),math.ulp(y)))
+    if len(before["solids"])!=len(after["solids"]):
+        return False
+    for a,b in zip(before["solids"],after["solids"]):
+        if a.keys()!=b.keys():
+            return False
+        for key in a:
+            if key in ("centerMm","boxMm"):
+                if len(a[key])!=len(b[key]) or not all(same_value(x,y) for x,y in zip(a[key],b[key])):
+                    return False
+            elif key in ("volumeMm3","areaMm2"):
+                if not same_value(a[key],b[key]):
+                    return False
+            elif a[key]!=b[key]:
+                return False
+    return True
+
+
 def featureworks(c, folder, owned):
     doc = plate(c, folder, owned, False, hole=True)
     before = c.tool("sw_featureworks", action="read", document=doc)
@@ -557,7 +581,8 @@ def featureworks(c, folder, owned):
     shutil.copyfile(source, local)
     path_call = c.tool("sw_featureworks", action="recognize", path=str(local), confirm=True, expect_error=True)
     assert path_call["errorCode"] == "FEATURE_NOT_IMPLEMENTED" and path_call["sideEffects"] is False
-    assert c.tool("sw_featureworks", document=doc) == before and source.read_bytes() == local.read_bytes()
+    assert same_reconstruction_source(before,c.tool("sw_featureworks",document=doc))
+    assert source.read_bytes()==local.read_bytes()
     assert [d["document"] for d in c.tool("sw_documents")] == [doc]
     c.tool("sw_featureworks",action="reconstruct",document=doc,expect_error=True)
     c.tool("sw_featureworks",action="reconstruct",document=doc,path=str(local),confirm=True,expect_error=True)
@@ -595,7 +620,8 @@ def featureworks(c, folder, owned):
         owned.remove(part)
         c.tool("sw_document_activate",document=doc)
         reconstructions.append(rebuilt)
-    assert c.tool("sw_featureworks",document=doc) == before and source.read_bytes() == local.read_bytes()
+    assert same_reconstruction_source(before,c.tool("sw_featureworks",document=doc))
+    assert source.read_bytes()==local.read_bytes()
     assert hashlib.sha256(exported.read_bytes()).hexdigest() == digest
     assert [d["document"] for d in c.tool("sw_documents")] == [doc]
     # The first non-front plane has the opposite normal to +Y. Offset
@@ -669,7 +695,7 @@ def featureworks(c, folder, owned):
         c.tool("sw_document_close",document=part,discardChanges=True)
         owned.remove(part)
         c.tool("sw_document_activate",document=stock)
-        assert c.tool("sw_featureworks",document=stock) == before_stock
+        assert same_reconstruction_source(before_stock,c.tool("sw_featureworks",document=stock))
         c.tool("sw_document_close",document=stock,discardChanges=True)
         owned.remove(stock)
     c.tool("sw_document_activate",document=doc)
