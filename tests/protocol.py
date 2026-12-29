@@ -1,6 +1,7 @@
 """不启动 SW 的 MCP 工具发现、元数据检索、分页和签名验收。"""
 import argparse
 import json
+import struct
 from pathlib import Path
 from mcp_client import Client
 
@@ -86,7 +87,7 @@ def main():
     c = Client(args.dll, args.output / "server.log", command=command)
     checks = []
     failure = None
-    expected_checks = 24
+    expected_checks = 25
     def check(name, value):
         checks.append({"name":name,"passed":bool(value)})
         if not value:
@@ -113,7 +114,6 @@ def main():
             "sw_plastics_study": ["prepare", "mesh", "run", "finish"],
             "sw_tolanalyst_study": ["solve"],
             "sw_dfmxpress": ["start", "run", "results", "close"],
-            "sw_scanto3d": ["surface"],
             "sw_featureworks": ["recognize"],
         }
         exp = cap["experimental"]
@@ -123,6 +123,9 @@ def main():
         partial = set(exp["pendingActions"]) | set(exp["pendingScenarios"]) | set(unsupported)
         assert not pending & partial and pending | partial <= tool_names
         assert len(pending) == len(exp["pendingTools"]) == 49 and len(partial) == 10
+        assert "reconstruct" in cap["actionSupport"]["sw_featureworks"]["implemented"]
+        assert "surface" in exp["pendingActions"]["sw_scanto3d"]
+        assert "surface" in cap["actionSupport"]["sw_scanto3d"]["implemented"]
         assert set(exp["pendingActions"]["sw_drawing"]) == {"auto_probe", "auto_generate"}
         assert c.request("tools/list", {})["tools"] == tools
         for name, tool in tools_by_name.items():
@@ -139,6 +142,42 @@ def main():
                 assert ret["errorCode"] == "FEATURE_NOT_IMPLEMENTED" and ret["sideEffects"] is False
                 assert ret["action"] == action and ret["tool"] == name
         check("未实现的动作不进入 SOLIDWORKS 会话", c.tool("sw_addins")["connected"] is False)
+        # A minimal test fixture verifies the file route with no SW connection.
+        # This is a parser check, never evidence that a solver actually ran.
+        model = args.output.resolve() / "fixture.sldprt"
+        study = model.with_suffix("") / "Sample"
+        study.mkdir(parents=True)
+        model.write_bytes(b"parser fixture")
+        query = dict(path=str(model), configuration="Sample")
+        def read_study(action="read", **opts):
+            return c.tool("sw_plastics_study", action=action, **query, **opts)
+        read_study(expect_error=True)
+        record = study / "Sample.sync"
+        def bind(path):
+            raw = str(path).encode("utf-16-le")
+            record.write_bytes(bytes(40)+struct.pack("<ii",6,len(raw))+raw)
+        bind(model.with_name("wrong.sldprt"))
+        read_study(expect_error=True)
+        bind(model)
+        read_study(document="invalid", expect_error=True)
+        read_study("load", expect_error=True)
+        for action in unsupported["sw_plastics_study"]:
+            blocked = read_study(action, confirm=True, expect_error=True)
+            assert blocked["errorCode"] == "FEATURE_NOT_IMPLEMENTED" and blocked["sideEffects"] is False
+        header = read_study()
+        assert header["bound"] and header["loaded"] is None and header["document"] is None
+        assert not read_study("results", stages="fp")["results"]["completed"]
+        for ext in ("FR3","PR3"):
+            (study / ("Sample."+ext)).write_bytes(b"test")
+        (study/"Sample.KD3").write_text("Filling stage results summary\nFilling stage has completed\n"
+            "Post-filling stage has completed\n### Solid FILL-PACK V2026 Analysis has Completed ###\n"
+            "Filling end time = 1.25\n", encoding="ascii")
+        (study/"Sample.WD3").write_text("Fatal error\n25204 : Total deformation = 12.3",encoding="ascii")
+        info = read_study("results", stages="fp")["results"]
+        assert info["completed"] and info["bound"] and not info["verifiedThisRun"] and not info["errors"]
+        assert info["metrics"]["fillTimeSec"] == 1.25 and info["metrics"]["totalDeformationMm"] is None
+        assert not read_study("results", stages="fpw")["results"]["completed"]
+        check("Plastics 文件读取校验路径绑定、阶段隔离及历史来源", c.tool("sw_addins")["connected"] is False)
         # Use an invalid handle without a connection. The policy must reject before any dispatch.
         for interface, member in (("ISldWorks", "JournalManager"), ("IJournalManager", "ClickDialogControl"),
                                   ("IModelView", "GetMouse"), ("IMouse", "MoveXYZ"),

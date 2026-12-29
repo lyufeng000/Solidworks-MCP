@@ -30,6 +30,8 @@ internal static class ExperimentalFeatures
         ["sw_inspection_project"] = ["add"],
         ["sw_motion_setup"] = ["create", "configure", "activate", "delete", "delete_feature"],
         ["sw_routing"] = ["extend"],
+        ["sw_scanto3d"] = ["surface"],
+        ["sw_featureworks"] = ["reconstruct"],
     };
 
     static readonly Dictionary<string, string> PendingScenarios = new()
@@ -43,7 +45,7 @@ internal static class ExperimentalFeatures
         pendingTools = PendingTools,
         pendingActions = PendingActions,
         pendingScenarios = PendingScenarios,
-        notImplementedActions = ActionSupport.Actions.ToDictionary(x => x.Key, x => x.Value.NotImplemented)
+        notImplementedActions = ActionSupport.Actions.Where(x => x.Value.NotImplemented.Length > 0).ToDictionary(x => x.Key, x => x.Value.NotImplemented)
     };
 
     internal static string Label(string name)
@@ -54,7 +56,7 @@ internal static class ExperimentalFeatures
             notes.Add(string.Join("/", actions) + " 待复验");
         if (PendingScenarios.TryGetValue(name, out var scenario))
             notes.Add(scenario + "待复验");
-        if (ActionSupport.Actions.TryGetValue(name, out var scope))
+        if (ActionSupport.Actions.TryGetValue(name, out var scope) && scope.NotImplemented.Length > 0)
             notes.Add(string.Join("/", scope.NotImplemented) + " 未实现");
         return notes.Count == 0 ? "" : "【实验性范围 · " + string.Join("，", notes) + "】";
     }

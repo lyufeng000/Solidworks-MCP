@@ -6,11 +6,20 @@ namespace SolidworksMcp;
 
 public sealed partial class SwTools
 {
-    [McpServerTool(Name = "sw_plastics_study"), Description("原厂 SOLIDWORKS Plastics。已保存零件用 load 加载插件，read 查看当前配置对应的算例、网格与材料，results 读取已有文件（stages=fp/fpw/cfpw）。检查 bound 和 completed，verifiedThisRun 始终为 false。prepare、mesh、run、finish 未实现，返回 FEATURE_NOT_IMPLEMENTED。独立工程估算请用 sw_plastics。")]
+    [McpServerTool(Name = "sw_plastics_study"), Description("原厂 SOLIDWORKS Plastics。已保存零件用 load 加载插件，read 查看当前配置对应的算例、网格与材料，results 读取已有文件（stages=fp/fpw/cfpw）。read/results 可用本地 .sldprt 绝对路径 path 和配置名 configuration 替代 document 离线读取，需 .sync 绑定，文件不会被修改。检查 bound 和 completed，verifiedThisRun 始终为 false。prepare、mesh、run、finish 未实现，返回 FEATURE_NOT_IMPLEMENTED。独立工程估算请用 sw_plastics。")]
     public Task<CallToolResult> PlasticsStudy(string document = "", string action = "read", string stages = "cfpw",
         string? gate = null, string? channel = null, string polymer = "ABS / Generic ABS", string mold = "Steel - P20",
-        bool reverse = false, string? inputSha256 = null, bool confirm = false, CancellationToken ct = default) =>
-        DoAction("sw_plastics_study", action, w => w.PlasticsStudy(document, action, stages), ct, quietEvents: action == "load");
+        bool reverse = false, string? inputSha256 = null, bool confirm = false, string? path = null,
+        string? configuration = null, CancellationToken ct = default)
+    {
+        if (path != null || configuration != null)
+        {
+            if (ActionSupport.Rejection("sw_plastics_study", action) is { } rejected)
+                return Reject(rejected, nameof(PlasticsStudy));
+            return Do(_ => SwWorker.PlasticsFileStudy(document, action, stages, path, configuration), ct, outsideComQueue: true);
+        }
+        return DoAction("sw_plastics_study", action, w => w.PlasticsStudy(document, action, stages), ct, quietEvents: action == "load");
+    }
 
     [McpServerTool(Name = "sw_plastics"), Description("SOLIDWORKS Plastics 注塑成型仿真与聚合物材料物性工具：支持探测本机安装/COM/求解器与加载项状态（action=probe）、检索并读取 Standard\\File.MAL / MB 材料库并精确将 CGS 单位换算为 SI 单位（action=materials），以及执行注塑填充/保压/冷却/翘曲全流程或单阶段分析（action=analyze/fill/pack/cool/warp）。使用 Cross-WLF / Hele-Shaw 等方法进行内置工程估算。无法核验原生材料、浇口和工艺参数时拒绝 requireAddIn=true，已有原厂结果请用 sw_plastics_study 读取。")]
     public Task<CallToolResult> Plastics(

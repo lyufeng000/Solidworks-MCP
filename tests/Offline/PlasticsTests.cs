@@ -43,6 +43,12 @@ static class PlasticsTests
             Check(!files.Results("cfpw",utc).VerifiedThisRun,"stale report rejected");
             Write("WD3","Warpage results summary\n### Solid WARP V2026 Analysis has Completed ###\nFatal error");
             Check(!files.Results("cfpw",utc).Completed,"failure overrides footer");
+            Check(files.Results("fp",null).Completed && !files.Results("fpw",null).Completed,
+                "a previous warp failure does not contaminate fill and pack");
+            Write("CD3","Fatal error");
+            Write("WD3","Warpage results summary\n### Solid WARP V2026 Analysis has Completed ###");
+            Check(files.Results("fpw",null).Completed && !files.Results("cfpw",null).Completed,
+                "a previous cooling failure affects only a request for cooling");
             Write("sync","wrong path");
             Check(!files.IsBound,"wrong model rejected");
         }

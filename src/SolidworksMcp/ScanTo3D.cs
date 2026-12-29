@@ -250,9 +250,16 @@ public sealed partial class SwWorker
     }
 
     public object ScanTo3D(string action, string? document, string? path, double mmPerUnit, int? region, int mesh, int offset, int limit,
-        string shape, string output, double[]? axis, int[]? facetIndices, double? toleranceMm, bool confirm)
+        string shape, string output, double[]? axis, int[]? facetIndices, double? toleranceMm, int? detail, bool confirm)
     {
-        Need(action is "file" or "load" or "import" or "read" or "export" or "mesh" or "fit", "不支持的 ScanTo3D 动作。");
+        Need(action is "file" or "load" or "import" or "read" or "export" or "mesh" or "fit" or "surface", "不支持的 ScanTo3D 动作。");
+        if (action == "surface")
+        {
+            Need((output is "report" or "surface") && detail == null && path == null && region == null && shape == "plane",
+                "surface 自动拟合双三次曲面，output=report/surface。请勿指定向导 detail、文件、region 或其他 shape。");
+            Need(toleranceMm == null || toleranceMm is > 0 && double.IsFinite(toleranceMm.Value), "toleranceMm 必须是有限正数。");
+            Need(output == "report" || confirm && toleranceMm.HasValue, "写入曲面需要 confirm=true 和 toleranceMm。");
+        }
         if (action == "file")
         {
             Need(!string.IsNullOrWhiteSpace(path) && document == null, "file 需要 path 且不能传 document。");
@@ -278,9 +285,10 @@ public sealed partial class SwWorker
         if (action == "export")
             return ExportScanMesh(model, document, path, confirm, revisionWarning);
         Need(offset >= 0 && limit is >= 1 and <= 1000, "offset >= 0，limit 为 1..1000。");
-        if (action == "fit" && output != "report")
+        if ((action is "fit" or "surface") && output != "report")
             Need(confirm && !model.IsOpenedReadOnly(), "写入几何需要可写零件与 confirm=true。");
         var data = ReadNativeMesh(model, mesh);
+        if (action == "surface") return ScanSurface(model, data.Subset(facetIndices), output, axis, toleranceMm);
         var summary = data.Inspect();
         if (action == "mesh")
         {

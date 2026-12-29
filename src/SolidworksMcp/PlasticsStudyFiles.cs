@@ -286,7 +286,11 @@ internal sealed class PlasticsStudyFiles
 
     internal SolveInfo Results(string stages, DateTime? submitted)
     {
-        string cool = Text("CD3"), pack = Text("KD3"), warp = Text("WD3"), bc = Text("BC3");
+        // Other stages can belong to an older, failed solve in the same folder.
+        // Never mix their warnings or metrics into the requested stage set.
+        string cool = stages.Contains('c') ? Text("CD3") : "";
+        string warp = stages.Contains('w') ? Text("WD3") : "";
+        string pack = Text("KD3"), bc = Text("BC3");
         bool Complete(string report, string module) => Match(report, @"###\s*Solid\s+"+module+@"\s+V\d+(?:\.\d+)*\s+Analysis has Completed\s+###").Success;
         var results = new List<ResultStage>();
         bool Fresh(string ext) => submitted.HasValue && File.GetLastWriteTimeUtc(BaseName+"."+ext) >= submitted.Value.AddMilliseconds(-50);

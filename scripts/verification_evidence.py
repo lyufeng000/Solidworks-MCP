@@ -12,9 +12,9 @@ from pathlib import Path
 ACTION_SCOPE = {
     'plastics': ('sw_plastics_study', {'load', 'read', 'results'}, {'prepare', 'mesh', 'run', 'finish'}),
     'tolerance': ('sw_tolanalyst_study', {'load', 'read'}, {'solve'}),
-    'featureworks': ('sw_featureworks', {'read'}, {'recognize'}),
+    'featureworks': ('sw_featureworks', {'read', 'reconstruct'}, {'recognize'}),
     'dfm': ('sw_dfmxpress', {'status', 'load'}, {'start', 'run', 'results', 'close'}),
-    'scanto3d': ('sw_scanto3d', {'load', 'file', 'import', 'read', 'mesh', 'fit', 'export'}, {'surface'}),
+    'scanto3d': ('sw_scanto3d', {'load', 'file', 'import', 'read', 'mesh', 'fit', 'export', 'surface'}, set()),
 }
 
 
@@ -35,6 +35,45 @@ def rejection_valid(call):
             response.get('action') == action)
 
 
+def finite_measurement(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def verified_extrusion(args, data):
+    if not isinstance(data, dict) or not all(isinstance(data.get(k), dict) for k in ('before', 'after')):
+        return False
+    original = data['before'].get('volumeMm3')
+    rebuilt = data['after'].get('volumeMm3')
+    overlap = data.get('overlapMm3')
+    delta = data.get('boxDeltaMm')
+    if not all(map(finite_measurement, (original, rebuilt, overlap, delta))):
+        return False
+    return (args.get('confirm') is True and data.get('engine') == 'brep_extrusion' and
+            data.get('nativeFeatureWorks') is False and data.get('verified') is True and
+            bool(data.get('document')) and data['document'] != args.get('document') and bool(data.get('features')) and
+            original > 0 and rebuilt > 0 and 0 < overlap <= min(original, rebuilt) and 0 <= delta <= 1e-5 and
+            abs(original + rebuilt - 2*overlap) <= max(1e-6, original*1e-7))
+
+
+def verified_scan_surface(args, data):
+    """A preview does not establish that a native sheet was created."""
+    if not isinstance(data, dict):
+        return False
+    finite = finite_measurement
+    tol = args.get('toleranceMm')
+    distance, area = data.get('maxNativeDistanceMm'), data.get('areaMm2')
+    fit = data.get('fit')
+    if not isinstance(fit, dict):
+        return False
+    bound = fit.get('meshErrorBoundMm')
+    return (args.get('confirm') is True and args.get('output') == 'surface' and
+            data.get('output') == 'surface' and data.get('engine') == 'scan_bicubic_bspline' and
+            data.get('verified') is True and data.get('rebuild') is True and data.get('error') == 0 and
+            bool(data.get('feature')) and type(data.get('samples')) is int and data['samples'] >= 16 and
+            finite(tol) and tol > 0 and finite(bound) and 0 <= bound <= tol and
+            finite(distance) and 0 <= distance <= tol and finite(area) and area > 0)
+
+
 def action_evidence(case, calls):
     tool, required, missing = ACTION_SCOPE[case]
     passed, refused = set(), set()
@@ -50,6 +89,14 @@ def action_evidence(case, calls):
             if args.get('confirm') is True:
                 refused.add(action)
         elif call.get('isError') is False and response.get('ok') is True:
+            if case == 'featureworks' and action == 'reconstruct':
+                if not verified_extrusion(args, response.get('data') or {}):
+                    return None
+            if case == 'scanto3d' and action == 'surface':
+                if args.get('output', 'report') == 'report':
+                    continue
+                if not verified_scan_surface(args, response.get('data') or {}):
+                    return None
             passed.add(action)
     if passed != required or refused != missing:
         return None

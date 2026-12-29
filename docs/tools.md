@@ -38,21 +38,28 @@ Document Manager 的持证文件读写与缩略图需要有效许可。Bridge �
 | `sw_inspection_project` | `add` |
 | `sw_motion_setup` | `create`、`configure`、`activate`、`delete`、`delete_feature`。本轮调用过 `create_or_configure`。 |
 | `sw_routing` | `extend` |
-| `sw_plastics_study` | `results` 读取已完成的原厂算例文件。本轮实机只验证了结果文件缺失时不会误报成功。 |
+| `sw_featureworks` | `reconstruct`，开发版独立重建等截面拉伸件 |
+| `sw_scanto3d` | `surface`，开发版拟合单片双三次曲面 |
+| `sw_plastics_study` | `results` 读取已完成的原厂算例文件。原基线仅覆盖结果文件缺失场景，开发版另有离线读取专项。 |
 
-`notImplementedActions` 列出下一节的 11 个实验性未实现动作。它们保持禁用。
+`notImplementedActions` 列出下一节的 10 个实验性未实现动作。它们保持禁用。
 
 ## 原生专项验收
 
-`sw_capabilities` 和 `sw_coverage` 返回的 `data.actionSupport` 列出下表中 5 个工具的支持范围。11 个未实现动作均在进入 COM 队列前返回 `errorCode=FEATURE_NOT_IMPLEMENTED` 和 `sideEffects=false`。原有参数用于兼容旧客户端。直接成功调用按工具名去重，不能据此推断每种动作均已实现。
+`sw_capabilities` 和 `sw_coverage` 返回的 `data.actionSupport` 列出下表中 5 个工具的支持范围。开发版的 10 个未实现动作均在进入 COM 队列前返回 `errorCode=FEATURE_NOT_IMPLEMENTED` 和 `sideEffects=false`。原有参数用于兼容旧客户端。直接成功调用按工具名去重，不能据此推断每种动作均已实现。
 
 | 工具 | 可用动作 | 未实现的动作 |
 |---|---|---|
 | `sw_plastics_study` | `load`、`read`、`results`，只读已有算例，不能证明其为本次求解 | `prepare`、`mesh`、`run`、`finish` |
 | `sw_tolanalyst_study` | `load`、`read`，读取组件与 DimXpert 特征 | `solve`，也无法枚举原厂研究 |
 | `sw_dfmxpress` | `status`、`load` | `start`、`run`、`results`、`close` |
-| `sw_featureworks` | `read`，读取实体、导入节点及特征 | `recognize` 自动识别 |
-| `sw_scanto3d` | `load`、`file`、`import`、`read`、`export`、`mesh`、`fit`，含 `fit` 的 `output=surface` | `action=surface` 自动曲面向导 |
+| `sw_featureworks` | `read` 读取现有特征，`reconstruct` 独立重建等截面拉伸件 | `recognize` 原厂自动识别 |
+| `sw_scanto3d` | `load`、`file`、`import`、`read`、`export`、`mesh`、`fit`、`surface` | 不支持原厂交互向导 |
+
+开发版提供两项基于几何数据的操作。正式版 2.1.0 没有这些能力。先用 `sw doc capabilities` 核对 `actionSupport`。
+
+- `sw_scanto3d` 的 `surface` 从活动零件读取三角网格。选区需为单片、无孔、法向一致的开口网格，投影边界为矩形，至少 16 个顶点且两个方向的采样足够，最多 100000 个三角面。可传投影法向 `axis` 和从 0 开始的 `facetIndices`，不使用向导参数 `detail`。默认 `output=report` 只返回 16 个控制点和误差。写入时传 `output=surface`、`confirm=true` 和正数 `toleranceMm`。拟合误差上界 `fit.meshErrorBoundMm` 按三角面内部插值偏差和顶点误差计算。原生面最近点距离 `maxNativeDistanceMm` 是抽样值。两者均须满足公差。新曲面位于当前零件中，请核对后保存。
+- `sw_featureworks` 的 `reconstruct` 要求 `confirm=true` 和活动零件 `document` 或本地 `.x_t` / `.x_b` 文件 `path`，二选一。入口仅接受沿 X、Y 或 Z 轴直拉伸的单实体，截面由直线、圆弧、整圆组成。外轮廓重建为拉伸凸台，内轮廓重建为贯穿切除，最多 1000 条截面边。返回 `engine=brep_extrusion`、`nativeFeatureWorks=false`，不恢复原设计尺寸、约束或历史。校验包括体积交集、表面积、包围盒和特征错误。成功后返回新零件的 `document`，源文件不变。盲孔、台阶、拔模和侧向开孔超出支持范围。
 
 验收汇总的 `actionCoverage` 分列成功动作和确认拒绝的动作。禁止借助操作界面补齐测试。独立估算使用 `sw_plastics`、`sw_tolanalyst`、`sw_dfm_check`，报告应说明计算依据。
 
@@ -90,8 +97,8 @@ pwsh -NoProfile -File scripts/verify.ps1 -NativeDrawingTemplate <模板> -Output
 | `sw_flow_project` | `sw sim flow-project` | 用模板创建或克隆 Flow 工程，调整网格、边界和计算域 |
 | `sw_routing` | `sw asm routing` | 管路、线束、连接点、导线自动布设和 PCF 导出 |
 | `sw_toolbox` | `sw asm toolbox` | Toolbox 标准与规格查询、独立配置、识别安装孔及自动配合 |
-| `sw_featureworks` | `sw feature recognize` | 读取零件实体与已有特征，FeatureWorks recognize 未实现 |
-| `sw_scanto3d` | `sw feature scan` | ScanTo3D 网格导入导出与规则拟合，surface 向导未实现 |
+| `sw_featureworks` | `sw feature recognize` | 读取实体，独立重建等截面拉伸件，原厂 recognize 未实现 |
+| `sw_scanto3d` | `sw feature scan` | ScanTo3D 网格导入导出、规则拟合与双三次曲面重建 |
 | `sw_motion_legacy` | `sw sim motion-legacy` | 读取旧版 Motion 运行对象、活动装配体和机构状态 |
 | `sw_tolanalyst_study` | `sw inspect tol-study` | 加载 TolAnalyst 并读取组件与 DimXpert 特征，solve 未实现 |
 | `sw_plastics_study` | `sw sim plastics-study` | 加载 Plastics 并读取已有算例，prepare/mesh/run/finish 未实现 |
@@ -369,7 +376,7 @@ CLI 的 `require` 属于 `sw batch` 单个步骤，放在 `args` 外。它能在
 ## Flow Simulation CFD 与 Plastics 注塑仿真工具
 
 - **Flow** 用 `sw_flow_project` 从模板创建或从现有工程克隆，用 `sw_flow_feature` 指定面、边界、网格和目标。`sw_flow_results` 从 FLD 获取测点、历史及规则采样。会话项目只用于内置估算。原生求解须选择已有工程，详见 [运行限制](compatibility.md)。
-- **Plastics** 支持安装探测、材料查询和工程估算。温度、压力、几何、时间分别使用 °C、MPa、mm、s。`sw_plastics` 的严格模式拒绝将估算当作原厂结果。`sw_plastics_study` 可加载插件并读取已有算例。
+- **Plastics** 支持安装探测、材料查询和工程估算。温度、压力、几何、时间分别使用 °C、MPa、mm、s。`sw_plastics` 的严格模式拒绝将估算当作原厂结果。`sw_plastics_study` 可加载插件并读取已有算例。开发版 `read` / `results` 也可仅传本地零件绝对路径 `path` 和 `configuration` 离线读取，不能同时传 `document`。读取前后核对 `.sync` 绑定，按 `fp`、`fpw` 或 `cfpw` 隔离各阶段的报告、错误与指标。历史结果的 `verifiedThisRun` 始终为 `false`。
 
 ## DFM 可制造性、脱模倒扣与对称性检查工具
 

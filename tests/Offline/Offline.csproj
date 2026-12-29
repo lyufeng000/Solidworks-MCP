@@ -14,6 +14,7 @@
     <Compile Include="../../src/SolidworksMcp/VisualProject.cs" />
     <Compile Include="../../src/SolidworksMcp/ScanMesh.cs" />
     <Compile Include="../../src/SolidworksMcp/ScanFit.cs" />
+    <Compile Include="../../src/SolidworksMcp/ScanPatch.cs" />
     <Compile Include="../../src/SolidworksMcp/ScanFiles.cs" />
     <Compile Include="../../src/SolidworksMcp/EngineeringMath.cs" />
     <Compile Include="../../src/SolidworksMcp/SafeXml.cs" />

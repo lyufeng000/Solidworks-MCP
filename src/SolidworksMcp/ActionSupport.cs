@@ -17,10 +17,10 @@ internal static class ActionSupport
                 "仅读取组件与 DimXpert 特征，不能枚举原厂研究。sw_tolanalyst 提供独立公差链计算。"),
             ["sw_dfmxpress"] = new(["status", "load"], ["start", "run", "results", "close"],
                 "仅探测和加载插件。sw_dfm_check 提供独立规则检查。"),
-            ["sw_featureworks"] = new(["read"], ["recognize"],
-                "仅支持读取已有实体、导入节点和特征。"),
-            ["sw_scanto3d"] = new(["load", "file", "import", "read", "export", "mesh", "fit"], ["surface"],
-                "fit 支持规则几何拟合，不执行曲面向导。")
+            ["sw_featureworks"] = new(["read", "reconstruct"], ["recognize"],
+                "read 读取现有特征，reconstruct 独立识别并重建轴向等截面拉伸件。没有执行 FeatureWorks 自动识别。"),
+            ["sw_scanto3d"] = new(["load", "file", "import", "read", "export", "mesh", "fit", "surface"], [],
+                "fit 拟合规则几何，surface 以 SOLIDWORKS 建模接口创建矩形单片双三次 B 样条曲面，不执行交互向导。")
         };
 
     internal static JsonObject? Rejection(string tool, string? action)

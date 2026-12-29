@@ -69,6 +69,7 @@ Inspection 优先使用正常启动且已加载 Inspection 的 SW 实例。自�
 ## SOLIDWORKS Plastics
 
 - `sw sim plastics-study` 的 `document` 必须指向已保存在本地的零件。`load` 加载插件，`read` 查看当前配置的网格、材料和工艺信息。
+- 开发版 `read` 和 `results` 也支持 `--path <零件绝对路径> --configuration <配置名>` 离线读取。不要同时传 `document`。此模式不启动 SOLIDWORKS，要求 `.sync` 绑定当前路径，不能替代求解。
 - `results` 只读已有文件。`stages` 可取 `fp`、`fpw` 或 `cfpw`。核对 `bound`、`completed` 和各阶段报告。无法证明历史文件对应当前模型版本，`verifiedThisRun` 始终为 `false`。
 - `prepare`、`mesh`、`run`、`finish` 未实现。不能创建水道、分配材料或提交原厂求解。
 - `sw sim plastics` 可检索材料、解析 PRC 和估算。报告须标明计算引擎。
@@ -85,8 +86,10 @@ Inspection 优先使用正常启动且已加载 Inspection 的 SW 实例。自�
 ## ScanTo3D 与 FeatureWorks
 
 - 用 `sw feature scan` 在空实例 `load`。`file` 检查 STL、三角面 OBJ 或 PLY，`mmPerUnit` 表示每单位的毫米数。多区域时用从 1 开始的 `region` 分别 `import`。导入只处理几何。对新文档用 `read` 核实网格数与 `IReveng` 向导可用性（`wizards`），`export` 需 `--path`（`.stl`/`.obj`/`.xyz`/`.wrl`/`.3ds`，拒绝覆盖）与 `--confirm true` 通过进程内接口读取网格后写文件。WRL 用米，其余格式用毫米，XYZ 只写点，3DS 最多支持 65535 个顶点和 65535 个面，`mesh` 从 1 指定网格，数据分页和三角面顶点索引从 0 开始。
-- `action=surface` 自动曲面向导未实现。用 `action=fit` 拟合平面、球面、柱面或锥面，可通过 `facetIndices` 限定范围。`output=surface` 或 `solid` 需要 `confirm=true` 和 `toleranceMm`。核对最大拟合误差和生成几何。
-- `sw feature recognize` 仅支持 `action=read`，读取已有实体、导入节点和特征。`action=recognize` 未实现。
+- 用 `action=fit` 拟合平面、球面、柱面或锥面，可通过 `facetIndices` 限定范围。`output=surface` 或 `solid` 需要 `confirm=true` 和 `toleranceMm`。核对最大拟合误差和生成几何。
+- 开发版先用 `sw doc capabilities` 确认以下动作已列入 `implemented`。2.1.0 正式版缺少这两项能力。
+- `sw feature scan --action surface --document <句柄>` 对无孔、无折叠且投影为矩形的网格生成双三次 B 样条拟合报告。可给 `axis` 指定投影法向，或用 `facetIndices` 选面。至少 16 个顶点，最多 100000 个三角面。检查 `fit.meshErrorBoundMm` 后，经授权再传 `--output surface --tolerance-mm <正数> --confirm true`。核对 `verified`、`maxNativeDistanceMm` 和面积。写入当前文档，不启动向导，不传 `detail`。
+- `sw feature recognize --action read` 读取现有实体、导入节点和特征。`--action reconstruct --confirm true` 通过实体几何重建 X/Y/Z 等截面直拉伸与贯穿切除，使用 `--document <活动零件句柄>` 或 `--path <本地 Parasolid 文件>`。限单实体，轮廓仅含直线、圆和圆弧。检查 `verified`、`differenceMm3` 和 `boxDeltaMm`。结果位于新零件，使用返回的 `document` 另存。该方法不恢复原设计历史。原厂 FeatureWorks 的 `action=recognize` 仍未实现。
 
 ## Visualize 与运动
 

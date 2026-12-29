@@ -43,11 +43,13 @@
 |---|---|
 | 实验性 · 待复验 | 功能仍可调用。本轮缺少直接成功记录，使用前请先在样件上核对结果。 |
 | 部分实验性 | 标记只覆盖[具体动作或场景](docs/tools.md#实验性功能)。例如工程图的自动出图待复验，常规视图与标注保持原有用法。 |
-| 实验性 · 未实现 | 11 个动作暂不可用。调用会在操作文档前返回 `FEATURE_NOT_IMPLEMENTED`，不会转为界面操作。 |
+| 实验性 · 未实现 | 正式版 2.1.0 有 11 个动作暂不可用，当前开发版有 10 个。调用会在操作文档前返回 `FEATURE_NOT_IMPLEMENTED`，不会转为界面操作。 |
 
 最后一次 SOLIDWORKS 2026 SP5.2 实机回归在提交 `ace106e` 上暂停。协议检查和 13 个原生专项通过，42 个工具至少有一次直接成功调用。另 49 个工具列为待复验。这个数字只反映该轮覆盖范围，同一工具的其他动作可能仍在实验中。**2.1.0 尚未完成全量实机验收。** 详见[验证记录](docs/verification.md)。
 
-Plastics 的算例准备、网格、运行与收尾，TolAnalyst 的原厂求解，DFMXpress 的启动、运行、取结果与关闭，FeatureWorks 的自动识别，以及 ScanTo3D 的自动曲面向导均未实现。已有资料读取、独立估算和规则几何拟合保留各自的适用范围。
+**开发版新增三项实验性能力，2.1.0 发行包不含这些改动。** `sw feature scan --action surface` 从三角网格拟合矩形双三次 B 样条曲面，默认只返回误差报告。`sw feature recognize --action reconstruct` 从单实体或 Parasolid 文件重建可编辑的拉伸与贯穿切除，返回新的未保存零件。两者使用 SOLIDWORKS 建模接口，均不调用交互向导。`sw sim plastics-study` 支持按零件路径和配置名离线读取已有原厂算例。[输入约束和验收指标](docs/tools.md#原生专项验收)适用于当前源码。
+
+开发版仍禁用 Plastics 的算例准备、网格、运行与收尾，TolAnalyst 的原厂求解，DFMXpress 的启动、运行、取结果与关闭，以及 FeatureWorks 原厂自动识别。
 
 使用 `sw doc capabilities` 查看 `data.experimental`，用 `data.actionSupport` 核对支持的动作。MCP 客户端可调用 `sw_capabilities` 或查看 `tools/list` 的说明。
 
@@ -349,8 +351,8 @@ sw select api-search --library camworks --query "ICWApp5 GetVersion"
 | `sketch` | `sw sketch dim-set` | `sw_dimension_set` | **实验性 · 待复验** 修改已有驱动尺寸数值并触发重建（`mm` / `deg`） |
 | `sketch` | `sw sketch fully-define` | `sw_sketch_fully_define` | 自动补齐欠约束草图尺寸与可选几何关系 |
 | `sketch` | `sw sketch end` | `sw_sketch_end` | 退出草图编辑并返回草图特征句柄（`feature.ref`） |
-| `feature` | `sw feature recognize` | `sw_featureworks` | **部分实验性** 读取零件实体与已有特征，FeatureWorks recognize 未实现 |
-| `feature` | `sw feature scan` | `sw_scanto3d` | **部分实验性** ScanTo3D 网格导入导出与规则拟合，surface 向导未实现 |
+| `feature` | `sw feature recognize` | `sw_featureworks` | **部分实验性** 读取特征，独立重建等截面拉伸件，原厂 recognize 未实现 |
+| `feature` | `sw feature scan` | `sw_scanto3d` | **部分实验性** ScanTo3D 网格导入导出、规则拟合与双三次曲面重建 |
 | `feature` | `sw feature list` | `sw_features` | **实验性 · 待复验** 读回特征树、子特征、驱动尺寸（含 `localName`）与重建错误 |
 | `feature` | `sw feature plane` | `sw_reference_plane` | **实验性 · 待复验** 相对基准面或平面面创建带偏置距离的参考基准面（`mm`） |
 | `feature` | `sw feature extrude` | `sw_extrude` | 创建拉伸凸台或拉伸切除（`mm`） |
@@ -411,7 +413,7 @@ sw select api-search --library camworks --query "ICWApp5 GetVersion"
 | `sim` | `sw sim flow-results` | `sw_flow_results` | **实验性 · 待复验** 读取 FLD 场量与目标历史、核对判据，提取测点和规则网格 |
 | `sim` | `sw sim flow-project` | `sw_flow_project` | **实验性 · 待复验** 用模板创建或克隆 Flow 工程，调整网格、边界和计算域 |
 | `sim` | `sw sim motion-legacy` | `sw_motion_legacy` | 读取旧版 Motion 运行对象、活动装配体和机构状态 |
-| `sim` | `sw sim plastics-study` | `sw_plastics_study` | **部分实验性** 加载 Plastics 并读取已有算例，prepare/mesh/run/finish 未实现 |
+| `sim` | `sw sim plastics-study` | `sw_plastics_study` | **部分实验性** 按文档或离线路径读取 Plastics 算例，prepare/mesh/run/finish 未实现 |
 | `sim` | `sw sim fea` | `sw_simulation` | **实验性 · 待复验** 读取 Simulation 算例列表、网格统计、材料、约束/载荷、云图与句柄 |
 | `sim` | `sw sim fea-setup` | `sw_simulation_setup` | **实验性 · 待复验** 创建/激活/删除静力、模态、屈曲、热算例并配置材料与边界 |
 | `sim` | `sw sim fea-run` | `sw_simulation_run` | **实验性 · 待复验** 划分网格（`solid`/`shell`/`beam`/`mixed`）并执行 FEA 求解 |

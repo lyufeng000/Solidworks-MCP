@@ -59,7 +59,7 @@ internal sealed record ScanFit(string Shape, ScanPoint OriginMm, ScanPoint Axis,
 
     // Accumulate normal equations only after centering and scaling coordinates.
     // Reject near-singular point sets instead of inventing a missing dimension.
-    sealed class Equations(int size)
+    internal sealed class Equations(int size)
     {
         readonly double[,] a = new double[size,size+1];
         internal void Add(ReadOnlySpan<double> row, double rhs)

@@ -121,7 +121,19 @@ def main():
                 calls.append(call('sw_drawing', 'auto_probe'))
             if suite.startswith('native-') and suite[7:] in ACTION_SCOPE:
                 tool, allowed, denied = ACTION_SCOPE[suite[7:]]
-                calls.extend(call(tool, op) for op in sorted(allowed))
+                for op in sorted(allowed):
+                    entry = call(tool, op)
+                    if tool == 'sw_featureworks' and op == 'reconstruct':
+                        entry['arguments'].update(confirm=True, document='input')
+                        entry['response']['data'].update(engine='brep_extrusion', verified=True, document='output',
+                            nativeFeatureWorks=False, features=['synthetic'], before=dict(volumeMm3=12),
+                            after=dict(volumeMm3=12), overlapMm3=12, boxDeltaMm=0)
+                    if tool == 'sw_scanto3d' and op == 'surface':
+                        entry['arguments'].update(confirm=True, output='surface', toleranceMm=.02)
+                        entry['response']['data'].update(output='surface', verified=True, rebuild=True, error=0,
+                            feature='synthetic', engine='scan_bicubic_bspline', samples=96, areaMm2=1200,
+                            maxNativeDistanceMm=.001, fit=dict(meshErrorBoundMm=.01))
+                    calls.append(entry)
                 calls.extend(dict(tool=tool, isError=True, arguments=dict(action=op, confirm=True),
                                   response=dict(ok=False, errorCode='FEATURE_NOT_IMPLEMENTED',
                                                 sideEffects=False, tool=tool, action=op)) for op in sorted(denied))
@@ -211,6 +223,22 @@ def main():
         fake = read(raw)
         fake["calls"][-1]["response"]["sideEffects"] = True
         reject({raw: fake})
+        raw = 'native-featureworks/result.json'
+        fake = read(raw)
+        rebuild = next(row for row in fake['calls'] if row['arguments'].get('action') == 'reconstruct')
+        rebuild['response']['data']['overlapMm3'] = 10
+        reject({raw: fake})
+        print("PASS unequal reconstructed geometry rejected")
+        raw = 'native-scanto3d/result.json'
+        for preview in (True, False):
+            fake = read(raw)
+            surface = next(row for row in fake['calls'] if row['arguments'].get('action') == 'surface')
+            if preview:
+                surface['arguments']['output'] = 'report'
+            else:
+                surface['response']['data']['fit']['meshErrorBoundMm'] = .5
+            reject({raw: fake})
+        print("PASS preview-only or out-of-tolerance scan surfaces rejected")
         print("PASS missing rejections, unintended actions and side effects rejected")
         smoke = read('smoke/result.json')
         reject({'smoke/result.json': dict(smoke, calls=smoke["calls"] + [call("sw_tolanalyst_study", " SOLVE ")])})

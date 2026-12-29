@@ -545,7 +545,77 @@ def featureworks(c, folder, owned):
     assert path_call["errorCode"] == "FEATURE_NOT_IMPLEMENTED" and path_call["sideEffects"] is False
     assert c.tool("sw_featureworks", document=doc) == before and source.read_bytes() == local.read_bytes()
     assert [d["document"] for d in c.tool("sw_documents")] == [doc]
-    return dict(read=before, notImplemented=denied)
+    c.tool("sw_featureworks",action="reconstruct",document=doc,expect_error=True)
+    c.tool("sw_featureworks",action="reconstruct",document=doc,path=str(local),confirm=True,expect_error=True)
+    c.tool("sw_featureworks",action="reconstruct",path=str(local),confirm=True,expect_error=True)
+    assert [d["document"] for d in c.tool("sw_documents")] == [doc]
+    exported = folder/"ImportedStock.x_b"
+    c.tool("sw_document_save",document=doc,path=str(exported))
+    digest = hashlib.sha256(exported.read_bytes()).hexdigest()
+    reconstructions = []
+    for args in (dict(document=doc),dict(path=str(exported))):
+        rebuilt = c.tool("sw_featureworks",action="reconstruct",confirm=True,**args)
+        part = rebuilt["document"]
+        owned.append(part)
+        assert part != doc and rebuilt["verified"] and not rebuilt["saved"]
+        assert rebuilt["engine"] == "brep_extrusion" and rebuilt["nativeFeatureWorks"] is False
+        assert rebuilt["axis"] == "z" and math.isclose(rebuilt["depthMm"],20,abs_tol=1e-6)
+        assert rebuilt["throughProfiles"] == 1 and len(rebuilt["features"]) == 2
+        assert math.isclose(rebuilt["overlapMm3"],expected,rel_tol=1e-7)
+        assert abs(rebuilt["differenceMm3"]) < 1e-4 and rebuilt["boxDeltaMm"] < 1e-5
+        check = c.tool("sw_featureworks",document=part)
+        assert not check["imported"] and check["solids"][0]["faces"] == 7
+        assert all(f["code"] == 0 for f in check["features"])
+        assert math.isclose(check["solids"][0]["volumeMm3"],expected,rel_tol=1e-7)
+        if "path" in args:
+            saved = folder/"Rebuilt.SLDPRT"
+            c.tool("sw_document_save",document=part,path=str(saved))
+            c.tool("sw_document_close",document=part,discardChanges=False)
+            owned.remove(part)
+            part = c.tool("sw_document_open",path=str(saved),readOnly=False)["document"]["document"]
+            owned.append(part)
+            reopened = c.tool("sw_featureworks",document=part)
+            assert len(reopened["features"]) == 2 and not reopened["imported"]
+            assert math.isclose(reopened["solids"][0]["volumeMm3"],expected,rel_tol=1e-7)
+        c.tool("sw_document_close",document=part,discardChanges=True)
+        owned.remove(part)
+        c.tool("sw_document_activate",document=doc)
+        reconstructions.append(rebuilt)
+    assert c.tool("sw_featureworks",document=doc) == before and source.read_bytes() == local.read_bytes()
+    assert hashlib.sha256(exported.read_bytes()).hexdigest() == digest
+    assert [d["document"] for d in c.tool("sw_documents")] == [doc]
+    # The first non-front plane has the opposite normal to +Y. Offset
+    # and reverse extrusion both matter when matching the original coordinates.
+    for plane, axis, shapes, area in (
+        (1,"y",[dict(kind="circle",center=[2,4],radiusMm=12),
+                dict(kind="circle",center=[2,4],radiusMm=5)],math.pi*(144-25)),
+        (2,"x",[dict(kind="line",start=[0,-5],end=[20,-5]),
+                dict(kind="arc",center=[20,0],start=[20,-5],end=[20,5]),
+                dict(kind="line",start=[20,5],end=[0,5]),
+                dict(kind="arc",center=[0,0],start=[0,5],end=[0,-5])],200+25*math.pi)):
+        stock = c.tool("sw_document_new",kind="part")["document"]
+        owned.append(stock)
+        planes = [f["handle"] for f in c.tool("sw_features",document=stock) if f["type"] == "RefPlane"]
+        support = c.tool("sw_reference_plane",document=stock,reference=planes[plane],
+                         offsetMm=13,reverse=plane==1)["feature"]["ref"]
+        c.tool("sw_sketch_begin",document=stock,support=support)
+        c.tool("sw_sketch_entities",document=stock,entities=shapes,inferRelations=False)
+        sketch = c.tool("sw_sketch_end",document=stock)["feature"]["ref"]
+        original = c.tool("sw_extrude",document=stock,sketch=sketch,depthMm=7,reverse=plane==1)
+        assert math.isclose(original["validation"]["volumeMm3"],7*area,rel_tol=1e-7)
+        rebuilt = c.tool("sw_featureworks",action="reconstruct",document=stock,confirm=True)
+        part = rebuilt["document"]
+        owned.append(part)
+        assert rebuilt["axis"] == axis and rebuilt["verified"] and rebuilt["boxDeltaMm"] < 1e-5
+        assert math.isclose(rebuilt["overlapMm3"],7*area,rel_tol=1e-7)
+        assert rebuilt["throughProfiles"] == len(rebuilt["features"])-1 == (1 if plane==1 else 0)
+        reconstructions.append(rebuilt)
+        for temp in (part,stock):
+            c.tool("sw_document_close",document=temp,discardChanges=True)
+            owned.remove(temp)
+    c.tool("sw_document_activate",document=doc)
+    assert [d["document"] for d in c.tool("sw_documents")] == [doc]
+    return dict(read=before,notImplemented=denied,reconstructions=reconstructions)
 
 
 def scan_ball(path, n=48, m=24):
@@ -631,7 +701,7 @@ def scanto3d(c, folder, owned):
     assert mesh["summary"]["closedOriented"] and math.dist(mesh["verticesMm"][0],[12,18,40]) < .001
     run("mesh",doc,mesh=0,expect_error=True)
     run("fit",doc,shape="sphere",output="solid",confirm=True,toleranceMm=1e-10,expect_error=True)
-    denied = unavailable(c, "sw_scanto3d", doc, ["surface"])
+    run("surface",doc,confirm=True,output="surface",toleranceMm=.02,expect_error=True)
     assert run("mesh", doc, limit=3) == mesh
     exports = {}
     for ext in ("stl", "obj", "xyz", "wrl", "3ds"):
@@ -682,6 +752,51 @@ def scanto3d(c, folder, owned):
     assert run("mesh",doc,offset=1,limit=2)["facets"] == mesh["facets"][1:3]
     close(doc)
 
+    # A saddle is neither a plane nor a surface of revolution. Reconstruct it
+    # from triangle data only, then independently check area and persistence.
+    freeform = folder/"saddle.obj"
+    nx, ny = 20, 16
+    vertices, triangles = [], []
+    for j in range(ny+1):
+        for i in range(nx+1):
+            x, y = (i-nx/2)*2, (j-ny/2)*2
+            vertices.append((x+3, y-2, 8+x*y/100))
+            if i < nx and j < ny:
+                a = j*(nx+1)+i+1
+                triangles.extend([(a,a+1,a+nx+1), (a+1,a+nx+2,a+nx+1)])
+    freeform.write_text("".join("v %.12g %.12g %.12g\n" % p for p in vertices) +
+                        "".join("f %d %d %d\n" % f for f in triangles),encoding="ascii")
+    doc, data = load(freeform)
+    native = run("mesh", doc, limit=3)
+    def nodes():
+        return [(f["name"], f["type"]) for f in c.tool("sw_features",document=doc)]
+    original_nodes = nodes()
+    preview = run("surface", doc)
+    assert preview["engine"] == "scan_bicubic_bspline" and preview["output"] == "report"
+    fit = preview["fit"]
+    assert len(fit["controlsMm"]) == 16 and fit["maxVertexErrorMm"] < 1e-4
+    assert .009 < fit["meshErrorBoundMm"] < .011, fit
+    for bad in (dict(toleranceMm=.02), dict(confirm=True), dict(confirm=True,toleranceMm=.0001),
+                dict(confirm=True,toleranceMm=.02,detail=3), dict(confirm=True,toleranceMm=.02,axis=[0,1,0])):
+        run("surface",doc,output="surface",expect_error=True,**bad)
+    assert run("mesh",doc,limit=3) == native and nodes() == original_nodes
+    saddle = run("surface",doc,output="surface",confirm=True,toleranceMm=.02,axis=[0,0,1])
+    assert saddle["verified"] and saddle["rebuild"] and not saddle["error"] and not saddle["saved"]
+    assert saddle["maxNativeDistanceMm"] < .001 and saddle["samples"] == 96
+    # Midpoint integration of sqrt(1+|grad z|²), lengths in millimetres.
+    area = sum(math.sqrt(1+((i*.1-19.95)**2+(j*.1-15.95)**2)/10000)
+               for i in range(400) for j in range(320))*.01
+    assert math.isclose(saddle["areaMm2"],area,rel_tol=2e-6), (saddle,area)
+    assert math.dist(saddle["boxMm"],[-17,-18,4.8,23,14,11.2]) < .002
+    save = folder/"saddle.SLDPRT"
+    c.tool("sw_document_save",document=doc,path=str(save))
+    close(doc)
+    doc = c.tool("sw_document_open",path=str(save),readOnly=False)["document"]["document"]
+    owned.append(doc)
+    assert run("mesh",doc,limit=3)["summary"] == native["summary"]
+    assert saddle["feature"] in {name for name, _ in nodes()}
+    close(doc)
+
     fitted = {}
     for shape, expected in (("plane",None),("cone",math.pi*20*(64+32+16)/3),
                             ("cylinder",math.pi*64*20),("sphere",math.pi*4000/3)):
@@ -706,7 +821,7 @@ def scanto3d(c, folder, owned):
         c.tool("sw_document_save",document=doc,path=str(folder/(shape+".SLDPRT")))
         if shape != "sphere":
             close(doc)
-    return dict(regions=regions,mesh=mesh,exported=exports,notImplemented=denied,fitted=fitted)
+    return dict(regions=regions,mesh=mesh,exported=exports,surface=saddle,fitted=fitted)
 
 
 def legacy_motion(c, folder, owned):

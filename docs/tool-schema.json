@@ -3135,7 +3135,7 @@
     },
     {
       "name": "sw_plastics_study",
-      "description": "【实验性范围 · results 读取已完成的原厂算例文件待复验，prepare/mesh/run/finish 未实现】原厂 SOLIDWORKS Plastics。已保存零件用 load 加载插件，read 查看当前配置对应的算例、网格与材料，results 读取已有文件（stages=fp/fpw/cfpw）。检查 bound 和 completed，verifiedThisRun 始终为 false。prepare、mesh、run、finish 未实现，返回 FEATURE_NOT_IMPLEMENTED。独立工程估算请用 sw_plastics。",
+      "description": "【实验性范围 · results 读取已完成的原厂算例文件待复验，prepare/mesh/run/finish 未实现】原厂 SOLIDWORKS Plastics。已保存零件用 load 加载插件，read 查看当前配置对应的算例、网格与材料，results 读取已有文件（stages=fp/fpw/cfpw）。read/results 可用本地 .sldprt 绝对路径 path 和配置名 configuration 替代 document 离线读取，需 .sync 绑定，文件不会被修改。检查 bound 和 completed，verifiedThisRun 始终为 false。prepare、mesh、run、finish 未实现，返回 FEATURE_NOT_IMPLEMENTED。独立工程估算请用 sw_plastics。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3187,6 +3187,20 @@
           "confirm": {
             "type": "boolean",
             "default": false
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "configuration": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       }
@@ -3901,7 +3915,7 @@
     },
     {
       "name": "sw_featureworks",
-      "description": "【实验性范围 · recognize 未实现】read 读取零件 document 的实体指标、导入节点和已有特征。recognize 自动识别未实现，返回 FEATURE_NOT_IMPLEMENTED。不能把读取已有特征当作识别成功。",
+      "description": "【实验性范围 · reconstruct 待复验，recognize 未实现】read 读取零件 document 的实体指标、导入节点和已有特征。reconstruct 以 SOLIDWORKS B-Rep 独立识别 X/Y/Z 等截面直拉伸和通孔（直线、圆弧、圆），document 或本地 Parasolid path 二选一，需 confirm=true。在新零件生成可编辑特征并核验交集、面积和尺寸，不保存。原厂 FeatureWorks 的 recognize 自动识别未实现，返回 FEATURE_NOT_IMPLEMENTED。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3932,14 +3946,11 @@
             "default": 120
           }
         }
-      },
-      "annotations": {
-        "readOnlyHint": true
       }
     },
     {
       "name": "sw_scanto3d",
-      "description": "【实验性范围 · surface 未实现】SOLIDWORKS 2026 ScanTo3D。空实例 load。file 检查 STL、三角面 PLY 或 OBJ，region 从 1 开始。import 读网格并创建零件，mmPerUnit 默认 1。活动零件用 read 读网格数与插件状态，mesh 读点和三角面（mesh 从 1、offset 和索引从 0）。export 通过进程内接口读取网格，写入新文件（STL/OBJ/XYZ/WRL/3DS，WRL 用米，其余用毫米，XYZ 仅点集）。surface 自动曲面向导未实现，返回 FEATURE_NOT_IMPLEMENTED。fit 用网格或 facetIndices 拟合 plane/sphere/cylinder/cone，可给 axis。output=report 只分析，surface 或 solid 需给 toleranceMm，生成规则曲面或实体。导入、导出及写入需 confirm=true。",
+      "description": "【实验性范围 · surface 待复验】SOLIDWORKS 2026 ScanTo3D。空实例 load。file 检查 STL、三角面 PLY 或 OBJ，region 从 1 开始。import 读网格并创建零件，mmPerUnit 默认 1。活动零件用 read 读网格数与插件状态，mesh 读点和三角面（mesh 从 1、offset 和索引从 0）。export 通过进程内接口读取网格，写入新文件（STL/OBJ/XYZ/WRL/3DS，WRL 用米，其余用毫米，XYZ 仅点集）。surface 在矩形投影的单片开口网格上自动拟合双三次 B 样条曲面（可指定 axis 投影法向及 facetIndices，16 个以上顶点，最多 100000 面，不调用向导，不传 detail）。默认 output=report，写入需 output=surface、confirm=true 和正数 toleranceMm，误差上界须在公差内。fit 用网格或 facetIndices 拟合 plane/sphere/cylinder/cone，可给 axis。output=report 只分析，surface 或 solid 需给 toleranceMm，生成规则曲面或实体。导入、导出及写入需 confirm=true。",
       "inputSchema": {
         "type": "object",
         "properties": {

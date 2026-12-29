@@ -30,8 +30,9 @@ public sealed partial class SwWorker
             return new { name = f.Name, type = f.GetTypeName2(), kind = f.GetTypeName(), code, warning };
         }).ToArray();
 
-    internal object FeatureWorks(string action, string? document, string? path)
+    internal object FeatureWorks(string action, string? document, string? path, bool confirm)
     {
+        if (action == "reconstruct") return ReconstructExtrusion(document,path,confirm);
         Need(action == "read" && document != null && path == null, "read 需要 document。");
         var part = Document(document!, false);
         Need(part is IPartDoc, "需要零件文档。");

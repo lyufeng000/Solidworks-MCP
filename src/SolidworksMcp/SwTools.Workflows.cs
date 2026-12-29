@@ -30,18 +30,18 @@ public sealed partial class SwTools
         string mountMode = "fastener", string? shaft = null, CancellationToken ct = default) => Do(w => w.Toolbox(action, new(standard, query, offset, limit, item, size,
             lengthMm, display, choices, path, document, part, component, hole, seat, confirm, mountMode, shaft)), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_featureworks", ReadOnly = true), Description("read 读取零件 document 的实体指标、导入节点和已有特征。recognize 自动识别未实现，返回 FEATURE_NOT_IMPLEMENTED。不能把读取已有特征当作识别成功。")]
+    [McpServerTool(Name = "sw_featureworks"), Description("read 读取零件 document 的实体指标、导入节点和已有特征。reconstruct 以 SOLIDWORKS B-Rep 独立识别 X/Y/Z 等截面直拉伸和通孔（直线、圆弧、圆），document 或本地 Parasolid path 二选一，需 confirm=true。在新零件生成可编辑特征并核验交集、面积和尺寸，不保存。原厂 FeatureWorks 的 recognize 自动识别未实现，返回 FEATURE_NOT_IMPLEMENTED。")]
     public Task<CallToolResult> FeatureWorks(string action = "read", string? document = null, string? path = null,
         bool confirm = false, int timeoutSeconds = 120, CancellationToken ct = default) =>
-        DoAction("sw_featureworks", action, w => w.FeatureWorks(action, document, path), ct, quietEvents: false);
+        DoAction("sw_featureworks", action, w => w.FeatureWorks(action, document, path, confirm), ct, quietEvents: action == "reconstruct");
 
-    [McpServerTool(Name = "sw_scanto3d"), Description("SOLIDWORKS 2026 ScanTo3D。空实例 load。file 检查 STL、三角面 PLY 或 OBJ，region 从 1 开始。import 读网格并创建零件，mmPerUnit 默认 1。活动零件用 read 读网格数与插件状态，mesh 读点和三角面（mesh 从 1、offset 和索引从 0）。export 通过进程内接口读取网格，写入新文件（STL/OBJ/XYZ/WRL/3DS，WRL 用米，其余用毫米，XYZ 仅点集）。surface 自动曲面向导未实现，返回 FEATURE_NOT_IMPLEMENTED。fit 用网格或 facetIndices 拟合 plane/sphere/cylinder/cone，可给 axis。output=report 只分析，surface 或 solid 需给 toleranceMm，生成规则曲面或实体。导入、导出及写入需 confirm=true。")]
+    [McpServerTool(Name = "sw_scanto3d"), Description("SOLIDWORKS 2026 ScanTo3D。空实例 load。file 检查 STL、三角面 PLY 或 OBJ，region 从 1 开始。import 读网格并创建零件，mmPerUnit 默认 1。活动零件用 read 读网格数与插件状态，mesh 读点和三角面（mesh 从 1、offset 和索引从 0）。export 通过进程内接口读取网格，写入新文件（STL/OBJ/XYZ/WRL/3DS，WRL 用米，其余用毫米，XYZ 仅点集）。surface 在矩形投影的单片开口网格上自动拟合双三次 B 样条曲面（可指定 axis 投影法向及 facetIndices，16 个以上顶点，最多 100000 面，不调用向导，不传 detail）。默认 output=report，写入需 output=surface、confirm=true 和正数 toleranceMm，误差上界须在公差内。fit 用网格或 facetIndices 拟合 plane/sphere/cylinder/cone，可给 axis。output=report 只分析，surface 或 solid 需给 toleranceMm，生成规则曲面或实体。导入、导出及写入需 confirm=true。")]
     public Task<CallToolResult> ScanTo3D(string action = "read", string? document = null, string? path = null,
         double mmPerUnit = 1, int? region = null, int mesh = 1, int offset = 0, int limit = 50, string shape = "plane",
         string output = "report", double[]? axis = null, int[]? facetIndices = null, double? toleranceMm = null,
         int? detail = null, bool confirm = false, CancellationToken ct = default) =>
         DoAction("sw_scanto3d", action, w => w.ScanTo3D(action,document,path,mmPerUnit,region,mesh,offset,limit,shape,output,axis,facetIndices,toleranceMm,
-            confirm), ct, quietEvents: action is "load" or "import" or "export" or "fit");
+            detail,confirm), ct, quietEvents: action is "load" or "import" or "export" or "fit" || action == "surface" && output == "surface");
 
     [McpServerTool(Name = "sw_motion_legacy"), Description("旧版 Motion 自动化诊断。需单实例 SOLIDWORKS 2026 和活动装配体。read 查运行对象表，load 可先加载 cmotionsw.dll。临时进程内组件校验所属宿主和模型并读取 IDDM 机构状态、元素数、曲线数与可用的仿真帧。独立于现代 Motion Study，结果不混用。")]
     public Task<CallToolResult> LegacyMotion(string document, string action = "read", CancellationToken ct = default) =>
