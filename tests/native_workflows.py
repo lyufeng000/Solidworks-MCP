@@ -271,6 +271,16 @@ def cam(c, folder, owned):
         raise
 
 
+def unavailable(c, tool, doc, actions, **kwargs):
+    denied = []
+    for action in actions:
+        response = c.tool(tool, action=action, document=doc, confirm=True, expect_error=True, **kwargs)
+        assert response["errorCode"] == "FEATURE_NOT_IMPLEMENTED" and response["sideEffects"] is False, response
+        assert response["tool"] == tool and response["action"] == action and "未实现" in response["error"]
+        denied.append(action)
+    return denied
+
+
 def tolerance(c, folder, owned):
     source = Path(os.environ["PUBLIC"]) / "Documents/SOLIDWORKS/SOLIDWORKS 2026/samples/tutorial/tolanalyst/introduction"
     working = folder / "gear"
@@ -284,7 +294,7 @@ def tolerance(c, folder, owned):
 
     assert study("load")["loaded"]
     before = study()
-    assert not before["studies"] and before["components"]
+    assert before["studyEnumerationImplemented"] is False and before["components"] and before["loaded"]
     assert all(Path(item["path"]).is_relative_to(working) for item in before["components"])
     sequence = ["housing-1", "round cover plate-1", "worm gear shaft-1", "round cover plate-2"]
     constraints = [
@@ -297,26 +307,12 @@ def tolerance(c, folder, owned):
     ]
     params = dict(fromFeature="Boss2@worm gear shaft-1", toFeature="Simple Hole1@round cover plate-2",
                   axis="x", sequence=sequence, constraints=constraints)
-    study("solve", **params, expect_error=True)
-    params["confirm"] = True
-    study("solve", **{**params, "sequence": list(reversed(sequence))}, expect_error=True)
-    result = study("solve", **params)
-    assert [item["pair"] for item in result["constraints"]] == constraints and not result["saved"]
-    values = result["results"]
-    for key, expected in dict(nominalMm=1.8, minMm=-1.35, maxMm=5, rssMinMm=.951, rssMaxMm=2.63).items():
-        assert math.isclose(values[key], expected, abs_tol=.001), (key, values[key])
-    for mode in ("minContributors", "maxContributors"):
-        entries = values[mode]
-        assert entries and entries[0]["references"] and 99 < sum(e["percent"] for e in entries) < 101
-    assert study()["studies"] == [result["study"]]
-    c.tool("sw_document_save", document=doc, path="", overwrite=True)
-    c.tool("sw_document_close", document=doc, discardChanges=False)
-    owned.remove(doc)
-    doc = c.tool("sw_document_open", path=str(path), readOnly=False)["document"]["document"]
-    owned.append(doc)
-    result["reopened"] = study()["studies"]
-    assert result["reopened"] == [result["study"]]
-    return result
+    features = {f["feature"] for item in before["components"] for f in item["features"] if f["faces"] > 0}
+    assert {params["fromFeature"], params["toFeature"]} <= features
+    assert {name for pair in constraints for name in pair} <= features
+    denied = unavailable(c, "sw_tolanalyst_study", doc, ["solve"], **params)
+    assert study() == before
+    return dict(components=before["components"], featureCount=len(features), notImplemented=denied)
 
 
 def routing(c, folder, owned):
@@ -535,58 +531,21 @@ def toolbox(c, folder, owned):
 
 
 def featureworks(c, folder, owned):
-    def recognize(**kw):
-        try:
-            return c.tool("sw_featureworks", action="recognize", confirm=True, **kw)
-        except BaseException:
-            if not c.tool("sw_session_status")["potentiallyBlocked"]:
-                for d in c.tool("sw_documents"):
-                    if d["createdBySession"] and not d["path"] and d["document"] not in owned:
-                        owned.append(d["document"])
-            raise
-
-    def roundtrip(state, name, faces, expected):
-        doc = state["document"]
-        owned.append(doc)
-        assert state["verified"] and state["rebuild"] and not state["residual"], state
-        assert state["before"]["faces"] == state["after"]["faces"] == faces
-        assert state["maxDeviationMm"] < .001 and state["metricsMatch"]
-        assert math.isclose(state["after"]["volumeMm3"], expected, rel_tol=2e-7)
-        target = folder / name
-        c.tool("sw_document_save", document=doc, path=str(target))
-        c.tool("sw_document_close", document=doc, discardChanges=False)
-        owned.remove(doc)
-        doc = c.tool("sw_document_open", path=str(target), readOnly=False)["document"]["document"]
-        owned.append(doc)
-        back = c.tool("sw_featureworks", document=doc)
-        assert not back["imported"] and len(back["solids"]) == 1
-        assert len(back["features"]) == state["count"] and not any(f["code"] for f in back["features"])
-        assert math.isclose(back["solids"][0]["volumeMm3"], expected, rel_tol=2e-7)
-        if name == "Block-FW.SLDPRT":
-            c.tool("sw_document_close", document=doc, discardChanges=True)
-            owned.remove(doc)
-        return back
-
-    original = plate(c, folder, owned, False, hole=True)
-    before = c.tool("sw_featureworks", document=original)
-    c.tool("sw_featureworks", action="recognize", document=original, expect_error=True)
-    c.tool("sw_featureworks", action="recognize", confirm=True, path=str(folder/"Plate.SLDPRT"), expect_error=True)
-    simple = recognize(document=original)
-    assert simple["document"] != original
-    block = roundtrip(simple, "Block-FW.SLDPRT", 7, (6000 - 36*math.pi)*20)
-    assert block["features"][0]["type"] == "Extrusion"
-    assert c.tool("sw_featureworks", document=original) == before
-    c.tool("sw_document_close", document=original, discardChanges=True)
-    owned.remove(original)
+    doc = plate(c, folder, owned, False, hole=True)
+    before = c.tool("sw_featureworks", action="read", document=doc)
+    expected = (6000 - 36 * math.pi) * 20
+    assert not before["imported"] and len(before["solids"]) == 1
+    assert before["solids"][0]["faces"] == 7 and before["features"]
+    assert math.isclose(before["solids"][0]["volumeMm3"], expected, rel_tol=2e-7)
+    denied = unavailable(c, "sw_featureworks", doc, ["recognize"])
     source = Path(os.environ["PUBLIC"]) / "Documents/SOLIDWORKS/SOLIDWORKS 2026/samples/tutorial/featureworks/housing.x_b"
     local = folder / source.name
     shutil.copyfile(source, local)
-    case = recognize(path=str(local))
-    housing = roundtrip(case, "Housing-FW.SLDPRT", 86, 283735.876427)
-    assert local.read_bytes() == source.read_bytes() and case["count"] >= 10
-    assert {"HoleWzd", "Extrusion", "Revolution", "Fillet"} <= {f["type"] for f in housing["features"]}
-    assert [d["document"] for d in c.tool("sw_documents")] == owned and len(owned) == 1
-    return dict(simple=simple, block=block, complex=case, housing=housing)
+    path_call = c.tool("sw_featureworks", action="recognize", path=str(local), confirm=True, expect_error=True)
+    assert path_call["errorCode"] == "FEATURE_NOT_IMPLEMENTED" and path_call["sideEffects"] is False
+    assert c.tool("sw_featureworks", document=doc) == before and source.read_bytes() == local.read_bytes()
+    assert [d["document"] for d in c.tool("sw_documents")] == [doc]
+    return dict(read=before, notImplemented=denied)
 
 
 def scan_ball(path, n=48, m=24):
@@ -672,9 +631,48 @@ def scanto3d(c, folder, owned):
     assert mesh["summary"]["closedOriented"] and math.dist(mesh["verticesMm"][0],[12,18,40]) < .001
     run("mesh",doc,mesh=0,expect_error=True)
     run("fit",doc,shape="sphere",output="solid",confirm=True,toleranceMm=1e-10,expect_error=True)
-    run("surface",doc,expect_error=True)
-    rebuilt = run("surface",doc,confirm=True)
-    assert rebuilt["verified"] and abs(rebuilt["volumeDeltaPercent"]) < 1 and rebuilt["solid"]["faces"] > 10
+    denied = unavailable(c, "sw_scanto3d", doc, ["surface"])
+    assert run("mesh", doc, limit=3) == mesh
+    exports = {}
+    for ext in ("stl", "obj", "xyz", "wrl", "3ds"):
+        exported = folder / f"sphere-export.{ext}"
+        info = run("export", doc, path=str(exported), confirm=True)
+        assert info["engine"] == "scanto3d_mesh" and info["bytes"] == exported.stat().st_size > 0
+        raw = exported.read_bytes()
+        assert info["sha256"] == hashlib.sha256(raw).hexdigest() and info["vertices"] == size[0]
+        assert info["facets"] == (0 if ext == "xyz" else size[1])
+        if ext in ("stl", "obj"):
+            report = run("file", path=str(exported))["input"]
+            assert report["facets"] == size[1] and report["closedOriented"]
+            assert math.isclose(report["areaMm2"], mesh["summary"]["areaMm2"], rel_tol=1e-5)
+        elif ext == "xyz":
+            rows = raw.splitlines()
+            assert len(rows) == size[0] and math.dist(list(map(float, rows[0].split())), [12, 18, 40]) < .001
+        elif ext == "wrl":
+            points, indices = raw.decode("ascii").split("coordIndex [")
+            assert points.startswith("#VRML V2.0 utf8") and indices.count(" -1") == size[1]
+            assert math.dist(list(map(float, points.splitlines()[2].split())), [.012, .018, .04]) < 1e-6
+        else:
+            # Independently walk the 3DS chunks. Check lengths, vertex values and first face.
+            offset = 0
+            for tag in (0x4d4d, 2, 0x3d3d, 0x4000, 0x4100, 0x4110, 0x4120):
+                code, length = struct.unpack_from("<HI", raw, offset)
+                assert code == tag and 6 <= length <= len(raw) - offset
+                if tag in (0x4d4d, 0x3d3d, 0x4000, 0x4100, 0x4120):
+                    assert offset + length == len(raw)
+                if tag == 0x4110:
+                    assert struct.unpack_from("<H", raw, offset+6)[0] == size[0]
+                    assert math.dist(struct.unpack_from("<3f", raw, offset+8), [12, 18, 40]) < .001
+                if tag == 0x4120:
+                    assert struct.unpack_from("<H", raw, offset+6)[0] == size[1]
+                    assert list(struct.unpack_from("<3H", raw, offset+8)) == mesh["facets"][0]
+                offset += length if tag in (2, 0x4110, 0x4120) else 6
+                if tag == 0x4000:
+                    offset = raw.index(bytes([0]), offset) + 1
+            assert offset == len(raw)
+        run("export", doc, path=str(exported), confirm=True, expect_error=True)
+        assert info["sha256"] == hashlib.sha256(exported.read_bytes()).hexdigest()
+        exports[ext] = info
     path = folder/"Native.SLDPRT"
     c.tool("sw_document_save", document=doc, path=str(path))
     close(doc)
@@ -708,7 +706,7 @@ def scanto3d(c, folder, owned):
         c.tool("sw_document_save",document=doc,path=str(folder/(shape+".SLDPRT")))
         if shape != "sphere":
             close(doc)
-    return dict(regions=regions,mesh=mesh,reconstructed=rebuilt,fitted=fitted)
+    return dict(regions=regions,mesh=mesh,exported=exports,notImplemented=denied,fitted=fitted)
 
 
 def legacy_motion(c, folder, owned):
@@ -819,87 +817,38 @@ def plastics(c,folder,owned):
     assert study("load")["loaded"]
     # Loading SimpoeWorks can attach its own attributes and dirty a saved document.
     c.tool("sw_document_save",document=doc,path="",overwrite=True)
-    assert not study("read")["hasOutput"]
-    study("prepare",gate=gate,channel=channel,expect_error=True)
-    study("prepare",gate=gate,channel=gate,confirm=True,expect_error=True)
-    prepared = study("prepare",gate=gate,channel=channel,confirm=True)
-    assert not c.tool("sw_session_status")["potentiallyBlocked"]
-    assert prepared["cooling"]["coolant"]=="Water"
-    materials = [(d["step"],d["title"]) for d in prepared["dialogs"]
-                 if d.get("verified") and d.get("handle") and d["step"]!="simulation"]
-    assert materials == [("polymer","聚合物"),("water","冷却剂"),("steel","模具")], materials
-    timing = {v["step"]:v["elapsedMs"] for v in prepared["transitions"]}
-    next_step = {"polymer":"gate","water":"mold","steel":"inlet"}
-    for dialog in prepared["dialogs"]:
-        step_name = dialog["step"]
-        if step_name in next_step:
-            assert timing[step_name] <= dialog["waitStartMs"] <= dialog["readyMs"] <= dialog["restoredMs"] <= timing[next_step[step_name]], dialog
-    assert not study("results")["results"]["verifiedThisRun"]
-    grid = study("mesh",confirm=True)
-    assert min(grid["mesh"][n] for n in ("nodes","elements","mold","channels"))>0
-    assert "Generic ABS" in grid["inputs"]["polymer"]
-    digest = grid["inputSha256"]
-    study("run",inputSha256="0"*64,confirm=True,expect_error=True)
-    assert not study("read")["hasOutput"]
-    sent = study("run",inputSha256=digest,confirm=True)
-    assert not sent["completed"] and sent["stages"]=="cfpw"
-    deadline=time.monotonic()+900
-    while time.monotonic()<deadline:
-        time.sleep(3)
-        result=study("results")["results"]
-        assert not result["errors"], result
-        if result["verifiedThisRun"]:
-            break
-    else:
-        raise AssertionError(result)
-    assert [s["name"] for s in result["stages"]]==["cool","fill","pack","warp"]
-    assert result["bound"] and result["completed"] and result["boundary"]["gate"]
-    assert result["boundary"]["coolantInputs"]==1
-    assert all(s["fresh"] and s["bytes"]==Path(s["fieldFile"]).stat().st_size>0 for s in result["stages"])
-    assert all(math.isfinite(x) and x>0 for x in result["metrics"].values()), result["metrics"]
-    closed=study("finish",confirm=True)
-    assert closed["nativeResults"]
-    for result_name in ("冷却结果", "充填结果", "保压结果", "扭曲结果"):
-        assert any(result_name in text for text in closed["labels"]), closed["labels"]
-    study("run",inputSha256=digest,confirm=True,expect_error=True)
-    c.tool("sw_document_save",document=doc,path="",overwrite=True)
-    return dict(prepared=prepared,grid=grid,sent=sent,finished=closed)
+    before = study("read")
+    assert before["loaded"] and not before["hasOutput"] and not before["mesh"]
+    assert not before["bound"]
+    def inventory():
+        return {p.relative_to(folder): (p.stat().st_size, p.stat().st_mtime_ns)
+                for p in folder.rglob("*") if p.is_file() and p.name != "server.log"}
+    files = inventory()
+    denied = unavailable(c, "sw_plastics_study", doc, ["prepare", "mesh", "run", "finish"],
+                         gate=gate, channel=channel)
+    assert inventory() == files and study("read") == before
+    results = {}
+    for plan in ("fp", "fpw", "cfpw"):
+        result = study("results", stages=plan)
+        assert result["source"] == "existingFiles" and result["stages"] == plan
+        data = result["results"]
+        assert not data["completed"] and not data["verifiedThisRun"] and not data["bound"]
+        assert len(data["stages"]) == len(plan) and all(not r["completed"] for r in data["stages"])
+        results[plan] = data
+    study("results", stages="invalid", expect_error=True)
+    return dict(read=before, results=results, notImplemented=denied)
 
 
 def dfm(c, folder, owned):
     doc = plate(c, folder, owned, False, hole=True)
-    assert c.tool("sw_dfmxpress", action="load")["callback"]
-    opts = dict(document=doc, action="run", confirm=True)
-    c.tool("sw_dfmxpress", document=doc, action="run", expect_error=True)
-    c.tool("sw_dfmxpress", **opts, process="invalid", expect_error=True)
-    modes = {}
-    for mode in ("milling","turning","injection","milling"):
-        report = c.tool("sw_dfmxpress", **opts, process=mode)
-        assert report["analysisVerified"] and report["engine"] == "DFMXpress"
-        assert report["process"] == mode and report["total"] > 0
-        assert len(report["rules"]) == report["failed"] + report["passed"] == report["total"]
-        assert report["failed"] == sum(not r["passed"] for r in report["rules"])
-        if mode in modes:
-            assert report["rules"] == modes[mode]["rules"]
-        modes[mode] = report
-        visible = c.tool("sw_dfmxpress", document=doc, action="results")
-        assert visible["rules"] == report["rules"] and not visible["analysisVerified"]
-    assert modes["turning"]["total"] > modes["milling"]["total"] > modes["injection"]["total"]
-    assert any(not r["passed"] and r["instances"] for r in modes["injection"]["rules"])
-    assert c.tool("sw_dfmxpress", document=doc, action="close", confirm=True)["closed"]
-    c.tool("sw_document_save", document=doc, path="", overwrite=True)
-    source = Path(os.environ["PUBLIC"]) / "Documents/SOLIDWORKS/SOLIDWORKS 2026/samples/tutorial/sheetmetal/formtools/cover.sldprt"
-    target = folder / "Cover.SLDPRT"
-    shutil.copyfile(source, target)
-    sheet = c.tool("sw_document_open", path=str(target), readOnly=False)["document"]["document"]
-    owned.append(sheet)
-    report = c.tool("sw_dfmxpress", document=sheet, action="run", process="sheet-metal", confirm=True)
-    assert report["analysisVerified"] and report["process"] == "sheet-metal" and report["total"] > 0
-    assert report["total"] == report["passed"] + report["failed"] == len(report["rules"])
-    assert c.tool("sw_dfmxpress", document=sheet, action="results")["rules"] == report["rules"]
-    assert c.tool("sw_dfmxpress", document=sheet, action="close", confirm=True)["closed"]
-    modes["sheet-metal"] = report
-    return modes
+    initial = c.tool("sw_dfmxpress", action="status")
+    assert initial["installed"] and not initial["analysisVerified"]
+    denied = unavailable(c, "sw_dfmxpress", doc, ["start", "run", "results", "close"])
+    assert c.tool("sw_dfmxpress", action="status") == initial
+    loaded = c.tool("sw_dfmxpress", action="load")
+    assert loaded["callback"] and not loaded["analysisVerified"]
+    assert c.tool("sw_dfmxpress", action="status")["callback"]
+    return dict(status=initial, loaded=loaded, notImplemented=denied)
 
 
 def visual_view(c, doc):

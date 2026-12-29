@@ -7,7 +7,7 @@
 | 阶段 | 1.2.0 验收凭据 | 范围与说明 |
 |---|---|---|
 | 离线构建与静态检查 | `build-manifest.json` 与构建日志 | 重新构建服务端、三份桥接 DLL 和启动器，执行离线、协议、合成发布验收与静态审计。 |
-| SW 2026 完整实机回归 | `summary.json` 和 `release-audit.json` | 在独占桌面使用新结果目录。两项 CLI 检查使用候选启动器与独立管道。完整入口和判定方式见[准入说明](production-readiness.md)。 |
+| SW 2026 完整实机回归 | `summary.json` 和 `release-audit.json` | 用独立 SOLIDWORKS 实例和新结果目录。按动作记录成功与未实现状态，拒绝未实现动作只证明保护生效。两项 CLI 检查使用候选启动器与独立管道。完整入口和判定方式见[准入说明](production-readiness.md)。 |
 
 ---
 

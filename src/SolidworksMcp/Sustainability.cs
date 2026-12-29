@@ -605,17 +605,6 @@ public sealed partial class SwWorker
         string? matId,
         List<string> trace)
     {
-        SustainabilityUtil.EnsureNonInteractiveRegistryPrefs(swYear);
-        int swPid = 0;
-        try { swPid = App.GetProcessID(); } catch { }
-        SustainabilityUtil.DismissSustainabilitySplash(swPid);
-
-        if (!App.Visible)
-        {
-            App.Visible = true;
-            trace.Add("App.Visible=true");
-        }
-
         if (!Same(doc, App.ActiveDoc))
         {
             Activate(documentId);
@@ -626,7 +615,6 @@ public sealed partial class SwWorker
         var (sustain, envImpact) = TryResolveLiveSustainability(doc, swgApp);
         if (sustain != null && envImpact != null)
         {
-            SustainabilityUtil.DismissSustainabilitySplash(swPid);
             trace.Add("DirectReady");
             return (sustain, envImpact, swgApp);
         }
@@ -643,7 +631,6 @@ public sealed partial class SwWorker
             int loadErr = LoadOptionalAddIn(ResolveSustainabilityClsid(swMajor), greenDll);
             trace.Add($"LoadAddIn(swGreenU)={loadErr}");
             SustainabilityUtil.PumpMessages(100);
-            SustainabilityUtil.DismissSustainabilitySplash(swPid);
             swgApp = GetSwgAppObject(swMajor);
         }
         else
@@ -654,33 +641,12 @@ public sealed partial class SwWorker
         (sustain, envImpact) = TryResolveLiveSustainability(doc, swgApp);
         if (sustain != null && envImpact != null)
         {
-            SustainabilityUtil.DismissSustainabilitySplash(swPid);
             trace.Add("ReadyAfterLoadAddIn");
             return (sustain, envImpact, swgApp);
         }
 
         if (swgApp != null)
         {
-            object? uiState = SustainabilityUtil.InvokeCom(swgApp, "ShowXpressUIUpdate");
-            trace.Add($"ShowXpressUIUpdate={uiState ?? "null"}");
-
-            if (SustainabilityUtil.TryInvokeCom(swgApp, "ShowXpressUI", out string? showErr))
-                trace.Add("ShowXpressUI=ok");
-            else
-                trace.Add($"ShowXpressUI=err({showErr})");
-
-            SustainabilityUtil.PumpMessages(150);
-            int dismissed = SustainabilityUtil.DismissSustainabilitySplash(swPid);
-            if (dismissed > 0) trace.Add($"DismissedSplash={dismissed}");
-            SustainabilityUtil.PumpMessages(120);
-            (sustain, envImpact) = TryResolveLiveSustainability(doc, swgApp);
-            if (sustain != null && envImpact != null)
-            {
-                SustainabilityUtil.DismissSustainabilitySplash(swPid);
-                trace.Add("ReadyAfterShowXpressUI");
-                return (sustain, envImpact, swgApp);
-            }
-
             string gbmPath = Path.Combine(swDir, "gabiswengine.gbm");
             if (File.Exists(gbmPath))
             {
@@ -705,15 +671,9 @@ public sealed partial class SwWorker
             }
             catch { }
 
-            SustainabilityUtil.TryInvokeCom(swgApp, "ShowXpressUI", out _);
-            SustainabilityUtil.PumpMessages(150);
-            SustainabilityUtil.DismissSustainabilitySplash(swPid);
-            SustainabilityUtil.PumpMessages(150);
-
             (sustain, envImpact) = TryResolveLiveSustainability(doc, swgApp);
             if (sustain != null && envImpact != null)
             {
-                SustainabilityUtil.DismissSustainabilitySplash(swPid);
                 trace.Add("ReadyAfterGabiAndReactivate");
                 return (sustain, envImpact, swgApp);
             }
@@ -993,77 +953,6 @@ internal static partial class SustainabilityUtil
         swgAppClsid = p.SwgAppClsid,
         gabiComRegistered = p.GabiComRegistered
     };
-
-    internal static void EnsureNonInteractiveRegistryPrefs(int swYear)
-    {
-        try
-        {
-            using var key = Registry.CurrentUser.CreateSubKey($@"Software\SolidWorks\SOLIDWORKS {swYear}\Sustainability", writable: true);
-            if (key != null)
-            {
-                if (key.GetValue("LCAMethod") == null)
-                    key.SetValue("LCAMethod", 0, RegistryValueKind.DWord);
-                key.SetValue("ShowSplash", 0, RegistryValueKind.DWord);
-                key.SetValue("Survey Done", 1, RegistryValueKind.DWord);
-                key.SetValue("Survey DoneSP", 1, RegistryValueKind.DWord);
-            }
-        }
-        catch { }
-    }
-
-    internal static int DismissSustainabilitySplash(int swPid)
-    {
-        if (swPid <= 0) return 0;
-        int closed = 0;
-        try
-        {
-            EnumWindows((hwnd, _) =>
-            {
-                if (!IsWindowVisible(hwnd)) return true;
-                GetWindowThreadProcessId(hwnd, out uint pid);
-                if (pid != (uint)swPid) return true;
-
-                var clsBuf = new StringBuilder(64);
-                GetClassName(hwnd, clsBuf, clsBuf.Capacity);
-                string className = clsBuf.ToString();
-                if (!string.Equals(className, "#32770", StringComparison.Ordinal)) return true;
-
-                var titleBuf = new StringBuilder(128);
-                GetWindowText(hwnd, titleBuf, titleBuf.Capacity);
-                string title = titleBuf.ToString().Trim();
-
-                var childControls = new List<DialogChildControl>();
-                EnumChildWindows(hwnd, (childHwnd, _) =>
-                {
-                    var childCls = new StringBuilder(64);
-                    GetClassName(childHwnd, childCls, childCls.Capacity);
-                    var childTxt = new StringBuilder(512);
-                    GetWindowText(childHwnd, childTxt, childTxt.Capacity);
-                    childControls.Add(new DialogChildControl(childCls.ToString(), childTxt.ToString()));
-                    return true;
-                }, 0);
-
-                if (SustainabilitySplashMatcher.IsSplashDialog(className, title, childControls))
-                {
-                    PostMessage(hwnd, 0x0111, 1, 0);
-                    PostMessage(hwnd, 0x0010, 0, 0);
-                    closed++;
-                }
-                return true;
-            }, 0);
-        }
-        catch { }
-        return closed;
-    }
-
-    delegate bool EnumWindowsProc(nint hwnd, nint lParam);
-    [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, nint lParam);
-    [DllImport("user32.dll")] static extern bool EnumChildWindows(nint hwndParent, EnumWindowsProc lpEnumFunc, nint lParam);
-    [DllImport("user32.dll")] static extern bool IsWindowVisible(nint hWnd);
-    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint hWnd, out uint lpdwProcessId);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(nint hWnd, StringBuilder lpClassName, int nMaxCount);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(nint hWnd, StringBuilder lpString, int nMaxCount);
-    [DllImport("user32.dll")] static extern bool PostMessage(nint hWnd, uint msg, nint wParam, nint lParam);
 
     internal static void PumpMessages(int totalMs)
     {

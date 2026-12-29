@@ -10,15 +10,6 @@ public sealed partial class SwWorker
 {
     const string ScanId = "{FA413F01-8AFF-4C14-9784-3E6A8CA9A4ED}";
 
-    static readonly Dictionary<string, string> ScanExportMethods = new(StringComparer.OrdinalIgnoreCase)
-    {
-        [".stl"] = "SaveAsSTL",
-        [".obj"] = "SaveAsOBJ",
-        [".xyz"] = "SaveAsXYZ",
-        [".wrl"] = "SaveAsWRL",
-        [".3ds"] = "SaveAs3DS"
-    };
-
     object ScanPlugin(bool load)
     {
         var plugin = App.GetAddInObject(ScanId);
@@ -53,12 +44,12 @@ public sealed partial class SwWorker
         };
     }
 
-    object ExportScanMesh(IModelDoc2 model, object plugin, string? document, string? path, bool confirm, string? revisionWarning)
+    object ExportScanMesh(IModelDoc2 model, string? document, string? path, bool confirm, string? revisionWarning)
     {
         Need(confirm && !string.IsNullOrWhiteSpace(path), "export 需要 path 与 confirm=true。");
         string targetPath = Absolute(path!);
         string ext = Path.GetExtension(targetPath).ToLowerInvariant();
-        Need(ScanExportMethods.TryGetValue(ext, out string? methodName),
+        Need(ext is ".stl" or ".obj" or ".xyz" or ".wrl" or ".3ds",
             "ScanTo3D export 仅支持 .stl/.obj/.xyz/.wrl/.3ds 文件扩展名。");
         Need(!File.Exists(targetPath) && !Directory.Exists(targetPath),
             "目标文件已存在，ScanTo3D export 拒绝覆盖已有文件。");
@@ -69,10 +60,23 @@ public sealed partial class SwWorker
         var meshes = MeshCounts(model);
         Need(meshes.Length > 0, "当前零件不含可导出的 ScanTo3D 网格。");
 
-        Dispatch(plugin, methodName!, targetPath);
-        Need(File.Exists(targetPath), $"IReveng.{methodName} 已返回，但未生成输出文件 {targetPath}。");
-        var info = new FileInfo(targetPath);
-        Need(info.Length > 0, $"IReveng.{methodName} 生成的输出文件为空。");
+        int vertices = meshes.Sum(m => m.Vertices), facets = meshes.Sum(m => m.Facets);
+        ScanMesh.Size(vertices, facets);
+        var points = new ScanPoint[vertices];
+        var indices = new int[3 * facets];
+        int offset = 0, next = 0;
+        int stamp = model.GetUpdateStamp();
+        foreach (var item in meshes)
+        {
+            var data = ReadNativeMesh(model, item.Mesh);
+            Need(data.Points.Length == item.Vertices && data.FacetCount == item.Facets &&
+                data.Indices.All(i => i >= 0 && i < item.Vertices), "网格数量或索引发生变化。");
+            data.Points.CopyTo(points, offset);
+            foreach (int index in data.Indices) indices[next++] = offset + index;
+            offset += item.Vertices;
+        }
+        Need(stamp == model.GetUpdateStamp(), "读取期间模型已变化。");
+        ScanFiles.Export(new ScanMesh(points, indices), targetPath);
         using var stream = File.OpenRead(targetPath);
         string sha256 = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
         return new
@@ -81,10 +85,12 @@ public sealed partial class SwWorker
             document,
             path = targetPath,
             format = ext.TrimStart('.'),
-            method = methodName,
-            engine = "scanto3d_com",
+            engine = "scanto3d_mesh",
+            unit = ext == ".wrl" ? "m" : "mm",
+            vertices,
+            facets = ext == ".xyz" ? 0 : facets,
             meshes = meshes.Length,
-            bytes = info.Length,
+            bytes = stream.Length,
             sha256,
             revisionWarning
         };
@@ -244,8 +250,9 @@ public sealed partial class SwWorker
     }
 
     public object ScanTo3D(string action, string? document, string? path, double mmPerUnit, int? region, int mesh, int offset, int limit,
-        string shape, string output, double[]? axis, int[]? facetIndices, double? toleranceMm, int? detail, bool confirm)
+        string shape, string output, double[]? axis, int[]? facetIndices, double? toleranceMm, bool confirm)
     {
+        Need(action is "file" or "load" or "import" or "read" or "export" or "mesh" or "fit", "不支持的 ScanTo3D 动作。");
         if (action == "file")
         {
             Need(!string.IsNullOrWhiteSpace(path) && document == null, "file 需要 path 且不能传 document。");
@@ -269,10 +276,9 @@ public sealed partial class SwWorker
         if (action == "read")
             return new { action, document, meshes = MeshCounts(model), wizards = ReadRevengWizardStatus(plugin), revisionWarning };
         if (action == "export")
-            return ExportScanMesh(model, plugin, document, path, confirm, revisionWarning);
-        Need(action is "mesh" or "fit" or "surface", "支持 load、import、read、export、mesh、fit、surface。");
+            return ExportScanMesh(model, document, path, confirm, revisionWarning);
         Need(offset >= 0 && limit is >= 1 and <= 1000, "offset >= 0，limit 为 1..1000。");
-        if (action == "surface" || (action == "fit" && output != "report"))
+        if (action == "fit" && output != "report")
             Need(confirm && !model.IsOpenedReadOnly(), "写入几何需要可写零件与 confirm=true。");
         var data = ReadNativeMesh(model, mesh);
         var summary = data.Inspect();
@@ -283,7 +289,6 @@ public sealed partial class SwWorker
                 .Select(i => data.Indices[(i * 3)..(i * 3 + 3)]).ToArray();
             return new { action, document, mesh, summary, offset, verticesMm, facets, indexBase = 0, revisionWarning };
         }
-        if (action == "surface") return SurfaceWizard(model, plugin, summary, detail);
         return FitScan(model, data.Subset(facetIndices), shape, output, axis, toleranceMm);
     }
 }

@@ -4,7 +4,7 @@ using System.Text;
 namespace SolidworksMcp;
 
 // Geometry-only interchange. Re-encode validated millimetre data before
-// handing data to the native dialog-based importer. No OBJ material/path resolution.
+// handing data to the native importer. No OBJ material/path resolution.
 internal static class ScanFiles
 {
     static string[] Fields(string line) => line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
@@ -35,6 +35,88 @@ internal static class ScanFiles
             data.Points[j] = f;
         }
         return data;
+    }
+
+    // IReveng.SaveAs* can return successfully without creating a file. Serialize the
+    // coordinates and indices obtained from IScanto3D instead. Never overwrite a target.
+    internal static void Export(ScanMesh mesh, string target)
+    {
+        var geometry = mesh.Inspect();
+        if (geometry.DegenerateFacets != 0)
+            throw new InvalidDataException("网格含退化三角面，无法可靠导出。");
+        string ext = Path.GetExtension(target).ToLowerInvariant();
+        string temp = Path.Combine(Path.GetDirectoryName(target)!, $"scan-{Guid.NewGuid():N}{ext}");
+        try
+        {
+            switch (ext)
+            {
+                case ".stl": WriteStl(mesh, temp); break;
+                case ".obj": WriteObj(mesh, temp); break;
+                case ".3ds": Write3ds(mesh, temp); break;
+                case ".xyz": case ".wrl": WritePoints(mesh, temp, ext == ".wrl"); break;
+                default: throw new ArgumentException("不支持的网格导出格式。");
+            }
+            if (ext is ".stl" or ".obj")
+            {
+                var back = Read(temp, 1);
+                if (back.FacetCount != mesh.FacetCount ||
+                    mesh.Indices.Where((index, i) =>
+                    {
+                        var a = mesh.Points[index];
+                        var b = back.Points[back.Indices[i]];
+                        return (a - b).Norm() > 2e-7 * Math.Max(1, a.Norm());
+                    }).Any())
+                    throw new InvalidDataException("导出前后三角面或顶点坐标不一致。");
+            }
+            File.Move(temp, target, overwrite: false);
+        }
+        finally { File.Delete(temp); }
+    }
+
+    static void WritePoints(ScanMesh mesh, string file, bool vrml)
+    {
+        using var stream = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        using var writer = new StreamWriter(stream, Encoding.ASCII);
+        if (vrml)
+        {
+            writer.WriteLine("#VRML V2.0 utf8");
+            writer.WriteLine("Shape { geometry IndexedFaceSet { solid FALSE coord Coordinate { point [");
+        }
+        double scale = vrml ? 0.001 : 1;
+        foreach (var p in mesh.Points)
+            writer.WriteLine(FormattableString.Invariant($"{p.X*scale:R} {p.Y*scale:R} {p.Z*scale:R}"));
+        if (!vrml) return;
+        writer.WriteLine("] } coordIndex [");
+        var ids = mesh.Indices;
+        for (int i = 0; i < ids.Length; i += 3)
+            writer.WriteLine(FormattableString.Invariant($"{ids[i]} {ids[i+1]} {ids[i+2]} -1"));
+        writer.WriteLine("] } }");
+    }
+
+    static void Write3ds(ScanMesh mesh, string file)
+    {
+        if (mesh.Points.Length > ushort.MaxValue || mesh.FacetCount > ushort.MaxValue)
+            throw new ArgumentException("单个 3DS 网格最多支持 65535 个顶点和 65535 个三角面。");
+        using var writer = new BinaryWriter(new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None));
+        void Header(ushort tag, int length) { writer.Write(tag); writer.Write(length); }
+        int vertices = 8 + mesh.Points.Length * 12, faces = 8 + mesh.FacetCount * 8;
+        int tri = 6 + vertices + faces, obj = 6 + 5 + tri, editor = 6 + obj;
+        Header(0x4d4d, 6 + 10 + editor);
+        Header(0x0002, 10); writer.Write(3);
+        Header(0x3d3d, editor);
+        Header(0x4000, obj); writer.Write("Mesh\0"u8);
+        Header(0x4100, tri);
+        Header(0x4110, vertices); writer.Write((ushort)mesh.Points.Length);
+        foreach (var p in mesh.Points)
+        {
+            writer.Write((float)p.X); writer.Write((float)p.Y); writer.Write((float)p.Z);
+        }
+        Header(0x4120, faces); writer.Write((ushort)mesh.FacetCount);
+        for (int i = 0; i < mesh.Indices.Length; i += 3)
+        {
+            for (int j = 0; j < 3; j++) writer.Write((ushort)mesh.Indices[i+j]);
+            writer.Write((ushort)7);
+        }
     }
 
     internal static void WriteObj(ScanMesh mesh, string file)

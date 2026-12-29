@@ -8,6 +8,18 @@
 
 ## 原生专项验收
 
+`sw_capabilities.actionSupport` 和 `sw_coverage.actionSupport` 按动作说明以下工具的范围。未实现动作返回 `errorCode=FEATURE_NOT_IMPLEMENTED` 和 `sideEffects=false`。原有参数用于兼容旧客户端。工具直接成功调用计数按工具名去重，不能据此推断每种动作均已实现。
+
+| 工具 | 可用动作 | 未实现的动作 |
+|---|---|---|
+| `sw_plastics_study` | `load`、`read`、`results`，只读已有算例，不能证明其为本次求解 | `prepare`、`mesh`、`run`、`finish` |
+| `sw_tolanalyst_study` | `load`、`read`，读取组件与 DimXpert 特征 | `solve`，也无法枚举原厂研究 |
+| `sw_dfmxpress` | `status`、`load` | `start`、`run`、`results`、`close` |
+| `sw_featureworks` | `read`，读取实体、导入节点及特征 | `recognize` 自动识别 |
+| `sw_scanto3d` | `load`、`file`、`import`、`read`、`export`、`mesh`、`fit`，含 `fit` 的 `output=surface` | `action=surface` 自动曲面向导 |
+
+验收汇总的 `actionCoverage` 分列成功动作和确认拒绝的动作。禁止借助操作界面补齐测试。独立估算使用 `sw_plastics`、`sw_tolanalyst`、`sw_dfm_check`，报告应说明计算依据。
+
 [工程图、插件与事件指南](../skills/solidworks/references/native-workflows.md) 说明各动作的输入、输出、验证方式和边界。表中新增工具的第二列给出 CLI 入口。可以用 `sw schema <group> <action>` 核对当前构建参数。
 
 直接执行测试脚本或使用 dotnet 启动服务时，请将环境变量 `SW_INSTALL_DIR` 设为 SOLIDWORKS 主程序所在的完整目录。SW 2026 SP5.2 的 Design Checker 在 DOS 短路径下曾无法取得回调。CLI 安装脚本和 `verify.ps1` 会自动展开目录。
@@ -36,17 +48,17 @@ pwsh -NoProfile -File scripts/verify.ps1 -NativeDrawingTemplate <模板> -Output
 | `sw_inspection_project` | `sw inspect inspection` | 创建 Inspection 项目、提取特征并生成气泡 |
 | `sw_cam` | `sw sim cam` | 查 CAM 技术数据库、换刀、设置毛坯和工序、仿真过切与未切、离线后处理 |
 | `sw_visualize` | `sw view visualize` | 编辑 Visualize 外观/场景/灯光/相机，导出工程、图像和动画 |
-| `sw_dfmxpress` | `sw inspect dfmxpress` | 运行 DFMXpress 原生规则，读取通过项、失败项和实例 |
+| `sw_dfmxpress` | `sw inspect dfmxpress` | 探测与加载 DFMXpress，start/run/results/close 未实现 |
 | `sw_flow_feature` | `sw sim flow-feature` | 按面句柄添加 Flow 边界、局部网格和面目标 |
 | `sw_flow_results` | `sw sim flow-results` | 读取 FLD 场量与目标历史、核对判据，提取测点和规则网格 |
 | `sw_flow_project` | `sw sim flow-project` | 用模板创建或克隆 Flow 工程，调整网格、边界和计算域 |
 | `sw_routing` | `sw asm routing` | 管路、线束、连接点、导线自动布设和 PCF 导出 |
 | `sw_toolbox` | `sw asm toolbox` | Toolbox 标准与规格查询、独立配置、识别安装孔及自动配合 |
-| `sw_featureworks` | `sw feature recognize` | FeatureWorks 实体特征识别与几何核对 |
-| `sw_scanto3d` | `sw feature scan` | ScanTo3D 网格导入、读取、自动重建与规则曲面拟合 |
+| `sw_featureworks` | `sw feature recognize` | 读取零件实体与已有特征，FeatureWorks recognize 未实现 |
+| `sw_scanto3d` | `sw feature scan` | ScanTo3D 网格导入导出与规则拟合，surface 向导未实现 |
 | `sw_motion_legacy` | `sw sim motion-legacy` | 读取旧版 Motion 运行对象、活动装配体和机构状态 |
-| `sw_tolanalyst_study` | `sw inspect tol-study` | 创建并求解原生 TolAnalyst 研究，读取间隙与贡献率 |
-| `sw_plastics_study` | `sw sim plastics-study` | 原生 Plastics 算例、冷却水路、网格、分阶段求解与结果回读 |
+| `sw_tolanalyst_study` | `sw inspect tol-study` | 加载 TolAnalyst 并读取组件与 DimXpert 特征，solve 未实现 |
+| `sw_plastics_study` | `sw sim plastics-study` | 加载 Plastics 并读取已有算例，prepare/mesh/run/finish 未实现 |
 | `sw_capabilities` | 无 | 统计、单位及调用规范 |
 | `sw_addins` | action=list, license?, plugin? | 查询和绑定已加载插件、probe 检查回调、load 加载 Inspection 或 Visualize、请求 Simulation 许可、管理 CAM |
 | `sw_api_search` | query, offset, limit, library? | 检索接口、属性、方法、枚举 |
@@ -321,7 +333,7 @@ CLI 的 `require` 属于 `sw batch` 单个步骤，放在 `args` 外。它能在
 ## Flow Simulation CFD 与 Plastics 注塑仿真工具
 
 - **Flow** 用 `sw_flow_project` 从模板创建或从现有工程克隆，用 `sw_flow_feature` 指定面、边界、网格和目标。`sw_flow_results` 从 FLD 获取测点、历史及规则采样。会话项目只用于内置估算。原生求解须选择已有工程，详见 [运行限制](compatibility.md)。
-- **Plastics** 支持安装探测、材料查询和工程估算。温度、压力、几何、时间输入分别按 °C、MPa、mm、s 解释。`sw_plastics` 的严格模式会拒绝将估算当作原厂结果。使用独立的 `sw_plastics_study` 创建原厂研究、划分网格并运行求解。
+- **Plastics** 支持安装探测、材料查询和工程估算。温度、压力、几何、时间分别使用 °C、MPa、mm、s。`sw_plastics` 的严格模式拒绝将估算当作原厂结果。`sw_plastics_study` 可加载插件并读取已有算例。
 
 ## DFM 可制造性、脱模倒扣与对称性检查工具
 

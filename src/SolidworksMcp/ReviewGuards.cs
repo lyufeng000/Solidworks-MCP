@@ -4,19 +4,6 @@ using System.Runtime.Versioning;
 
 namespace SolidworksMcp;
 
-internal static class PlasticsTreeProbe
-{
-    // Only the read-only discovery pass may be repeated. Never replay a UI action or a timeout.
-    internal static nint Read(Func<nint> readTree)
-    {
-        try { return readTree(); }
-        catch (InvalidOperationException error) when (error.InnerException is System.ComponentModel.Win32Exception { NativeErrorCode: 1400 })
-        {
-            return 0; // ERROR_INVALID_WINDOW_HANDLE during pane reconstruction
-        }
-    }
-}
-
 internal static class ReportOutput
 {
     internal static bool SupportsAddIn(string path) =>

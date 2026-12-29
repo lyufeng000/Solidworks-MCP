@@ -94,16 +94,12 @@ class Client:
         started = time.monotonic()
         # B-rep ray tracing can take several minutes. Keep reporting modal dialogs while waiting.
         timeout = 300 if tool_name in {"sw_dfm_check", "sw_undercut_check", "sw_symmetry_check", "sw_dfmxpress"} else 90
-        if tool_name == "sw_plastics_study" and arguments.get("action") in {"prepare", "mesh"}:
-            timeout = 300
         if tool_name == "sw_flow_results":
             timeout = 600
         if tool_name == "sw_cam" and arguments.get("action") in {"simulate","post"}:
             timeout = 360
         if tool_name == "sw_scanto3d":
             timeout = 360
-        if tool_name == "sw_featureworks" and arguments.get("action") == "recognize":
-            timeout = int(arguments.get("timeoutSeconds",120)) + 120
         if tool_name == "sw_visualize" and arguments.get("action") == "animation":
             timeout = 120 + int(arguments.get("settings", {}).get("frames", 12))*180
         if tool_name == "sw_visualize" and arguments.get("action") in {"render", "project"}:

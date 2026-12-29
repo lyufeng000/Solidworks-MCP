@@ -252,7 +252,7 @@ CLI 业务请求默认等待 600 秒。Visualize 动画按每项 120 秒加每�
 | `daemon` | — | 热命名管道守护进程管理：`status` / `start [--idle-minutes N]` / `stop` / `restart` / `serve` |
 | `doc` | 16 | 会话与文档、常驻桥接/撤销/追踪、无头文档读写、插件、工程图和标注、事件与工具调用记录 |
 | `sketch` | 8 | 二维草图、三维点线、样条、几何关系、驱动尺寸和完全定义 |
-| `feature` | 12 | 三维特征、ScanTo3D 网格重建与 FeatureWorks 识别 |
+| `feature` | 12 | 三维特征、ScanTo3D 网格拟合与已有特征读取 |
 | `asm` | 8 | 组件定位、配合与干涉检查、Toolbox、Routing |
 | `view` | 5 | 视图、几何与精度核验、Visualize 渲染与动画 |
 | `select` | 7 | 选择集、持久引用与通用 COM 查询及调用 |
@@ -264,12 +264,12 @@ CLI 业务请求默认等待 600 秒。Visualize 动画按每项 120 秒加每�
 
 先读[工程图、原生插件与事件](skills/solidworks/references/native-workflows.md)，再用 `sw schema <组> <命令>` 核对参数。本机插件、语言、许可、模型和版本影响可执行范围。工具数量只统计入口。
 
-- 工程图可创建剖视、局部视图及明细表，排版后添加技术要求和公差。DFMXpress、TolAnalyst 和 Plastics 使用独立的原厂工作流。
+- 工程图可创建剖视、局部视图及明细表，排版后添加技术要求和公差。DFMXpress 支持探测与加载，TolAnalyst 支持读取装配体 DimXpert 特征，Plastics 支持回读已有算例。
 - CAM 支持技术数据库查刀、文档刀库、毛坯、工序、原生差异仿真和离线后处理。NC 文件须人工复核，禁止直接上机。
 - Flow 可从模板建工程、按面配置边界与目标、控制网格、求解并读回场数据。另有独立的估算命令。
 - Routing、Toolbox、ScanTo3D、FeatureWorks 和 Visualize 的输入、确认条件和回读要求各不相同。旧版 Motion 诊断与现代 Motion 算例使用不同接口。
 
-简体中文前台工作流会操作目标窗口。运行时请保持桌面解锁，避免切换文档或操作鼠标。完整实机验收见[原生专项](docs/tools.md#原生专项验收)。
+**自动化边界**。服务使用 COM、进程内接口、独立计算和文件读写。不会操作鼠标、键盘或点击控件。部分操作仍需运行可见的 SOLIDWORKS。用 `sw doc capabilities` 的 `actionSupport` 核对可用动作。未实现的动作在进入 COM 队列前返回 `FEATURE_NOT_IMPLEMENTED`。详见[原生专项及未实现的动作](docs/tools.md#原生专项验收)。
 
 ### 查询本机接口与插件
 
@@ -316,8 +316,8 @@ sw select api-search --library camworks --query "ICWApp5 GetVersion"
 | `sketch` | `sw sketch dim-set` | `sw_dimension_set` | 修改已有驱动尺寸数值并触发重建（`mm` / `deg`） |
 | `sketch` | `sw sketch fully-define` | `sw_sketch_fully_define` | 自动补齐欠约束草图尺寸与可选几何关系 |
 | `sketch` | `sw sketch end` | `sw_sketch_end` | 退出草图编辑并返回草图特征句柄（`feature.ref`） |
-| `feature` | `sw feature recognize` | `sw_featureworks` | FeatureWorks 实体特征识别与几何核对 |
-| `feature` | `sw feature scan` | `sw_scanto3d` | ScanTo3D 网格导入、读取、自动重建与规则曲面拟合 |
+| `feature` | `sw feature recognize` | `sw_featureworks` | 读取零件实体与已有特征，FeatureWorks recognize 未实现 |
+| `feature` | `sw feature scan` | `sw_scanto3d` | ScanTo3D 网格导入导出与规则拟合，surface 向导未实现 |
 | `feature` | `sw feature list` | `sw_features` | 读回特征树、子特征、驱动尺寸（含 `localName`）与重建错误 |
 | `feature` | `sw feature plane` | `sw_reference_plane` | 相对基准面或平面面创建带偏置距离的参考基准面（`mm`） |
 | `feature` | `sw feature extrude` | `sw_extrude` | 创建拉伸凸台或拉伸切除（`mm`） |
@@ -359,8 +359,8 @@ sw select api-search --library camworks --query "ICWApp5 GetVersion"
 | 分组 | CLI 命令 | 兼容旧名 | 核心能力与引擎 |
 |---|---|---|---|
 | `inspect` | `sw inspect inspection` | `sw_inspection_project` | 创建 Inspection 项目、提取特征并生成气泡 |
-| `inspect` | `sw inspect dfmxpress` | `sw_dfmxpress` | 运行 DFMXpress 原生规则，读取通过项、失败项和实例 |
-| `inspect` | `sw inspect tol-study` | `sw_tolanalyst_study` | 创建并求解原生 TolAnalyst 研究，读取间隙与贡献率 |
+| `inspect` | `sw inspect dfmxpress` | `sw_dfmxpress` | 探测与加载 DFMXpress，start/run/results/close 未实现 |
+| `inspect` | `sw inspect tol-study` | `sw_tolanalyst_study` | 加载 TolAnalyst 并读取组件与 DimXpert 特征，solve 未实现 |
 | `inspect` | `sw inspect dfm` | `sw_dfm_check` | 工艺筛查（`cnc` / `injection_mold` / `sheet_metal` / `fdm`），`all` 只汇总跨工艺风险 |
 | `inspect` | `sw inspect undercut` | `sw_undercut_check` | 双向 `RayIntersections` 射线定量检测倒扣与 6 向候选开模方向评估 |
 | `inspect` | `sw inspect symmetry` | `sw_symmetry_check` | 平面镜像重合体积对比与旋转对称检查（临时副本零污染释放） |
@@ -378,7 +378,7 @@ sw select api-search --library camworks --query "ICWApp5 GetVersion"
 | `sim` | `sw sim flow-results` | `sw_flow_results` | 读取 FLD 场量与目标历史、核对判据，提取测点和规则网格 |
 | `sim` | `sw sim flow-project` | `sw_flow_project` | 用模板创建或克隆 Flow 工程，调整网格、边界和计算域 |
 | `sim` | `sw sim motion-legacy` | `sw_motion_legacy` | 读取旧版 Motion 运行对象、活动装配体和机构状态 |
-| `sim` | `sw sim plastics-study` | `sw_plastics_study` | 原生 Plastics 算例、冷却水路、网格、分阶段求解与结果回读 |
+| `sim` | `sw sim plastics-study` | `sw_plastics_study` | 加载 Plastics 并读取已有算例，prepare/mesh/run/finish 未实现 |
 | `sim` | `sw sim fea` | `sw_simulation` | 读取 Simulation 算例列表、网格统计、材料、约束/载荷、云图与句柄 |
 | `sim` | `sw sim fea-setup` | `sw_simulation_setup` | 创建/激活/删除静力、模态、屈曲、热算例并配置材料与边界 |
 | `sim` | `sw sim fea-run` | `sw_simulation_run` | 划分网格（`solid`/`shell`/`beam`/`mixed`）并执行 FEA 求解 |

@@ -18,6 +18,7 @@ internal static class NativeApiCatalog
     static readonly string[] CoreCorpPeWhitelist =
     [
         "SOLIDWORKS Plastics/SimpoeWorks.dll",
+        "SOLIDWORKS Plastics/SimpoeMV/SimpoeWrapperx64.exe",
         "SOLIDWORKS Plastics/SimpoeMesh/SimpoeMeshWorks.dll",
         "SOLIDWORKS Plastics/SimpoeMV/SimpoeMoldWorks.dll",
         "SOLIDWORKS CAM/cwaddinu.dll",

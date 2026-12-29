@@ -13,7 +13,7 @@
 | `allProcesses` | 本机所有运行中 SW 实例列表，含主窗口标题、前台标记、Z-order 及各实例弹窗计数 |
 | `textTruncated` | 达到文字数量或读取时间预算 |
 
-不读取编辑框或密码框。自定义绘制的提示正文可能无法提取；Agent 应用 UI 工具确认实际内容。没有发现窗口也不能证明操作一定正常，例如进程挂起而未显示对话框。
+不读取编辑框或密码框。自定义绘制的提示可能无法提取。没有发现窗口也不能证明操作正常，例如进程挂起而未显示对话框。
 
 验收客户端 `tests/mcp_client.py` 在调用等待三秒后开始独立查询，每三秒轮询一次，检测到阻塞弹窗（`potentiallyBlocked=true`）时输出 `modalDetected`，并把每次采样记录写入当前套件的 `session-monitor.json`。查询不延长原请求的绝对超时，也不发起第二次写操作。其他 MCP 客户端需自行采用同样的查询策略；服务本身不会未经请求持续监控桌面。
 
@@ -25,16 +25,14 @@
 
 真实对照复现了“装配体中的模型已经改变”的旧提示：COM 被阻塞时，独立查询在 3.031 秒检测到对话框，主窗口处于禁用状态；修复后的相同切换在 0.533 秒返回，没有询问，重建后仍完全约束。SW 在该次旧提示中显示自动解除倒计时，测试没有执行自动点击。
 
-证据：原始请求与断言（历史归档 `../artifacts/validation/dialog-activation-01/result.json`）、等待期间的查询记录（历史归档 `../artifacts/validation/dialog-activation-01/session-monitor.json`）。可选复现脚本为 [dialog_probe.py](../tests/dialog_probe.py)，默认只验证无提示策略，只有明确提供 `--probe-legacy-prompt` 才触发旧提示。不要在无人值守的常规验收中启用该选项。
+早期版本的装配切换曾触发重建询问。现在 [dialog_probe.py](../tests/dialog_probe.py) 只检验无提示激活和延后重建，不提供需要人工代操作的测试路径。
 
-## Plastics 材料库等待
+## Plastics 记录
 
-`native-plastics` 会保留 `isHung`、窗口清单和请求编号。加载聚合物数据库时，Windows 可能短暂报告主窗口无响应。只有同一进程、同一请求在实测的 `waitStartMs` 与 `readyMs` 之间出现该标记，且主窗口禁用、没有可操作的对话框、材料库在 20 秒内就绪，才会进一步核对恢复状态。程序须先识别材料窗口、完成材料选择、记录主窗口恢复时间，再由独立状态查询确认没有阻塞。对应样本计入 `sessionObservation.plasticsPolymerBusySamples`。
-
-窗口计数只排除已确认无标题、无内容、启用且没有阻塞标记的 `swBalloonTip` 和 `Internet Explorer_Hidden` 辅助窗口。未知窗口、材料库等待期间出现的未确认弹窗、超时或缺少恢复记录都会阻止验收通过。
+`native-plastics` 检查插件加载、历史结果读取及未实现动作的拒绝行为。汇总器对 Plastics 使用常规阻塞判定，没有材料对话框或超时豁免。
 
 ## 处理规则
 
-看到弹窗时，先用 UI 读取提示，再处理已获授权且含义明确的操作。未知弹窗保持现场，不自动选择“是”。RPC 断开时核对 `processAlive`，必要时调用 `sw_connect` 重新连接；原请求可能已有部分副作用，应核对模型和文件后再决定下一步。
+遇到阻塞时保留请求和进程记录，停止自动操作。RPC 断开时核对 `processAlive`，必要时用 `sw_connect` 重新连接。核对模型和文件后再决定下一步，避免重复写入。
 
 API 依据：[ActivateDoc3](https://help.solidworks.com/2018/english/api/sldworksapi/solidworks.interop.sldworks~solidworks.interop.sldworks.isldworks~activatedoc3.html)、[重建枚举](https://help.solidworks.com/2024/English/api/swconst/SOLIDWORKS.Interop.swconst~SOLIDWORKS.Interop.swconst.swRebuildOnActivation_e.html)、[跨进程窗口文字](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getwindowtexta)。

@@ -16,7 +16,6 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
-    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
     <PackageReference Include="ModelContextProtocol" Version="2.3.1" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
     <Reference Include="SolidWorks.Interop.sldworks">

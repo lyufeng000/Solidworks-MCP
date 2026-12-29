@@ -18,7 +18,6 @@ static class Batch6P3Tests
         TestCliSkillManagerUninstallSourceAndAntigravityDedupe();
         TestDrawingBalloonFitScaling();
         TestToolboxSafeHandleAndHkcuFallback();
-        TestSustainabilitySplashMatcher();
         TestDaemonCaptureTempDirFollowsSwTempDir();
     }
 
@@ -319,76 +318,6 @@ static class Batch6P3Tests
     }
 
     // 5. Sustainability splash matcher rejects standard error/warning/confirmation dialogs
-    static void TestSustainabilitySplashMatcher()
-    {
-        // Reject English error MessageBox with identical Sustainability title
-        Check(!SustainabilitySplashMatcher.IsSplashDialog(
-            "#32770",
-            "SOLIDWORKS Sustainability",
-            [
-                new DialogChildControl("Static", "Error: Failed to initialize GaBi LCA database."),
-                new DialogChildControl("Button", "OK")
-            ]),
-            "SustainabilitySplashMatcher rejects English error #32770 dialog");
-
-        // Reject Chinese error/license MessageBox with identical Sustainability title
-        Check(!SustainabilitySplashMatcher.IsSplashDialog(
-            "#32770",
-            "SOLIDWORKS Sustainability",
-            [
-                new DialogChildControl("Static", "无法获取 SOLIDWORKS Sustainability 许可证，请检查配置。"),
-                new DialogChildControl("Button", "确定")
-            ]),
-            "SustainabilitySplashMatcher rejects Chinese license error #32770 dialog");
-
-        // Reject arbitrary unknown text + single OK button (never blindly click unknown prompts)
-        Check(!SustainabilitySplashMatcher.IsSplashDialog(
-            "#32770",
-            "SOLIDWORKS Sustainability",
-            [
-                new DialogChildControl("Static", "GaBi service returned code 0x80040154."),
-                new DialogChildControl("Button", "确定")
-            ]),
-            "SustainabilitySplashMatcher rejects unknown non-splash message with single OK button");
-
-        // Reject Yes/No or OK/Cancel multi-button prompts even with welcome text
-        Check(!SustainabilitySplashMatcher.IsSplashDialog(
-            "#32770",
-            "SOLIDWORKS Sustainability",
-            [
-                new DialogChildControl("Static", "Welcome to SOLIDWORKS Sustainability"),
-                new DialogChildControl("Button", "是(&Y)"),
-                new DialogChildControl("Button", "否(&N)")
-            ]),
-            "SustainabilitySplashMatcher rejects multi-button Yes/No confirmation dialog");
-
-        // Reject non-#32770 window class or unrelated title
-        Check(!SustainabilitySplashMatcher.IsSplashDialog("AfxFrameOrView140u", "SOLIDWORKS Sustainability", [])
-            && !SustainabilitySplashMatcher.IsSplashDialog("#32770", "SOLIDWORKS", [new DialogChildControl("Static", "Welcome")]),
-            "SustainabilitySplashMatcher rejects wrong window class or non-Sustainability title");
-
-        // Accept genuine buttonless splash image dialog
-        Check(SustainabilitySplashMatcher.IsSplashDialog(
-            "#32770",
-            "SOLIDWORKS Sustainability",
-            [
-                new DialogChildControl("Static", "")
-            ]),
-            "SustainabilitySplashMatcher accepts buttonless Sustainability splash screen");
-
-        // Accept genuine Sustainability welcome/don't-show-again splash dialog
-        Check(SustainabilitySplashMatcher.IsSplashDialog(
-            "#32770",
-            "SOLIDWORKS Sustainability",
-            [
-                new DialogChildControl("Static", "Welcome to SOLIDWORKS SustainabilityXpress"),
-                new DialogChildControl("Button", "Don't show this again"),
-                new DialogChildControl("Button", "&OK")
-            ]),
-            "SustainabilitySplashMatcher accepts welcome Sustainability splash with Don't show checkbox");
-    }
-
-    // 6. SwDaemonServer temp capture BMP directory respects SW_TEMP_DIR and falls back to Path.GetTempPath()
     static void TestDaemonCaptureTempDirFollowsSwTempDir()
     {
         const string envKey = "SW_TEMP_DIR";

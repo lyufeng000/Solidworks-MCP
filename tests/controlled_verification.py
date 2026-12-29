@@ -83,7 +83,7 @@ def main():
     pwsh = resolve_pwsh()
     external = os.getenv('SW_TEST_PROCESS_ID')
     if not __debug__ or (not external and list_sw_pids(pwsh)):
-        raise RuntimeError('需要启用 Python 断言并提供独占空桌面或明确的空白测试实例')
+        raise RuntimeError('需要启用 Python 断言，关闭其他 SOLIDWORKS 实例或指定空白测试实例')
     client = Client(dll, output / 'controller/server.log')
     report = dict(binarySha256=client.binary_sha256, success=False, owned=False, released=False)
 

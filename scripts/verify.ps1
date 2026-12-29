@@ -1,8 +1,7 @@
 ﻿param(
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
     [string]$PrecisionPython,
-    [string]$NativeDrawingTemplate,
-    [switch]$PauseBeforeInteractive
+    [string]$NativeDrawingTemplate
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
@@ -24,7 +23,7 @@ if (-not $swDir) {
 $env:SW_INSTALL_DIR = (Get-Item -LiteralPath $swDir -ErrorAction Stop).FullName
 if ($NativeDrawingTemplate) {
     if ($env:SW_TEST_PROCESS_ID -or (Get-Process -Name SLDWORKS -ErrorAction SilentlyContinue)) {
-        throw '原生专项需要独占的空白桌面，不能指定已有 SW 实例。'
+        throw '原生专项需要独立的 SOLIDWORKS 测试实例，不能指定已有 SW 实例。'
     }
     $NativeDrawingTemplate = (Get-Item -LiteralPath $NativeDrawingTemplate -ErrorAction Stop).FullName
 }
@@ -42,21 +41,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'MCP 协议与目录验收未通过；查看 protocol\result.json。' }
     if ($NativeDrawingTemplate) {
         $nativeCases = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'native-suites.json') -Raw | ConvertFrom-Json
-        $interactive = @('tolerance', 'plastics')
-        if ($PauseBeforeInteractive) {
-            $nativeCases = @($nativeCases | Where-Object { $_ -notin $interactive }) +
-                           @($nativeCases | Where-Object { $_ -in $interactive })
-        }
         foreach ($case in $nativeCases) {
             if (Test-Path -LiteralPath (Join-Path $OutputDirectory 'stop-requested')) { throw '收到验收停止请求。' }
-            if ($PauseBeforeInteractive -and $case -in $interactive) {
-                $ready = Join-Path $OutputDirectory "ready-$case"
-                Write-Output "等待独占桌面，确认可使用前台和鼠标后创建空文件 $ready"
-                while (!(Test-Path -LiteralPath $ready -PathType Leaf)) {
-                    if (Test-Path -LiteralPath (Join-Path $OutputDirectory 'stop-requested')) { throw '收到验收停止请求。' }
-                    Start-Sleep -Seconds 1
-                }
-            }
             $caseOutput = Join-Path $OutputDirectory "native-$case"
             python (Join-Path $projectRoot 'tests\native_workflows.py') --dll $server --output $caseOutput --case $case --template $NativeDrawingTemplate
             if ($LASTEXITCODE -ne 0) { throw "原生专项 $case 失败，请检查 $caseOutput。" }

@@ -146,7 +146,9 @@ def main():
             raise AssertionError(name)
 
     sys.path.insert(0, str(root / 'scripts'))
-    from verification_evidence import check_build, load
+    from verification_evidence import check_build, check_automation_sources, load
+    forbidden = check_automation_sources(root)
+    check("业务与验收代码未命中禁用的界面自动化调用" + ", ".join(forbidden), not forbidden)
     build = check_build(root)
     check('候选产物为 SW 2026', build['target']['year'] == 2026)
     plugin = load(root / '.antigravity-plugin/plugin.json')

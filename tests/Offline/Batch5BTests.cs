@@ -413,7 +413,7 @@ static class Batch5BTests
             "SwTools.cs configures quietEvents on sw_simulation_setup");
         Check(swWorkflows.Contains("""is not ("machines" or "read" or "library" or "tools" or "stock" or "operations" or "verify")""", StringComparison.Ordinal),
             "SwTools.Workflows.cs configures quietEvents on sw_cam");
-        Check(swWorkflows.Contains("""is not ("status" or "results")""", StringComparison.Ordinal),
+        Check(swWorkflows.Contains("quietEvents: action == \"load\"", StringComparison.Ordinal),
             "SwTools.Workflows.cs configures quietEvents on sw_dfmxpress");
         int readQuietCount = Regex.Matches(swWorkflows, @"quietEvents:\s*!string\.Equals\(action\?\.Trim\(\),\s*""read""").Count;
         Check(readQuietCount == 4,

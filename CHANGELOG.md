@@ -2,6 +2,9 @@
 
 ## 1.2.0
 
+- 业务操作和验收不再使用鼠标、键盘、屏幕识别、控件操作或自动确认弹窗。新增 `actionSupport` 和 `FEATURE_NOT_IMPLEMENTED`，按[具体动作](docs/tools.md#原生专项验收)区分插件加载、可用功能和未实现项。
+- 通过进程内桥接读取 ScanTo3D 网格，导出 STL、OBJ、XYZ、WRL 或 3DS。Routing 直接使用步路 API。原生类型库目录加入只读的 SimpoeWrapper 元数据。
+
 - Windows x64 主线面向 SOLIDWORKS 2026，提供 91 项工具。2025 用户继续使用历史版本 `v1.1.1`。两代安装包不能混用。
 - 新增与完善统一进程内桥接、自动出图、特征跟踪、撤销事件、Document Manager 和原生分析工作流。插件功能受本机安装与许可限制，详见[兼容说明](docs/compatibility.md)。
 - 打开文档时严格检查读写模式。环保报告使用新文件，强制原生评估先检查接口。疲劳事件先验证再替换，已有多个事件时拒绝整体替换。

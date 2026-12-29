@@ -86,7 +86,7 @@ def main():
     c = Client(args.dll, args.output / "server.log", command=command)
     checks = []
     failure = None
-    expected_checks = 21
+    expected_checks = 22
     def check(name, value):
         checks.append({"name":name,"passed":bool(value)})
         if not value:
@@ -109,6 +109,22 @@ def main():
         )
         check("新增及回退工具 requireAddIn 可选参数校验", require_addin_ok)
         cap = c.tool("sw_capabilities")
+        unsupported = {
+            "sw_plastics_study": ["prepare", "mesh", "run", "finish"],
+            "sw_tolanalyst_study": ["solve"],
+            "sw_dfmxpress": ["start", "run", "results", "close"],
+            "sw_scanto3d": ["surface"],
+            "sw_featureworks": ["recognize"],
+        }
+        for name, actions in unsupported.items():
+            assert "未实现" in tools_by_name[name]["description"]
+            assert cap["actionSupport"][name]["notImplemented"] == actions
+            for action in actions:
+                # No connection, document or plugin is available here. The guard must still win.
+                ret = c.tool(name, action=action, confirm=True, expect_error=True)
+                assert ret["errorCode"] == "FEATURE_NOT_IMPLEMENTED" and ret["sideEffects"] is False
+                assert ret["action"] == action and ret["tool"] == name
+        check("未实现的动作不进入 SOLIDWORKS 会话", c.tool("sw_addins")["connected"] is False)
         api = cap["api"]
         check("Simulation 接口库加载", api["simulationInteropLoaded"] is True and api["interfaces"] >= 690)
         check("新增 6 个分析插件 Interop 加载", all(api.get(k) is True for k in [

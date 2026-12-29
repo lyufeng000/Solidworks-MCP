@@ -3135,12 +3135,13 @@
     },
     {
       "name": "sw_plastics_study",
-      "description": "原厂 SOLIDWORKS Plastics 实体算例。load/read/results 查询或加载。SOLIDWORKS 2026 简中可见前台窗口，prepare 在已保存且无旧算例的单实体零件建立算例，短暂移动并复原鼠标，使用原厂工艺和网格默认值。gate 是当前文档草图点、面或顶点句柄。stages=fp/fpw/cfpw，cfpw 另传单段直线草图句柄 channel，创建水路、Water、虚拟模具和出入口。polymer 为 Generic material 下完整名称，mold 为金属。mesh 回读材料和网格。run 须回传 mesh 的 inputSha256，异步启动，不覆盖旧结果。轮询 results，verifiedThisRun 为真后 finish 核实原生结果并另行保存。写操作均需 confirm=true。",
+      "description": "原厂 SOLIDWORKS Plastics。已保存零件用 load 加载插件，read 查看当前配置对应的算例、网格与材料，results 读取已有文件（stages=fp/fpw/cfpw）。检查 bound 和 completed，verifiedThisRun 始终为 false。prepare、mesh、run、finish 未实现，返回 FEATURE_NOT_IMPLEMENTED。独立工程估算请用 sw_plastics。",
       "inputSchema": {
         "type": "object",
         "properties": {
           "document": {
-            "type": "string"
+            "type": "string",
+            "default": ""
           },
           "action": {
             "type": "string",
@@ -3187,15 +3188,12 @@
             "type": "boolean",
             "default": false
           }
-        },
-        "required": [
-          "document"
-        ]
+        }
       }
     },
     {
       "name": "sw_plastics",
-      "description": "SOLIDWORKS Plastics 注塑成型仿真与聚合物材料物性工具：支持探测本机安装/COM/求解器与加载项状态（action=probe）、检索并读取 Standard\\File.MAL / MB 材料库并精确将 CGS 单位换算为 SI 单位（action=materials），以及执行注塑填充/保压/冷却/翘曲全流程或单阶段分析（action=analyze/fill/pack/cool/warp）。使用 Cross-WLF / Hele-Shaw 等方法进行内置工程估算。无法核验原生材料、浇口和工艺参数时拒绝 requireAddIn=true，原厂算例请用 sw_plastics_study。",
+      "description": "SOLIDWORKS Plastics 注塑成型仿真与聚合物材料物性工具：支持探测本机安装/COM/求解器与加载项状态（action=probe）、检索并读取 Standard\\File.MAL / MB 材料库并精确将 CGS 单位换算为 SI 单位（action=materials），以及执行注塑填充/保压/冷却/翘曲全流程或单阶段分析（action=analyze/fill/pack/cool/warp）。使用 Cross-WLF / Hele-Shaw 等方法进行内置工程估算。无法核验原生材料、浇口和工艺参数时拒绝 requireAddIn=true，已有原厂结果请用 sw_plastics_study 读取。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3586,12 +3584,13 @@
     },
     {
       "name": "sw_tolanalyst_study",
-      "description": "SOLIDWORKS 2026 简中原生 TolAnalyst。活动装配体 load 加载、read 读顶层零部件和 DimXpert 特征及可见研究。solve 需已保存可写毫米装配体、confirm=true、fromFeature/toFeature=特征名@零部件实例、fromBound/toBound=center/min/max、axis=x/y/z、sequence 从基体起的零部件实例数组、constraints 按主次排序的特征对二维数组，每对先写后安装零件上的特征。占用前台与指针，需展开属性页与图形区。成功后新建研究，另行保存。",
+      "description": "活动装配体用 load 加载 TolAnalyst，read 通过 COM 读取顶层零部件、配置与 DimXpert 特征。原厂研究枚举与 solve 未实现，solve 返回 FEATURE_NOT_IMPLEMENTED。独立公差链计算请用 sw_tolanalyst。",
       "inputSchema": {
         "type": "object",
         "properties": {
           "document": {
-            "type": "string"
+            "type": "string",
+            "default": ""
           },
           "action": {
             "type": "string",
@@ -3659,10 +3658,7 @@
             "type": "boolean",
             "default": false
           }
-        },
-        "required": [
-          "document"
-        ]
+        }
       }
     },
     {
@@ -3905,7 +3901,7 @@
     },
     {
       "name": "sw_featureworks",
-      "description": "FeatureWorks。read 读取零件 document 的实体指标、导入节点及可识别类型的特征。recognize 需 confirm=true，指定活动单实体零件 document 或 Parasolid 绝对路径 path 二选一，可用 timeoutSeconds 设置识别超时（默认 120 秒）。优先尝试原生 IFeatureWorksApp COM 自动识别（返回 engine=featureworks_com，不要求简中界面）；若原生 COM 不可用或受前置状态阻断则自动记录诊断并无缝回退到 SOLIDWORKS 2026 简中原生 UI 自动标准模式（允许在工作零件中清除自动生成的空 Tables）。返回新 document，核对 verified、误差和未识别节点后另存。",
+      "description": "read 读取零件 document 的实体指标、导入节点和已有特征。recognize 自动识别未实现，返回 FEATURE_NOT_IMPLEMENTED。不能把读取已有特征当作识别成功。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3936,11 +3932,14 @@
             "default": 120
           }
         }
+      },
+      "annotations": {
+        "readOnlyHint": true
       }
     },
     {
       "name": "sw_scanto3d",
-      "description": "SOLIDWORKS 2026 ScanTo3D。空实例 load。file 用 path 查看区域，多区域通过 region 从 1 逐一导入。import 读本地三角面 STL、PLY 或 OBJ 几何，mmPerUnit 默认为 1，创建零件。以下指定活动零件 document。read 读网格数与原生向导可用性（SurfaceWizard/MeshPrepWizard/CurveWizard/DeviationAnalysis）。export 需 path（.stl/.obj/.xyz/.wrl/.3ds，拒绝覆盖）与 confirm=true，调用原生 IReveng 无 UI 导出网格。mesh 从 1 指定网格，offset、顶点和三角面索引从 0 开始，返回毫米点和三角面。surface 曲面向导（支持简中与英文界面）对单一闭合网格自动重建，detail 0..100。fit 用网格或 facetIndices 拟合 plane/sphere/cylinder/cone，轴类可给 axis 方向。output=report 只分析，surface 或 solid 需指定 toleranceMm 限制最大拟合误差，生成完整规则面或实体。导入、导出及写入需 confirm=true。需另行保存。",
+      "description": "SOLIDWORKS 2026 ScanTo3D。空实例 load。file 检查 STL、三角面 PLY 或 OBJ，region 从 1 开始。import 读网格并创建零件，mmPerUnit 默认 1。活动零件用 read 读网格数与插件状态，mesh 读点和三角面（mesh 从 1、offset 和索引从 0）。export 通过进程内接口读取网格，写入新文件（STL/OBJ/XYZ/WRL/3DS，WRL 用米，其余用毫米，XYZ 仅点集）。surface 自动曲面向导未实现，返回 FEATURE_NOT_IMPLEMENTED。fit 用网格或 facetIndices 拟合 plane/sphere/cylinder/cone，可给 axis。output=report 只分析，surface 或 solid 需给 toleranceMm，生成规则曲面或实体。导入、导出及写入需 confirm=true。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4510,7 +4509,7 @@
     },
     {
       "name": "sw_dfmxpress",
-      "description": "DFMXpress 原生规则检查。status（默认）查插件与面板状态，load 加载插件，start 打开面板。run 在活动零件运行原厂规则，优先通过 IDFMEngine 原生 COM（SetPartType/InvokeValidator）触发，必要时平滑回退到控件点击路径；支持简体中文与英文结果树分组（含通过/失败/忽略规则），process=current/milling/turning/sheet-metal/injection，临时切换制造过程后恢复。results 仅读当前树，不保证仍对应最新模型。close 关闭面板。run/close 要求 confirm=true，需可见桌面。",
+      "description": "DFMXpress。status（默认）检查安装与回调，load 加载插件。start、run、results、close 未实现，返回 FEATURE_NOT_IMPLEMENTED。独立规则检查请用 sw_dfm_check。",
       "inputSchema": {
         "type": "object",
         "properties": {

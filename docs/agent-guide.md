@@ -145,4 +145,4 @@ sw_validate(document)
 
 ## 操作等待与弹窗
 
-建模请求长时间未返回时，并行调用 `sw_session_status`；发现对话框后用 UI 工具读取并处理。不能把超时当作已撤销，也不能盲目重试写操作。激活文档返回 `needsRebuild` 时执行重建/验证后再使用几何结果。详见 [弹窗与等待状态](session-monitoring.md)。
+建模请求长时间未返回时，并行调用 `sw_session_status`；发现阻塞时记录请求并停止后续操作，禁止操作控件。不能把超时当作已撤销，也不能盲目重试写操作。激活文档返回 `needsRebuild` 时执行重建/验证后再使用几何结果。详见 [弹窗与等待状态](session-monitoring.md)。

@@ -7,12 +7,12 @@ namespace SolidworksMcp;
 
 public sealed partial class SwTools
 {
-    [McpServerTool(Name = "sw_tolanalyst_study"), Description("SOLIDWORKS 2026 简中原生 TolAnalyst。活动装配体 load 加载、read 读顶层零部件和 DimXpert 特征及可见研究。solve 需已保存可写毫米装配体、confirm=true、fromFeature/toFeature=特征名@零部件实例、fromBound/toBound=center/min/max、axis=x/y/z、sequence 从基体起的零部件实例数组、constraints 按主次排序的特征对二维数组，每对先写后安装零件上的特征。占用前台与指针，需展开属性页与图形区。成功后新建研究，另行保存。")]
-    public Task<CallToolResult> TolStudy(string document, string action = "read", string? fromFeature = null,
+    [McpServerTool(Name = "sw_tolanalyst_study"), Description("活动装配体用 load 加载 TolAnalyst，read 通过 COM 读取顶层零部件、配置与 DimXpert 特征。原厂研究枚举与 solve 未实现，solve 返回 FEATURE_NOT_IMPLEMENTED。独立公差链计算请用 sw_tolanalyst。")]
+    public Task<CallToolResult> TolStudy(string document = "", string action = "read", string? fromFeature = null,
         string? toFeature = null, string fromBound = "max", string toBound = "max", string axis = "x",
         string[]? sequence = null, string[][]? constraints = null, bool confirm = false,
-        CancellationToken ct = default) => Do(w => w.TolStudy(document, action, fromFeature, toFeature, fromBound, toBound,
-            axis, sequence, constraints, confirm), ct, quietEvents: true);
+        CancellationToken ct = default) => DoAction("sw_tolanalyst_study", action, w => w.TolStudy(document, action), ct,
+            quietEvents: action == "load");
 
     [McpServerTool(Name = "sw_routing"), Description("装配体 Routing。load 加载，read 读连接点、步路、三维草图、路线段、电气导线和原生错误。更改需 confirm=true。start 用 connections 中一个连接点和可选 stepsMm 局部增量，或两个连接点自动布线，会在装配目录新建子装配，saveNewRoute 可保存新文件，另存父装配。以下需 route=read 返回的名称。add 指定 component 名或 connections。extend 用 pointIds 中一个起点和 stepsMm 三维增量数组。connect 用 pointIds 从起点经中间点到终点，mode=orthogonal/flexible。route-wires 分配既有电线，set-wire 用 wire 名称和 segmentIds。export-pcf 向新的 outputDirectory 输出 PCF 并回报文档及实际导出单位。")]
     public Task<CallToolResult> Routing(string document, string action = "read", string? route = null,
@@ -30,18 +30,18 @@ public sealed partial class SwTools
         string mountMode = "fastener", string? shaft = null, CancellationToken ct = default) => Do(w => w.Toolbox(action, new(standard, query, offset, limit, item, size,
             lengthMm, display, choices, path, document, part, component, hole, seat, confirm, mountMode, shaft)), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_featureworks"), Description("FeatureWorks。read 读取零件 document 的实体指标、导入节点及可识别类型的特征。recognize 需 confirm=true，指定活动单实体零件 document 或 Parasolid 绝对路径 path 二选一，可用 timeoutSeconds 设置识别超时（默认 120 秒）。优先尝试原生 IFeatureWorksApp COM 自动识别（返回 engine=featureworks_com，不要求简中界面）；若原生 COM 不可用或受前置状态阻断则自动记录诊断并无缝回退到 SOLIDWORKS 2026 简中原生 UI 自动标准模式（允许在工作零件中清除自动生成的空 Tables）。返回新 document，核对 verified、误差和未识别节点后另存。")]
+    [McpServerTool(Name = "sw_featureworks", ReadOnly = true), Description("read 读取零件 document 的实体指标、导入节点和已有特征。recognize 自动识别未实现，返回 FEATURE_NOT_IMPLEMENTED。不能把读取已有特征当作识别成功。")]
     public Task<CallToolResult> FeatureWorks(string action = "read", string? document = null, string? path = null,
         bool confirm = false, int timeoutSeconds = 120, CancellationToken ct = default) =>
-        Do(w => w.FeatureWorks(action, document, path, confirm, timeoutSeconds), ct, quietEvents: true);
+        DoAction("sw_featureworks", action, w => w.FeatureWorks(action, document, path), ct, quietEvents: false);
 
-    [McpServerTool(Name = "sw_scanto3d"), Description("SOLIDWORKS 2026 ScanTo3D。空实例 load。file 用 path 查看区域，多区域通过 region 从 1 逐一导入。import 读本地三角面 STL、PLY 或 OBJ 几何，mmPerUnit 默认为 1，创建零件。以下指定活动零件 document。read 读网格数与原生向导可用性（SurfaceWizard/MeshPrepWizard/CurveWizard/DeviationAnalysis）。export 需 path（.stl/.obj/.xyz/.wrl/.3ds，拒绝覆盖）与 confirm=true，调用原生 IReveng 无 UI 导出网格。mesh 从 1 指定网格，offset、顶点和三角面索引从 0 开始，返回毫米点和三角面。surface 曲面向导（支持简中与英文界面）对单一闭合网格自动重建，detail 0..100。fit 用网格或 facetIndices 拟合 plane/sphere/cylinder/cone，轴类可给 axis 方向。output=report 只分析，surface 或 solid 需指定 toleranceMm 限制最大拟合误差，生成完整规则面或实体。导入、导出及写入需 confirm=true。需另行保存。")]
+    [McpServerTool(Name = "sw_scanto3d"), Description("SOLIDWORKS 2026 ScanTo3D。空实例 load。file 检查 STL、三角面 PLY 或 OBJ，region 从 1 开始。import 读网格并创建零件，mmPerUnit 默认 1。活动零件用 read 读网格数与插件状态，mesh 读点和三角面（mesh 从 1、offset 和索引从 0）。export 通过进程内接口读取网格，写入新文件（STL/OBJ/XYZ/WRL/3DS，WRL 用米，其余用毫米，XYZ 仅点集）。surface 自动曲面向导未实现，返回 FEATURE_NOT_IMPLEMENTED。fit 用网格或 facetIndices 拟合 plane/sphere/cylinder/cone，可给 axis。output=report 只分析，surface 或 solid 需给 toleranceMm，生成规则曲面或实体。导入、导出及写入需 confirm=true。")]
     public Task<CallToolResult> ScanTo3D(string action = "read", string? document = null, string? path = null,
         double mmPerUnit = 1, int? region = null, int mesh = 1, int offset = 0, int limit = 50, string shape = "plane",
         string output = "report", double[]? axis = null, int[]? facetIndices = null, double? toleranceMm = null,
         int? detail = null, bool confirm = false, CancellationToken ct = default) =>
-        Do(w => w.ScanTo3D(action,document,path,mmPerUnit,region,mesh,offset,limit,shape,output,axis,facetIndices,toleranceMm,
-            detail,confirm), ct, quietEvents: true);
+        DoAction("sw_scanto3d", action, w => w.ScanTo3D(action,document,path,mmPerUnit,region,mesh,offset,limit,shape,output,axis,facetIndices,toleranceMm,
+            confirm), ct, quietEvents: action is "load" or "import" or "export" or "fit");
 
     [McpServerTool(Name = "sw_motion_legacy"), Description("旧版 Motion 自动化诊断。需单实例 SOLIDWORKS 2026 和活动装配体。read 查运行对象表，load 可先加载 cmotionsw.dll。临时进程内组件校验所属宿主和模型并读取 IDDM 机构状态、元素数、曲线数与可用的仿真帧。独立于现代 Motion Study，结果不混用。")]
     public Task<CallToolResult> LegacyMotion(string document, string action = "read", CancellationToken ct = default) =>
@@ -49,7 +49,7 @@ public sealed partial class SwTools
 
     [McpServerTool(Name = "sw_coverage", ReadOnly = true), Description("当前服务进程的工具发现和调用计数。返回成功不代表原生功能或工程结果已验收。")]
     public Task<CallToolResult> Coverage(CancellationToken ct = default) => Do(_ => new {
-        scope = "serverProcess", tools = ToolRegistry.AllTools.Select(t => {
+        scope = "serverProcess", actionSupport = ActionSupport.Actions, tools = ToolRegistry.AllTools.Select(t => {
             attempts.TryGetValue(t.Method.Name, out var counts);
             return new { command = t.FullCommand, tool = t.LegacyName, succeeded = counts.Ok, failed = counts.Error,
                 lastError = counts.Message, state = counts.Last ?? "discovered", verified = (bool?)null };
@@ -100,10 +100,10 @@ public sealed partial class SwTools
         bool confirm = false, CancellationToken ct = default) =>
         Do(w => w.Visualize(document, action, outputDirectory, width, height, passes, settings, confirm, ct), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_dfmxpress"), Description("DFMXpress 原生规则检查。status（默认）查插件与面板状态，load 加载插件，start 打开面板。run 在活动零件运行原厂规则，优先通过 IDFMEngine 原生 COM（SetPartType/InvokeValidator）触发，必要时平滑回退到控件点击路径；支持简体中文与英文结果树分组（含通过/失败/忽略规则），process=current/milling/turning/sheet-metal/injection，临时切换制造过程后恢复。results 仅读当前树，不保证仍对应最新模型。close 关闭面板。run/close 要求 confirm=true，需可见桌面。")]
+    [McpServerTool(Name = "sw_dfmxpress"), Description("DFMXpress。status（默认）检查安装与回调，load 加载插件。start、run、results、close 未实现，返回 FEATURE_NOT_IMPLEMENTED。独立规则检查请用 sw_dfm_check。")]
     public Task<CallToolResult> DfmXpress(string action = "status", string? document = null, string process = "current",
-        bool confirm = false, CancellationToken ct = default) => Do(w => w.DfmXpress(action, document, process, confirm), ct,
-            quietEvents: action?.Trim().ToLowerInvariant() is not ("status" or "results"));
+        bool confirm = false, CancellationToken ct = default) => DoAction("sw_dfmxpress", action, w => w.DfmXpress(action), ct,
+            quietEvents: action == "load");
 
     [McpServerTool(Name = "sw_events"), Description("通过 COM 连接点订阅应用、文档及可选活动视图事件。start 可指定 document、trackAddIns=true（查询时采样插件回调变化）、trackIdle=true（>=1000ms 节流空闲事件）和 trackView=true（需指定 document，订阅活动视图显示模式/选集清除/销毁及 >=500ms 节流视图变换，不订阅每帧重绘）。read 读取 after 序号之后的记录（可用 limit 限制单次返回条数），stop 取消全部订阅。最多保留 512 条，重启清空。")]
     public Task<CallToolResult> Events(string action = "read", string? document = null, long after = 0, int limit = 100, bool trackAddIns = false,

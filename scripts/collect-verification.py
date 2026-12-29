@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from verification_evidence import check_build, check_occt, digest, load, observations_ok, plugin_evidence, cli_log_ok
+from verification_evidence import ACTION_SCOPE, action_evidence, rejection_valid, check_build, check_occt, digest, load, observations_ok, plugin_evidence, cli_log_ok
 
 
 def _is_dialog_window(window):
@@ -146,99 +146,6 @@ def flow_startup_countdown(events, calls):
     return matched
 
 
-def _empty_plastics_helper(w):
-    # SOLIDWORKS can leave a non-modal balloon or browser host beside the material picker.
-    # Both helper classes must be empty, enabled, non-dialog windows with no blocking flags.
-    return (w.get('windowClass') in ('swBalloonTip', 'Internet Explorer_Hidden')
-            and w.get('title') == '' and w.get('text') == [] and w.get('enabled') is True
-            and w.get('dialog') is False and w.get('blocking') is False and w.get('blockedOwner') is False)
-
-
-def _confirmed_polymer_wait(dialog, start, elapsed, end):
-    # Selection and post-dialog frame recovery are verified in the native process.
-    wait, ready, restored = (dialog.get(k) for k in ('waitStartMs', 'readyMs', 'restoredMs'))
-    return (all(type(t) is int for t in (wait, ready, restored))
-            and start <= wait < elapsed < ready <= restored <= end
-            and ready - wait <= 20_000)
-
-
-def plastics_dialogs(events, calls):
-    """Match the native dialogs actually handled during the dedicated CFPW fixture."""
-    prepared = [i for i,c in enumerate(calls) if c.get("tool")=="sw_plastics_study" and
-                c.get("arguments",{}).get("action")=="prepare" and c.get("isError") is False]
-    if len(prepared)!=1 or prepared[0]+1>=len(calls):
-        return set()
-    call, follow = calls[prepared[0]:prepared[0]+2]
-    data = call.get("response",{}).get("data") or {}
-    pid, frame = data.get("processId"), data.get("frame")
-    request = call.get("requestId")
-    args = call.get("arguments",{})
-    if (not _positive_int(pid) or not _positive_int(request) or not frame or call["response"].get("ok") is not True
-            or args.get("confirm") is not True or not args.get("channel") or not args.get("gate")
-            or data.get("action")!="prepare" or data.get("stages")!="cfpw" or not data.get("document")
-            or data["document"]!=args.get("document") or not 0<call.get("elapsedMs",0)<90000):
-        return set()
-    steps = data.get("transitions",[])
-    if [s.get("step") for s in steps] != ["new","simulation-start","simulation","polymer","gate","cooling","water","mold","steel","inlet","verified"]:
-        return set()
-    times = [s.get("elapsedMs") for s in steps]
-    if (not all(type(t) is int and t>=0 for t in times) or times[-1]>call["elapsedMs"]+20
-            or any(a>b for a,b in zip(times,times[1:]))):
-        return set()
-    dialogs = {d["step"]:d for d in data.get("dialogs",[]) if d.get("verified") is True and d.get("handle")}
-    names = {"simulation":"SOLIDWORKS Plastics","polymer":"聚合物","water":"冷却剂","steel":"模具"}
-    if not all(k in dialogs and dialogs[k].get("title")==names[k] for k in ("polymer","water","steel")):
-        return set()
-    recovery = follow.get("response",{}).get("data") or {}
-    if (follow.get("tool")!="sw_session_status" or follow.get("isError") is not False
-            or recovery.get("processId")!=pid or recovery.get("processAlive") is not True
-            or recovery.get("connected") is not True or recovery.get("isHung") is not False
-            or recovery.get("potentiallyBlocked") is not False or recovery.get("blockingDialogCount")!=0
-            or classify_monitor_event({"status":recovery})=="blocking"
-            or not any(w.get("handle")==frame and w.get("enabled") is True for w in recovery.get("windows",[]))):
-        return set()
-    matched=set()
-    for i,event in enumerate(events):
-        if event.get("requestId")!=request or event.get("waitingFor")!="sw_plastics_study":
-            continue
-        if classify_monitor_event(event)!="blocking":
-            continue
-        s = event.get("status",{})
-        elapsed = s.get("operationElapsedMs")
-        if (not _positive_int(elapsed) or s.get("processId")!=pid or s.get("connected") is not True or
-                s.get("processAlive") is not True or s.get("comOperationRunning") is not True or s.get("textTruncated") is not False):
-            return set()
-        step = next((steps[j]["step"] for j in range(len(times)-1) if times[j]<=elapsed<times[j+1]),None)
-        if step not in dialogs or step not in names:
-            return set()
-        windows = s.get("windows",[])
-        mains = [w for w in windows if w.get("handle")==frame and w.get("windowClass","").startswith("Afx:")
-                 and "Sample.SLDPRT" in w.get("title","") and not _is_dialog_window(w)]
-        handles = [w.get("handle") for w in windows]
-        if not all(handles) or len(set(handles)) != len(handles):
-            return set()
-        visible = [w for w in windows if w not in mains and not _empty_plastics_helper(w)]
-        if (len(mains)!=1 or len(visible)>1 or len(visible)!=s.get("dialogCount")
-                or len(visible)!=s.get("blockingDialogCount") or (not visible and mains[0].get("enabled") is not False)):
-            return set()
-        # Only attribute a Windows busy flag to loading the *polymer database* when
-        # this exact frame is disabled, no dialog is visible, the picker later opened,
-        # and both the picker and the whole operation verifiably recovered.
-        if s.get("isHung") is not False:
-            if (s.get("isHung") is not True or s.get("potentiallyBlocked") is not True or visible
-                    or step != "polymer" or mains[0].get("enabled") is not False
-                    or not _confirmed_polymer_wait(dialogs[step], times[3], elapsed, times[4])):
-                return set()
-        # The frame is disabled while the add-in constructs or closes its material dialog.
-        # Any surviving window must have the same handle and title verified by the CLI.
-        if visible and not (visible[0].get("handle")==dialogs[step]["handle"] and
-                            visible[0].get("title")==names[step] and visible[0].get("windowClass")=="#32770"
-                            and visible[0].get("blockedOwner") is True):
-            return set()
-        matched.add(i)
-    return matched
-
-
 def collect(results, basic=False):
     results = results.resolve()
     root = Path(__file__).resolve().parents[1]
@@ -278,8 +185,9 @@ def collect(results, basic=False):
                      and (released if control.get('owned') is True else basic and control.get('owned') is False))
     if not controller_ok:
         failures.append('受控进程身份或清理记录不完整')
-    monitor, countdown, handled = [], [], []
+    monitor, countdown = [], []
     plugins = plugin_evidence([])
+    action_coverage = {}
     precision, geometry = [], []
     volume_ok = geometry_ok = True
     for name in suites + native:
@@ -296,7 +204,7 @@ def collect(results, basic=False):
                  and not row.get('failure') and row.get('binarySha256') == target['binarySha256']
                  and passed == len(checks) > 0 and bool(calls))
         for call in calls:
-            if call['tool'] not in discovered or type(call.get('isError')) is not bool:
+            if call['tool'] not in discovered or type(call.get('isError')) is not bool or not rejection_valid(call):
                 valid = False
             if call.get('isError') is False and not call.get('backgroundObservation'):
                 if call.get('response', {}).get('ok') is not True:
@@ -309,6 +217,12 @@ def collect(results, basic=False):
         if name in native:
             valid &= row.get('case') == name[7:] and bool(row.get('actual')) and not any(
                 row.get(key) for key in ('cleanupBlocked', 'cleanupFailure', 'startupRestoreFailure'))
+            if name[7:] in ACTION_SCOPE:
+                scoped = action_evidence(name[7:], calls)
+                if scoped is None:
+                    valid = False
+                else:
+                    action_coverage[scoped['tool']] = scoped
             if name == 'native-inspection':
                 valid &= row.get('bridgeSha256') == target['inspectionBridgeSha256']
             if name in ('native-scanto3d', 'native-motion'):
@@ -326,11 +240,8 @@ def collect(results, basic=False):
             expected_events = set()
             if name == 'native-flow':
                 expected_events = flow_startup_countdown(events, calls)
-            if name == 'native-plastics':
-                expected_events = plastics_dialogs(events, calls)
             for i, event in enumerate(events):
-                known = handled if name == 'native-plastics' else countdown
-                (known if i in expected_events else monitor).append(dict(suite=name, **event))
+                (countdown if i in expected_events else monitor).append(dict(suite=name, **event))
         names = required.get(name, {})
         volumes, shapes = row.get('precisionObservations', []), row.get('geometryObservations', [])
         volume_ok &= observations_ok(volumes, names.get('precisionObservations', [])) and row.get('strictVolumePassed', True) is True
@@ -376,7 +287,7 @@ def collect(results, basic=False):
         'generatedAt': datetime.datetime.now().astimezone().isoformat(),
         'basicPassed': basic_passed, 'fullAcceptancePassed': full, 'functionalSuccess': functional,
         'strictVolumePassed': strict_volume, 'strictGeometryPassed': strict_geometry,
-        'skipped': skipped, 'failures': failures, 'pluginCoverage': plugins, 'cli': cli, 'controller': control,
+        'skipped': skipped, 'failures': failures, 'pluginCoverage': plugins, 'actionCoverage': action_coverage, 'cli': cli, 'controller': control,
         'independentChecksPassed': independent, 'independentStepVerification': occt,
         'independentFreeformVerification': freeform, 'suites': summaries,
         'precisionObservations': precision, 'geometryObservations': geometry,
@@ -384,9 +295,7 @@ def collect(results, basic=False):
         'directSuccessfulTools': sorted(used), 'missingDirectTools': sorted(discovered-used),
         'checksPassed': sum(x['checksPassed'] for x in summaries), 'checksTotal': sum(x['checksTotal'] for x in summaries),
         'toolCalls': sum(x['calls'] for x in summaries), 'expectedErrorCalls': sum(x['expectedErrorCalls'] for x in summaries),
-        'sessionObservation': {'samples': len(monitor)+len(countdown)+len(handled),
-            'plasticsDialogObservations': len(handled), 'plasticsDialogs': handled,
-            'plasticsPolymerBusySamples': sum(e['status']['isHung'] is True for e in handled),
+        'sessionObservation': {'samples': len(monitor)+len(countdown),
             'flowStartupCountdownObservations': len(countdown), 'flowStartupCountdown': countdown,
             'unexpectedDialogObservations': len(blocked), 'dialogs': blocked,
             'nonBlockingDialogObservations': len(non_blocking), 'nonBlockingDialogs': non_blocking},

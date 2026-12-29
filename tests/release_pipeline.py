@@ -55,92 +55,9 @@ def test_countdown(root):
     print("PASS Flow countdown requires matching recovery and rejects unknown dialogs")
 
 
-def test_plastics_dialogs(root):
-    import copy
-    import runpy
-    detect = runpy.run_path(str(root / "scripts/collect-verification.py"))["plastics_dialogs"]
-    main = dict(title="SOLIDWORKS Design Premium 2026 - [Sample.SLDPRT *]",windowClass="Afx:3",handle="0x42",enabled=False)
-    status = dict(processId=8, connected=True, processAlive=True, isHung=False, textTruncated=False,
-                  comOperationRunning=True, blockingDialogCount=0, dialogCount=0, potentiallyBlocked=True, windows=[main])
-    actions = ["new","simulation-start","simulation","polymer","gate","cooling","water","mold","steel","inlet","verified"]
-    transitions = [dict(step=s,elapsedMs=1200*i) for i,s in enumerate(actions)]
-    dialogs = [dict(step=s,title=t,handle=h,verified=True) for s,t,h in
-               [("polymer","聚合物","0x72"),("water","冷却剂","0x82"),("steel","模具","0x92")]]
-    data = dict(action="prepare",document="d",stages="cfpw",processId=8,frame="0x42",transitions=transitions,dialogs=dialogs)
-    calls = [dict(tool="sw_plastics_study",requestId=9,elapsedMs=13000,isError=False,
-                  arguments=dict(document="d",action="prepare",gate="g",channel="ch",confirm=True),response=dict(ok=True,data=data)),
-             dict(tool="sw_session_status",isError=False,response=dict(ok=True,data=dict(status,
-                  potentiallyBlocked=False,windows=[dict(main,enabled=True)])))]
-    dialog = dict(windowClass="#32770",title="冷却剂",handle="0x82",blockedOwner=True,dialog=True)
-    events = [dict(requestId=9, waitingFor="sw_plastics_study",status=dict(status,operationElapsedMs=4200)),
-              dict(requestId=9, waitingFor="sw_plastics_study",status=dict(status,operationElapsedMs=7250,
-                   windows=[main,dialog],blockingDialogCount=1,dialogCount=1))]
-    assert detect(events,calls)=={0,1}
-    for change in [dict(title="警告"),dict(handle="0xc1"),dict(blockedOwner=False)]:
-        changed=copy.deepcopy(events)
-        changed[1]["status"]["windows"][1].update(change)
-        assert not detect(changed,calls)
-    for change in [dict(operationElapsedMs=5400),dict(textTruncated=True),dict(isHung=True),dict(processId=7)]:
-        changed=copy.deepcopy(events)
-        changed[0]["status"].update(change)
-        assert not detect(changed,calls)
-    assert not detect(events, calls[:1])
-    assert not detect(events, [dict(calls[0],isError=True),calls[1]])
-    assert not detect(events, [calls[0],dict(calls[1],response=dict(data=status))])
-    # In SW 2026 an empty non-modal helper can coexist with the verified material window.
-    for cls in ("swBalloonTip", "Internet Explorer_Hidden"):
-        helper = dict(windowClass=cls, handle="0xabc", title="", text=[], enabled=True,
-                      dialog=False, blocking=False, blockedOwner=False)
-        changed = copy.deepcopy(events)
-        changed[1]["status"]["windows"].append(helper)
-        assert detect(changed, calls) == {0, 1}, cls
-        for field, value in (("windowClass","unknown"),("title","warning"),("text",["OK"]),
-                             ("blockedOwner",True),("dialog",True),("blocking",True),
-                             ("enabled",False),("handle","0x82")):
-            invalid = copy.deepcopy(changed)
-            invalid[1]["status"]["windows"][-1][field] = value
-            assert not detect(invalid, calls), field
-
-    # A single delayed Windows response can only be attributed to a measured, completed
-    # polymer database load. Missing timings, a real dialog, or a failed recovery must fail.
-    loading = copy.deepcopy(events)
-    loading[0]["status"]["isHung"] = True
-    timed = copy.deepcopy(calls)
-    polymer = timed[0]["response"]["data"]["dialogs"][0]
-    polymer.update(waitStartMs=3700, readyMs=4400, restoredMs=4700)
-    assert detect(loading, timed) == {0, 1}
-    for field, value in (("waitStartMs",3500),("waitStartMs",4300),("readyMs",4100),
-                         ("restoredMs",4850),("restoredMs",4350),("readyMs",None),("verified",False)):
-        bad = copy.deepcopy(timed)
-        bad[0]["response"]["data"]["dialogs"][0][field] = value
-        assert not detect(loading, bad), field
-    for change in (dict(isHung=True),dict(connected=False),dict(processId=9),dict(potentiallyBlocked=True)):
-        bad = copy.deepcopy(timed)
-        bad[1]["response"]["data"].update(change)
-        assert not detect(loading, bad)
-    bad = copy.deepcopy(loading)
-    bad[0]["status"].update(dialogCount=1, blockingDialogCount=1,
-                            windows=[main,dict(dialog,title="聚合物",handle="0x72")])
-    assert not detect(bad, timed)
-    bad = copy.deepcopy(loading)
-    bad[1]["status"]["isHung"] = True
-    assert not detect(bad, timed)
-    long_wait = copy.deepcopy(timed)
-    info = long_wait[0]["response"]["data"]
-    for item in info["transitions"][4:]:
-        item["elapsedMs"] += 21000
-    info["dialogs"][0].update(readyMs=24000, restoredMs=25000)
-    long_wait[0]["elapsedMs"] += 21000
-    assert not detect(loading[:1], long_wait)
-    dialogs[0]["verified"]=False
-    assert not detect(events,calls)
-    print("PASS native Plastics monitor requires identified UI actions and recovery")
-
-
 def main():
     root = Path(__file__).resolve().parents[1]
     test_countdown(root)
-    test_plastics_dialogs(root)
     binary = root / "artifacts/server/SolidworksMcp.dll"
     sha = hashlib.sha256(binary.read_bytes()).hexdigest()
     schema = json.loads((root / "docs/tool-schema.json").read_text(encoding="utf8"))
@@ -168,7 +85,7 @@ def main():
                        exitObserved=True, closeResult=closed)
         save('controller.json', control)
         sys.path.insert(0, str(root / 'scripts'))
-        from verification_evidence import SAFETY_CHECKS, WALL_SKIP, WALL_FALLBACK, E2E_STEPS
+        from verification_evidence import ACTION_SCOPE, SAFETY_CHECKS, WALL_SKIP, WALL_FALLBACK, E2E_STEPS
         for cli in ('cli-safety', 'cli-e2e'):
             log = base / cli / 'run.log'
             log.parent.mkdir()
@@ -202,6 +119,12 @@ def main():
                 calls.extend(call('sw_bridge', action) for action in ('status', 'brep_summary', 'track_set', 'track_get',
                              'track_find', 'track_remove', 'undo_marker', 'undo_events', 'undo_step'))
                 calls.append(call('sw_drawing', 'auto_probe'))
+            if suite.startswith('native-') and suite[7:] in ACTION_SCOPE:
+                tool, allowed, denied = ACTION_SCOPE[suite[7:]]
+                calls.extend(call(tool, op) for op in sorted(allowed))
+                calls.extend(dict(tool=tool, isError=True, arguments=dict(action=op, confirm=True),
+                                  response=dict(ok=False, errorCode='FEATURE_NOT_IMPLEMENTED',
+                                                sideEffects=False, tool=tool, action=op)) for op in sorted(denied))
             if suite.startswith('native-'):
                 row.update(case=suite[7:], actual=dict(synthetic=True), bridgeSha256=target['inspectionBridgeSha256'],
                            nativeBridgeSha256=target['nativeBridgeSha256'])
@@ -278,7 +201,18 @@ def main():
                     (base / name).write_bytes(data)
                 save("summary.json", report)
 
+        raw = 'native-plastics/result.json'
+        original = read(raw)
+        reject({raw: dict(original, calls=original["calls"][:-1])})
+        fake = read(raw)
+        fake["calls"][-1] = call("sw_plastics_study", "run")
+        reject({raw: fake})
+        fake = read(raw)
+        fake["calls"][-1]["response"]["sideEffects"] = True
+        reject({raw: fake})
+        print("PASS missing rejections, unintended actions and side effects rejected")
         smoke = read('smoke/result.json')
+        reject({'smoke/result.json': dict(smoke, calls=smoke["calls"] + [call("sw_tolanalyst_study", " SOLVE ")])})
         reject({'smoke/result.json': dict(smoke, checks=smoke['checks'][:13] + [dict(passed=False)], functionalSuccess=True)})
         reject({'smoke/result.json': dict(smoke, success=False, functionalSuccess=True)})
         reject({'smoke/result.json': dict(smoke, checks=[])})

@@ -42,7 +42,7 @@ sw skill status                  # 检查内置 Skill 与各 Agent 宿主目录�
 - `daemon`：守护进程管理（`status` / `start` / `stop` / `restart` / `serve`，支持 `--idle-minutes N`）
 - `doc`（16）包含会话与文档、Tier 3 常驻桥接/撤销/追踪、无头文档读写、插件、工程图和标注、事件与工具调用记录。可用操作为 `drawing` / `drawing-annotation` / `events` / `headless` / `bridge` / `coverage` / `capabilities` / `addins` / `connect` / `status` / `list` / `new` / `open` / `activate` / `save` / `close`。
 - `sketch`（8）包含二维草图、三维点线、样条、几何关系、驱动尺寸和完全定义。可用操作为 `begin` / `entities` / `spline` / `relation` / `dim-add` / `dim-set` / `fully-define` / `end`。
-- `feature`（12）包含三维特征、ScanTo3D 网格重建与 FeatureWorks 识别。可用操作为 `list` / `plane` / `extrude` / `revolve` / `fillet` / `chamfer` / `linear-pattern` / `circular-pattern` / `sweep` / `loft` / `recognize` / `scan`。
+- `feature`（12）包含三维特征、ScanTo3D 网格拟合与已有特征读取。可用操作为 `list` / `plane` / `extrude` / `revolve` / `fillet` / `chamfer` / `linear-pattern` / `circular-pattern` / `sweep` / `loft` / `recognize` / `scan`。
 - `asm`（8）包含组件定位、配合与干涉检查、Toolbox、Routing。可用操作为 `add` / `list` / `transform` / `entity` / `mate` / `interference` / `routing` / `toolbox`。
 - `view`（5）包含视图、几何与精度核验、Visualize 渲染与动画。可用操作为 `visualize` / `capture` / `geometry` / `validate` / `curve-check`。
 - `select`（7）包含选择集、持久引用与通用 COM 查询及调用。可用操作为 `select` / `ref-create` / `ref-resolve` / `api-search` / `api-describe` / `api-invoke` / `array-read`。
@@ -50,7 +50,7 @@ sw skill status                  # 检查内置 Skill 与各 Agent 宿主目录�
 - `sim`（20）包含Simulation、Motion、Flow、Plastics、CAM、Costing、Sustainability。可用操作为 `cam` / `flow-feature` / `flow-results` / `flow-project` / `motion-legacy` / `fea` / `fea-setup` / `fea-run` / `fea-results` / `fea-advanced` / `motion` / `motion-setup` / `motion-run` / `flow` / `flow-setup` / `flow-run` / `plastics-study` / `plastics` / `costing` / `sustainability`。
 - `batch`：声明式批处理（`sw batch --file <path>` / `--stdin` / `--json '<json>'`）
 
-[工程图、原生插件与事件](references/native-workflows.md) 包含实机核验方法和已知限制。原生 Plastics、DFMXpress、TolAnalyst、FeatureWorks 和曲面向导等前台流程应独占测试桌面。先确认版本、界面语言、活动文档和插件状态。
+[工程图、原生插件与事件](references/native-workflows.md) 列出各动作的实际支持范围。调用前查看 `sw doc capabilities` 的 `actionSupport`。收到 `FEATURE_NOT_IMPLEMENTED` 时停止该动作，说明缺失能力。不得用鼠标、键盘、控件操作或人工代做补齐步骤，不得把独立估算写成原厂求解。
 
 **SOLIDWORKS 2026**　自动化新建或打开文档时，优先使用空实例。CLI 临时停用已加载的 CAM，以避免原生退出。通过同一会话关闭最后一个文档后确认 `camRestoreWarning` 为空。若在界面关闭文档或重启了守护进程，检查 `sw doc addins`，必要时在空实例执行 `sw doc addins --action restore_cam`。保留 CAM 新建零件可用 `sw doc new --kind part --keep-cam true`，不要在有未保存工作的实例测试装配体创建。
 

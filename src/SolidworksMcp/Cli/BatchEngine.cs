@@ -230,6 +230,15 @@ internal static partial class BatchEngine
             throw new CliArgumentException("batch 步骤列表不能为空。");
 
         var plan = Preflight(stepsArray);
+        foreach (var step in plan)
+        {
+            if (ActionSupport.CheckArguments(step.Tool.LegacyName, step.Args) is not { } rejection) continue;
+            rejection["phase"] = "preflight";
+            rejection["failedStep"] = step.Id;
+            rejection["completed"] = 0;
+            rejection["results"] = new JsonArray();
+            return (false, rejection);
+        }
         var results = new JsonArray();
         var dataById = new Dictionary<string, JsonNode?>(StringComparer.OrdinalIgnoreCase);
         var envById = new Dictionary<string, JsonObject?>(StringComparer.OrdinalIgnoreCase);
@@ -253,7 +262,18 @@ internal static partial class BatchEngine
                 try
                 {
                     var resolvedArgs = (JsonObject)ResolveNode(rawArgs, stepId, dataById, envById, prevData, prevEnv)!;
-                    if (atomicUndo && !undoRecorded && undoHooks != null && IsAtomicUndoCandidate(tool, resolvedArgs, out var docHandle))
+                    // References may resolve to an unavailable action. Reject it before undo or dispatch.
+                    if (ActionSupport.CheckArguments(tool.LegacyName, resolvedArgs) is { } unsupported)
+                    {
+                        unsupported["id"] = stepId;
+                        unsupported["cmd"] = tool.FullCommand;
+                        results.Add(unsupported);
+                        failedStep ??= stepId;
+                        allOk = false;
+                        break;
+                    }
+                    if (atomicUndo && !undoRecorded && undoHooks != null &&
+                        IsAtomicUndoCandidate(tool, resolvedArgs, out var docHandle))
                     {
                         try
                         {

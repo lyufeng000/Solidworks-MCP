@@ -52,7 +52,7 @@ public sealed partial class SwWorker
 
     object RequestSimulationEdition(string edition, SwKnownCommand command)
     {
-        Need(RunKnownCommand(null, command, allowActiveCommand: false, requireEnabled: true),
+        Need(RunKnownCommand(command),
             $"SOLIDWORKS 未接受 Simulation {edition} 命令，请检查原生插件菜单及许可。");
         requestedSimulationEdition = edition;
         return TryGetSimulationAddIn() ?? throw new InvalidOperationException(

@@ -527,6 +527,11 @@ internal static class CliApp
         }
 
         var parsed = CliArgParser.ParseForTool(tool, rest);
+        if (ActionSupport.CheckArguments(tool.LegacyName, parsed.Args) is { } rejection)
+        {
+            CliJson.WriteStdout(rejection, parsed.Pretty);
+            return CliExitCodes.ExecutionError;
+        }
         var pipeName = IpcProtocol.GetPipeName();
         var req = new IpcRequest
         {

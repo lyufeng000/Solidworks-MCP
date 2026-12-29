@@ -34,7 +34,7 @@ MCP 退出只释放自身对象引用，不退出 SW。SW 退出后再次连接�
 - `SwTools.Workflows.cs` 与 `SwTools.Plastics.cs` 注册专项入口。通过 `Cli/ToolRegistry.cs` 解析命令，命令帮助与 MCP 参数来自相同定义。Flow 厂商日志可能写入进程标准输出。stdio 模式保留单独的协议输出句柄，将原生 stdout 转到 stderr。
 - `BridgeAddinHost.cs` 与 `src/BridgeAddin/BridgeAddin.cs` 实现 Tier 3 统一常驻轻量 `ISwAddin` 桥接器（`SolidworksMcp.BridgeAddin.dll`，`protocolMajor=1`），仅开放固定白名单操作码（`inspection`、`scan_mesh`、`legacy_motion`、`brep_summary`、`assembly_transforms`、`undo_marker`/`undo_events`、`auto_drawing_probe`/`auto_drawing_enqueue`/`auto_drawing_poll`/`auto_drawing_generate`），严禁任意反射、脚本或程序集路径执行。主机侧通过 `%LOCALAPPDATA%\SolidworksMcp\bridge-shadow\<sha8>\` Shadow-Copy 副本向 `HKCU` 注册并清理过期目录，避免 .NET 4.8 同 AppDomain 锁定安装目录 DLL；同时自动删除 `HKCU\Software\SolidWorks\AddInsStartup\{clsid}` 并在本会话启动的实例退出前优雅卸载。
 - `InspectionHost.cs` 保留对历史单次桥接组件 `SolidworksMcp.InspectionBridge.dll` 与 `SolidworksMcp.NativeBridge.dll` 的平滑回退兼容；默认优先走常驻 `BridgeAddinHost`，仅在 `SolidworksMcp.BridgeAddin.dll` 缺失时自动回退。`SWAutoDrawings.AutoDrawingsComBridge` 严格禁止跨进程 `CoCreateInstance`，仅允许在 `SLDWORKS.exe` 同进程 `BridgeAddin` 内激活并轮询真实任务终态。
-- `NativeControls.cs` 和 `NativeMenu.cs` 对前台步骤核对窗口所属进程、页面和结果。机器翻译、修改显示语言、折叠属性页或抢占前台都会影响识别。不得根据窗口消失推断成功。
+- `ActionSupport.cs` 定义受限工具的动作清单。MCP 在进入 COM 队列前拦截未实现动作，CLI 在发送请求前检查，批处理在预检阶段拒绝包含已知未实现动作的计划。窗口状态探针只用于诊断。进程内桥接器只向自己的消息窗口调度白名单请求。
 - `FlowResults.cs` 使用明确指定的 FLD。收敛判据须核对同次求解的目标记录。`FlowFieldGrid.cs` 以毫米生成规则坐标，按米调用场量求值器。VTI 保留原场量顺序，标记 6、7、8 同时存在时另存速度向量。
 - `ToolboxCatalog.cs` 通过 Windows SQLite 只读访问本机启用的目录。有限的配置表达式由 `ToolboxRules.cs` 解析。无法确定的字段或冲突尺寸会阻止创建。模型只在临时工作文件中改变，另存前校验尺寸、压缩状态和实体。
 - `CamInterfaces.cs` 和 `CamSimulation.cs` 仅声明所需的双接口成员。运行前核对文档、单位和装夹，写操作需显式确认。后处理会再次调用差异仿真。

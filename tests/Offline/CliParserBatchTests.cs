@@ -14,6 +14,7 @@ static class CliParserBatchTests
     // 供反射构建真实 ToolDescriptor 的测试桩方法
     sealed class FakeCliTools
     {
+        public static void StudyStub(string document = "", string action = "read", bool confirm = false) { }
         public static void EventsStub(string action = "read", long after = 0, int limit = 100) { }
         public static void ConstraintsStub(string document, string[][]? constraints = null, double depthMm = 10.0) { }
         public static void NullableJsonStub(string document, JsonElement? nativeParameters = null, JsonElement? expectations = null) { }
@@ -41,7 +42,8 @@ static class CliParserBatchTests
         var constraintsTool = MakeTool("feature", "constraints", "sw_constraints_stub", nameof(FakeCliTools.ConstraintsStub));
         var nullableJsonTool = MakeTool("sim", "flow", "sw_flow", nameof(FakeCliTools.NullableJsonStub));
 
-        ToolRegistry.RegisterOfflineTools([eventsTool, constraintsTool, nullableJsonTool]);
+        var study = MakeTool("sim", "plastics-study", "sw_plastics_study", nameof(FakeCliTools.StudyStub));
+        ToolRegistry.RegisterOfflineTools([eventsTool, constraintsTool, nullableJsonTool, study]);
 
         // 1. ToolRegistry 类型格式化与示例支持 long 与 string[][]
         {
@@ -114,6 +116,32 @@ static class CliParserBatchTests
             var boundDouble = CliArgParser.BindToMethodArguments(constraintsTool, okDouble.Args, CancellationToken.None);
             Check(boundDouble[2] is double d && Math.Abs(d - 10.5) < 1e-12,
                 "CliArgParser still accepts standard decimal double 10.5");
+        }
+
+        // Unavailable actions are rejected even with confirmation. Literal actions block the entire plan.
+        {
+            var plan = JsonNode.Parse("""
+                {"atomicUndo":true,"steps":[
+                  {"id":"s1","cmd":"doc events","args":{"action":"read"}},
+                  {"id":"s2","cmd":"sim plastics-study","args":{"action":"prepare","confirm":true}}
+                ]}
+                """)!;
+            var (ok, result) = await BatchEngine.ExecuteAsync(plan, null,
+                (_, _, _, _) => throw new Exception("must reject before dispatch"), CancellationToken.None);
+            Check(!ok && result["failedStep"]?.ToString() == "s2" && result["completed"]?.GetValue<int>() == 0
+                && result["errorCode"]?.ToString() == "FEATURE_NOT_IMPLEMENTED" && result["sideEffects"]?.GetValue<bool>() == false,
+                "Literal unavailable actions reject before any batch step");
+            plan["steps"]![1]!["args"]!["action"] = "$s1.operation";
+            int dispatched = 0;
+            var (dynamicOk, dynamicResult) = await BatchEngine.ExecuteAsync(plan, null, (_, _, _, _) =>
+            {
+                dispatched++;
+                var data = new JsonObject { ["operation"] = "prepare" };
+                return Task.FromResult<(bool, JsonNode?, string?, JsonObject?)>((true, data, null, null));
+            }, CancellationToken.None);
+            Check(!dynamicOk && dispatched == 1 && dynamicResult["completed"]?.GetValue<int>() == 1
+                && dynamicResult["results"]?[1]?["errorCode"]?.ToString() == "FEATURE_NOT_IMPLEMENTED",
+                "Interpolated unavailable actions never dispatch");
         }
 
         // 4. BatchEngine 预检接受 JsonElement? 参数中的 $s1.ref 插值（含嵌套对象/数组）

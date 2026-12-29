@@ -164,7 +164,6 @@ public sealed partial class SwWorker : IDisposable
         requestedSimulationEdition = null;
         camPausedForOpen = false;
         _flowDocs.Clear();
-        plasticsJobs.Clear();
         nativeCostingCache.Clear();
         ClearSimulationAdvancedState();
         objects.Clear();
@@ -500,7 +499,6 @@ public sealed partial class SwWorker : IDisposable
             adoptedChosen = true;
             if (visible) app.Visible = true;
             chosenPid = app.GetProcessID();
-            if (spawnedNew && visible) HandleStartupNotice(chosenPid);
             Volatile.Write(ref connectedProcessId, chosenPid);
             Volatile.Write(ref connectedRevision, revision);
 
@@ -811,6 +809,20 @@ public sealed partial class SwWorker : IDisposable
         }
         if (type == typeof(object)) return e.ValueKind switch { JsonValueKind.String => e.GetString(), JsonValueKind.True => true, JsonValueKind.False => false, JsonValueKind.Number => e.TryGetInt32(out var n) ? (object)n : e.GetDouble(), _ => throw new ArgumentException("不支持的 JSON 值。") };
         return JsonSerializer.Deserialize(e.GetRawText(), type);
+    }
+
+    static void RunCleanup(Exception? primaryError, Action cleanup, string cleanupContext)
+    {
+        try
+        {
+            cleanup();
+        }
+        catch (Exception cleanupError)
+        {
+            if (primaryError != null)
+                throw new AggregateException($"{cleanupContext}：{cleanupError.Message}", primaryError, cleanupError);
+            throw;
+        }
     }
 
     [DllImport("ole32.dll")] static extern int GetRunningObjectTable(int reserved, out IRunningObjectTable prot);

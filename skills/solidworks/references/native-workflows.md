@@ -22,11 +22,11 @@
 
 Inspection 优先使用正常启动且已加载 Inspection 的 SW 实例。自动化启动时手工加载可能出现模板路径提示。确认回调后，在已保存且可写的活动工程图上使用 `sw inspect inspection`。先 read，再 create，默认采用本机 default.swidot，可给出自有模板。写入使用随附的 .NET Framework 加载项，在当前用户下临时注册执行，完成后卸载并清理。已有工程不会被替换。自动提取后先检查 characteristicIds，手动模式才使用 add。用 balloons 应用气泡设置，再保存并重开核对编号。不要盲目重试未确认的写入。
 
-## 前台操作和文件边界
+## 接口和文件边界
 
 这些专项以简体中文 SOLIDWORKS 2026 SP5.2 为实测环境。插件须已安装并有相应许可。先核对 `sw doc status`、文档路径和活动配置。测试时使用工作目录中的新模型。每个专项在独立实例中完成可降低插件相互影响。
 
-- DFMXpress、TolAnalyst、Plastics、FeatureWorks 和 ScanTo3D 曲面向导会访问原厂窗口。保持桌面解锁、目标程序在前台、属性页及图形区可见。TolAnalyst 和 Plastics 部分步骤会暂时移动鼠标，期间不要切换窗口。遇到陌生提示先检查状态和原文。
+- 仅使用程序接口和可验证的文件读写。插件安装、加载成功或向导状态为可用都不能证明相应动作已实现。不要操作窗口补齐缺失步骤。
 - 三维草图用 `sw sketch begin --three-d true`。在 `entities` 中用 `{"kind":"point","position":[0,0,2]}` 或 `{"kind":"line","start":[-70,0,18],"end":[70,0,18]}` 指定模型坐标，单位 mm。保存返回的点或线段句柄。三维点线不能混入二维草图。
 - 用 `sw schema <组> <命令>` 查看当前参数。以下给出 JSON 字段名，CLI 长选项使用连字符。句柄只在当前守护进程和相应文档中有效。修改前核对对象和名称，失败后重新读取文档状态，避免重复写入。
 - Inspection、旧 Motion 和 ScanTo3D 的网格读取默认走常驻 `SolidworksMcp.BridgeAddin.dll`（经 Shadow-Copy 副本在 `HKCU` 注册并清理 `AddInsStartup`，本会话启动的实例退出前自动卸载），仅在统一桥接缺失时平滑回退到单次 `InspectionBridge.dll` / `NativeBridge.dll`。组件仅处理固定白名单请求，不要在执行中强制关闭 SW。
@@ -62,18 +62,16 @@ Inspection 优先使用正常启动且已加载 Inspection 的 SW 实例。自�
 
 ## DFMXpress 与 TolAnalyst
 
-- `sw inspect dfmxpress` 选择活动零件，按需 `load`。用 `run` 加 `confirm=true` 执行原生规则（优先经 `IDFMEngine` COM 触发，不可用时自动回退至任务窗格控件点击路径；结果树支持中英文通过/失败/忽略规则分组），`process` 取 `current/milling/turning/injection/sheet-metal`。检查规则总数、通过、失败、忽略及问题实例。命令执行成功的零件仍可能违反规则。临时切换的制造过程应在结束时恢复。`start` 只打开界面，`results` 只读取当前结果树。改件后重新运行，完成后用 `close` 加确认关闭面板。
-- `sw inspect tol-study` 在含 DimXpert 定义的毫米装配体中先 `load`、`read`。保存文件并展开属性页。用 `solve` 加 `confirm=true` 创建研究。给出 `fromFeature/toFeature`（特征名@零件实例）、`fromBound/toBound`（`min/max/center`）、`axis`（`x/y/z`）以及从基体开始的 `sequence`。按主次给出 `constraints`，每对先写后装零件的特征，如 `[["Plane1@cover-1","Plane4@housing-1"]]`。名称取本机实际返回值。检查名义、最小、最大间隙、RSS 和贡献列表。成功后另行保存并重开核对研究。
+- `sw inspect dfmxpress` 仅支持 `status` 与 `load`。`start`、`run`、`results`、`close` 未实现。
+- `sw inspect tol-study` 在活动装配体中用 `load` 加载插件，`read` 读取组件与 DimXpert 特征。研究枚举和 `solve` 未实现。不要把特征列表解读为已存在的研究或求解结果。
 - 内置 `sw inspect dfm` 和 `sw inspect tolanalyst` 可做独立估算。写报告时保留各自的计算依据。
 
 ## SOLIDWORKS Plastics
 
-**会生成原厂研究及求解文件。** 使用工作目录内已保存、可写、尚无旧算例的单实体零件。浇口与水道须按实际模型选择。不要在相同目录混用旧结果。
-
-1. 用 `sw sim plastics-study` 指定 `document`，先 `load`、`read`。写操作均加 `confirm=true`。
-2. `prepare` 接受 `gate`（草图点、顶点或面）、`polymer`（Generic material 下完整名称）和 `stages`。默认聚合物为 `ABS / Generic ABS`。`fp` 运行填充与保压，`fpw` 增加翘曲，`cfpw` 再加入冷却。`cfpw` 还需同一模型中单段空间直线的 `channel`，默认使用 Water、虚拟模具与 `Steel - P20`，`reverse` 可反向。工艺及网格初始设置取原厂默认。
-3. `mesh` 后核对网格、材料和工艺输入，用返回的 `inputSha256` 调用 `run`。启动成功不表示求解完成。轮询 `results`，确认 `verifiedThisRun=true` 后 `finish`。核对结果文件与指标并保存。
-4. 独立的 `sw sim plastics` 仍可检索材料、解析 PRC 和估算。不要将估算结果标为原厂求解。
+- `sw sim plastics-study` 的 `document` 必须指向已保存在本地的零件。`load` 加载插件，`read` 查看当前配置的网格、材料和工艺信息。
+- `results` 只读已有文件。`stages` 可取 `fp`、`fpw` 或 `cfpw`。核对 `bound`、`completed` 和各阶段报告。无法证明历史文件对应当前模型版本，`verifiedThisRun` 始终为 `false`。
+- `prepare`、`mesh`、`run`、`finish` 未实现。不能创建水道、分配材料或提交原厂求解。
+- `sw sim plastics` 可检索材料、解析 PRC 和估算。报告须标明计算引擎。
 
 ## Routing 与 Toolbox
 
@@ -86,9 +84,9 @@ Inspection 优先使用正常启动且已加载 Inspection 的 SW 实例。自�
 
 ## ScanTo3D 与 FeatureWorks
 
-- 用 `sw feature scan` 在空实例 `load`。`file` 检查 STL、三角面 OBJ 或 PLY，`mmPerUnit` 表示每单位的毫米数。多区域时用从 1 开始的 `region` 分别 `import`。导入只处理几何。对新文档用 `read` 核实网格数与 `IReveng` 向导可用性（`wizards`），`export` 需 `--path`（`.stl`/`.obj`/`.xyz`/`.wrl`/`.3ds`，拒绝覆盖）与 `--confirm true` 直接调用原生无 UI 导出，`mesh` 从 1 指定网格，数据分页和三角面顶点索引从 0 开始。
-- `surface` 使用原厂自动曲面向导（支持简体中文与英文界面），要求单一闭合网格，`detail` 范围为 0 到 100。`fit` 对全部或 `facetIndices` 指定的网格拟合 `plane/sphere/cylinder/cone`。先 `output=report` 看顶点残差。提供正的 `toleranceMm` 后可创建完整规则曲面或实体。规则拟合采用独立计算与 SW 几何核验，局部拟合不会自动保留原边界。导入、导出或创建几何须显式确认。
-- `sw feature recognize` 的 `read` 检查导入节点。`recognize` 加 `confirm=true`，在活动单实体零件 `document` 和 Parasolid 绝对路径 `path` 中任选一个。优先调用原生 `IFeatureWorksApp` COM 自动识别（返回 `engine=featureworks_com`，不要求简中界面）；若 COM 受前置状态（如空 `Tables`）或环境限制阻断，自动记录 `comFallbackDiagnostic` 并无缝回退到简中 UI 自动标准模式（可能清除工作零件中的空表格文件夹）。核对 `verified`、前后体积、中心和包围盒误差、未识别体以及实际特征，再保存新文档。几何一致不能证明恢复了原设计意图。
+- 用 `sw feature scan` 在空实例 `load`。`file` 检查 STL、三角面 OBJ 或 PLY，`mmPerUnit` 表示每单位的毫米数。多区域时用从 1 开始的 `region` 分别 `import`。导入只处理几何。对新文档用 `read` 核实网格数与 `IReveng` 向导可用性（`wizards`），`export` 需 `--path`（`.stl`/`.obj`/`.xyz`/`.wrl`/`.3ds`，拒绝覆盖）与 `--confirm true` 通过进程内接口读取网格后写文件。WRL 用米，其余格式用毫米，XYZ 只写点，3DS 最多支持 65535 个顶点和 65535 个面，`mesh` 从 1 指定网格，数据分页和三角面顶点索引从 0 开始。
+- `action=surface` 自动曲面向导未实现。用 `action=fit` 拟合平面、球面、柱面或锥面，可通过 `facetIndices` 限定范围。`output=surface` 或 `solid` 需要 `confirm=true` 和 `toleranceMm`。核对最大拟合误差和生成几何。
+- `sw feature recognize` 仅支持 `action=read`，读取已有实体、导入节点和特征。`action=recognize` 未实现。
 
 ## Visualize 与运动
 

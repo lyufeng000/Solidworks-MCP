@@ -38,50 +38,6 @@ INTERF_TOL = 1e-5
 POS_TOL = 1e-6
 
 
-def dismiss_utf8_startup_dialog(pid: int) -> bool:
-    """仅关闭本机开启 Windows Beta UTF-8 区域设置时 SOLIDWORKS 弹出的已知启动提示，绝不触碰任何未知弹窗。"""
-    shell = shutil.which("pwsh") or shutil.which("powershell")
-    if not shell or pid <= 0:
-        return False
-    ps = f"""
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-$root = [System.Windows.Automation.AutomationElement]::RootElement
-$pidCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, {pid})
-$dlgCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, "#32770")
-$candidates = [System.Collections.Generic.List[System.Windows.Automation.AutomationElement]]::new()
-foreach ($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children, $pidCond)) {{
-    if ($w.Current.ClassName -eq "#32770") {{ $candidates.Add($w) }}
-    foreach ($d in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, $dlgCond)) {{
-        $candidates.Add($d)
-    }}
-}}
-foreach ($d in $candidates) {{
-    $all = $d.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-    $isUtf8 = $false; $okBtn = $null
-    foreach ($el in $all) {{
-        $nm = $el.Current.Name
-        if ($nm -like "*Unicode UTF-8*" -or $nm -like "*UTF-8*") {{ $isUtf8 = $true }}
-        if ($el.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and ($nm -eq "确定" -or $nm -eq "OK")) {{ $okBtn = $el }}
-    }}
-    if ($isUtf8 -and $okBtn) {{
-        $okBtn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-        Write-Output "DISMISSED"
-        break
-    }}
-}}
-"""
-    try:
-        cp = subprocess.run([shell, "-NoProfile", "-Command", ps], capture_output=True, text=True, encoding="utf-8", timeout=15)
-        return "DISMISSED" in cp.stdout
-    except Exception:
-        return False
-
-
-class QuickAcceptError(RuntimeError):
-    """单步验收断言或命令执行失败。"""
-
-
 def parse_and_verify_png(path: pathlib.Path, expected_w: int, expected_h: int) -> dict[str, Any]:
     """纯标准库解码 8-bit RGB/RGBA PNG，校验文件头、尺寸及非纯色像素方差（拦截黑屏/白屏废图）。"""
     data = path.read_bytes()
@@ -502,26 +458,14 @@ def case_0_session_and_cli(r: SwCliRunner) -> dict[str, Any]:
 
     r.app_ref = conn["application"]["ref"]
     r.conn_info = conn
-    utf8_dismissed = False
-    if r.launched_by_test and conn.get("processId", 0) > 0:
-        # Windows 启用 Beta UTF-8 时 SW 冷启动会弹出已知提示框；仅精确匹配 *UTF-8* 文本后关闭，不屏蔽未知弹窗
-        for _ in range(3):
-            if dismiss_utf8_startup_dialog(int(conn["processId"])):
-                utf8_dismissed = True
-                time.sleep(0.3)
-                break
-            st_pre = r.cmd(["doc", "status"])
-            if st_pre.get("blockingDialogCount", 0) == 0:
-                break
-            time.sleep(0.4)
+    r.check_no_blocking_dialogs("0.4 初始会话", settle_seconds=3.0 if r.launched_by_test else 0.0)
     r.before_docs = r.cmd(["doc", "list"])
     r.original_active = next((d["document"] for d in r.before_docs if d.get("active")), None)
     r.check(
         "0.3 SOLIDWORKS 连接成功",
         conn.get("processId", 0) > 0 and bool(conn.get("revision")),
-        {"processId": conn.get("processId"), "revision": conn.get("revision"), "launchedByTest": r.launched_by_test, "utf8StartupDialogDismissed": utf8_dismissed},
+        {"processId": conn.get("processId"), "revision": conn.get("revision"), "launchedByTest": r.launched_by_test},
     )
-    r.check_no_blocking_dialogs("0.4 初始会话", settle_seconds=3.0 if r.launched_by_test else 0.0)
     r.case_timings.append({"case": "0_session_cli", "seconds": round(time.perf_counter() - t0, 2)})
     return conn
 

@@ -245,7 +245,6 @@ public sealed partial class SwWorker
         }
         foreach (var key in identities.Where(x => stale.Contains(x.Value)).Select(x => x.Key).ToArray()) identities.Remove(key);
         ForgetFlowDocument(document);
-        plasticsJobs.Remove(document);
         ForgetCostingDocument(document);
         ForgetSimulationDocument(document);
         ownedDocuments.Remove(document);

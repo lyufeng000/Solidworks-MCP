@@ -7,10 +7,10 @@
     <DefineConstants>$(DefineConstants);OFFLINE_TESTS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/SolidworksMcp/ActionSupport.cs" />
     <Compile Include="../../src/SolidworksMcp/ReviewGuards.cs" />
     <Compile Include="../../src/SolidworksMcp/ToolboxRules.cs" />
     <Compile Include="../../src/SolidworksMcp/ToolboxTables.cs" />
-    <Compile Include="../../src/SolidworksMcp/SustainabilitySplashMatcher.cs" />
     <Compile Include="../../src/SolidworksMcp/VisualProject.cs" />
     <Compile Include="../../src/SolidworksMcp/ScanMesh.cs" />
     <Compile Include="../../src/SolidworksMcp/ScanFit.cs" />
@@ -43,8 +43,6 @@
     <Compile Include="../../src/SolidworksMcp/Cli/SwDaemonServer.Paths.cs" />
     <Compile Include="../../src/SolidworksMcp/NativeCommands.cs" />
     <Compile Include="../../src/SolidworksMcp/Events.cs" />
-    <Compile Include="../../src/SolidworksMcp/DfmXpress.cs" />
-    <Compile Include="../../src/SolidworksMcp/ScanSurface.cs" />
     <Compile Include="../../src/SolidworksMcp/DocumentManagerService.cs" />
     <Compile Include="../../src/SolidworksMcp/BridgeAddinHost.cs" />
   </ItemGroup>

@@ -101,29 +101,20 @@ public sealed partial class SwWorker
             backgroundToolpathOver = ReadMember(cw, "IsBackgroundProcessForGTPOver") };
     }
 
-    public object DfmXpress(string action, string? document, string process, bool confirm)
+    public object DfmXpress(string action)
     {
+        Need(action is "status" or "load", "支持 status/load。");
         const string id = "{55AD5940-7906-458D-897F-5508B2891DC5}";
         var file = Path.Combine(SwCompatibility.InstallDir, "DFMXpress", "dfmaddinu.dll");
-        Need(action is "status" or "load" or "start" or "run" or "results" or "close", "支持 status/load/start/run/results/close。");
-        if (action == "run") Need(confirm && Document(document ?? "") is IPartDoc, "原生检查需 confirm=true 和活动零件。");
         int? code = null;
         var engine = App.GetAddInObject(id);
-        if (action is "load" or "run" && engine == null)
+        if (action == "load" && engine == null)
         {
             Need(File.Exists(file), "DFMXpress 未安装。");
             code = LoadOptionalAddIn(id, file);
             engine = App.GetAddInObject(id);
         }
-        if (action is "run" or "results" or "close")
-            return RunDfm(document ?? throw new ArgumentException("需要 document。"),
-                engine ?? throw new InvalidOperationException("请先加载 DFMXpress。"), action, process, confirm);
-        if (action == "start")
-        {
-            Need(Document(document ?? throw new ArgumentException("须指定 document。")) is IPartDoc, "请激活零件。");
-            Dispatch(engine ?? throw new InvalidOperationException("未取得 DFMXpress 引擎。"), "StartDFMExpress");
-        }
         return new { action, installed = File.Exists(file), loadCode = code, callback = engine != null,
-            interactive = action == "start", analysisVerified = false };
+            analysisVerified = false };
     }
 }

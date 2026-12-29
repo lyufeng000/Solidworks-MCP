@@ -2,9 +2,83 @@
 import hashlib
 import json
 import math
+import re
 import subprocess
 from collections import Counter
 from pathlib import Path
+
+
+# The native suites cover only these actions. A successful load cannot prove a solver ran.
+ACTION_SCOPE = {
+    'plastics': ('sw_plastics_study', {'load', 'read', 'results'}, {'prepare', 'mesh', 'run', 'finish'}),
+    'tolerance': ('sw_tolanalyst_study', {'load', 'read'}, {'solve'}),
+    'featureworks': ('sw_featureworks', {'read'}, {'recognize'}),
+    'dfm': ('sw_dfmxpress', {'status', 'load'}, {'start', 'run', 'results', 'close'}),
+    'scanto3d': ('sw_scanto3d', {'load', 'file', 'import', 'read', 'mesh', 'fit', 'export'}, {'surface'}),
+}
+
+
+UNAVAILABLE = {tool: actions for tool, _, actions in ACTION_SCOPE.values()}
+
+
+def rejection_valid(call):
+    tool = call.get('tool')
+    if tool not in UNAVAILABLE:
+        return True
+    action = str(call.get('arguments', {}).get('action', '')).strip().lower()
+    if action not in UNAVAILABLE[tool]:
+        return True
+    response = call.get('response', {})
+    return (call.get('isError') is True and response.get('ok') is False and
+            response.get('errorCode') == 'FEATURE_NOT_IMPLEMENTED' and
+            response.get('sideEffects') is False and response.get('tool') == tool and
+            response.get('action') == action)
+
+
+def action_evidence(case, calls):
+    tool, required, missing = ACTION_SCOPE[case]
+    passed, refused = set(), set()
+    for call in calls:
+        if call.get('tool') != tool:
+            continue
+        args = call.get('arguments', {})
+        action = str(args.get('action', 'status' if case == 'dfm' else 'read')).strip().lower()
+        response = call.get('response', {})
+        if action in missing:
+            if not rejection_valid(call):
+                return None
+            if args.get('confirm') is True:
+                refused.add(action)
+        elif call.get('isError') is False and response.get('ok') is True:
+            passed.add(action)
+    if passed != required or refused != missing:
+        return None
+    return dict(tool=tool, successful=sorted(passed), notImplemented=sorted(refused))
+
+
+def check_automation_sources(root):
+    # Read-only session diagnostics and our own bridge dispatch are allowed.
+    forbidden = re.compile(
+        r'\b(?:SetCursorPos|GetCursorPos|SetForegroundWindow|SwitchToThisWindow|BringWindowToTop|'
+        r'SendInput|keybd_event|mouse_event|SendKeys|WindowFromPoint|BitBlt|CopyFromScreen|'
+        r'AccessibleObjectFromWindow|IAccessible|UIAutomation\w*|System\.Windows\.Automation|'
+        r'WM_SETTEXT|WM_KEYDOWN|WM_KEYUP|WM_LBUTTONUP|WM_RBUTTONUP|SetWindowText[AW]?|PostMessage[AW]?|BM_CLICK|WM_COMMAND|WM_LBUTTONDOWN|WM_RBUTTONDOWN|pyautogui|pywinauto)\b', re.I)
+    message = re.compile(r'\bSendMessage(?:Timeout)?[AW]?\s*\(', re.I)
+    allowed = {
+        'src/BridgeAddin/BridgeAddin.cs': ('extern IntPtr SendMessageW(', 'SendMessageW(_dispatchHwnd, WM_BRIDGE_INVOKE,'),
+        'src/SolidworksMcp/SessionStatus.cs': ('extern nint SendMessageTimeout(', 'SendMessageTimeout(child, 0x000D,'),
+    }
+    hits = []
+    for folder in ('src', 'tests', 'scripts', 'deployment', 'skills/solidworks'):
+        for path in (root / folder).rglob('*'):
+            if (path.suffix.lower() not in {'.cs', '.c', '.cpp', '.py', '.ps1', '.psm1'} or
+                    set(path.parts) & {'bin', 'obj'} or path.resolve() == Path(__file__).resolve()):
+                continue
+            for i, line in enumerate(path.read_text(encoding='utf8').splitlines(), 1):
+                if forbidden.search(line) or (message.search(line) and not any(
+                        marker in line for marker in allowed.get(path.relative_to(root).as_posix(), ()))):
+                    hits.append(f'{path.relative_to(root)}:{i}')
+    return hits
 
 
 def digest(path):

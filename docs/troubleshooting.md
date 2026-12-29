@@ -62,4 +62,4 @@ SW 设置、模板和插件可能影响建模行为。服务暂时关闭“创�
 
 ## 切换装配时等待重建提示
 
-1.0.0 已移除激活时的 `swUserDecision`，改为明确延后重建。其他调用等待时可用独立 `sw_session_status` 检查对话框，实际处理交给 UI 工具。`sw_session_status` 会区分真正阻塞主窗口/所属窗口的模态弹窗（`blockingDialogCount`、`potentiallyBlocked=true`）与非模态信息/介绍窗（`nonBlockingDialogCount`，如 Sustainability 首次加载时的 `blockedOwner=false` 介绍窗）。详见 [弹窗实测与查询策略](session-monitoring.md)。
+1.0.0 已移除激活时的 `swUserDecision`，改为明确延后重建。其他调用等待时可用独立 `sw_session_status` 检查对话框，发现阻塞时停止后续操作并保留诊断信息。`sw_session_status` 会区分真正阻塞主窗口/所属窗口的模态弹窗（`blockingDialogCount`、`potentiallyBlocked=true`）与非模态信息/介绍窗（`nonBlockingDialogCount`，如 Sustainability 首次加载时的 `blockedOwner=false` 介绍窗）。详见 [弹窗实测与查询策略](session-monitoring.md)。
