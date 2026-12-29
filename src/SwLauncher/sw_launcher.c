@@ -328,8 +328,7 @@ static void write_stderr_utf8(const char* msg) {
 }
 
 static BOOL WINAPI launcher_ctrl_handler(DWORD ctrl_type) {
-    (void)ctrl_type;
-    return TRUE;
+    return ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT;
 }
 
 int wmain(void) {

@@ -1,0 +1,69 @@
+{
+  "mechanical": {
+    "precisionObservations": [
+      "键槽交叉孔轴 SW 体积 mm³",
+      "最终阶梯润滑轴 SW 体积 mm³"
+    ]
+  },
+  "guided": {
+    "precisionObservations": [
+      "双导引精密喷口 SW 体积 mm³",
+      "四导引冷却分流块 SW 体积 mm³",
+      "双喷口定位夹具 SW 体积 mm³",
+      "夹具定位螺栓 SW 体积 mm³",
+      "圆弧导引放样检验件 SW 体积 mm³",
+      "圆弧导引扫描检验件 SW 体积 mm³",
+      "闭合导引放样检验环 SW 体积 mm³"
+    ],
+    "geometryObservations": [
+      "直线导引外锥",
+      "直线导引内锥切除",
+      "四直线导引放样",
+      "四圆弧导引放样",
+      "圆弧导引扫描",
+      "四圆导引闭合放样"
+    ]
+  },
+  "analytic": {
+    "precisionObservations": [
+      "圆弧导引放样检验件-scale-1.1 SW 体积 mm³",
+      "圆弧导引放样检验件-scale-0.85 SW 体积 mm³",
+      "圆弧导引放样检验件-scale-0.85-shape SW 体积 mm³",
+      "圆弧导引扫描检验件-scale-1.1 SW 体积 mm³",
+      "圆弧导引扫描检验件-scale-0.85 SW 体积 mm³",
+      "圆弧导引扫描检验件-scale-0.85-shape SW 体积 mm³",
+      "闭合导引放样检验环-scale-1.1 SW 体积 mm³",
+      "闭合导引放样检验环-scale-0.85 SW 体积 mm³",
+      "闭合导引放样检验环-scale-0.85-shape SW 体积 mm³"
+    ],
+    "geometryObservations": [
+      "圆弧导引放样检验件-scale-1.1",
+      "圆弧导引放样检验件-scale-0.85",
+      "圆弧导引放样检验件-scale-0.85-shape",
+      "圆弧导引扫描检验件-scale-1.1",
+      "圆弧导引扫描检验件-scale-0.85",
+      "圆弧导引扫描检验件-scale-0.85-shape",
+      "闭合导引放样检验环-scale-1.1",
+      "闭合导引放样检验环-scale-0.85",
+      "闭合导引放样检验环-scale-0.85-shape"
+    ]
+  },
+  "freeform": {
+    "precisionObservations": [
+      "样条导引冷却分流块",
+      "样条扭转润滑转子",
+      "扭转转子冷却夹具",
+      "夹具定位螺栓 SW 体积 mm³",
+      "样条导引尺寸变体",
+      "扭转-120度尺寸检验件",
+      "扭转360度尺寸检验件"
+    ],
+    "geometryObservations": [
+      "样条导引流道",
+      "90度扭转轴 全截面扭转边界",
+      "样条导引流道",
+      "-120度扭转轴 全截面扭转边界",
+      "360度扭转轴 全截面扭转边界"
+    ]
+  }
+}

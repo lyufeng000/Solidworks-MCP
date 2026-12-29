@@ -25,8 +25,7 @@ internal static partial class SustainabilityNativeLcaEngine
         object[] alternatives,
         List<object> components)
     {
-        string dir = Path.GetDirectoryName(absPath)!;
-        Directory.CreateDirectory(dir);
+        ReportOutput.Validate(absPath);
         string ext = Path.GetExtension(absPath).ToLowerInvariant();
         var tot = stages.Total;
 
@@ -69,12 +68,12 @@ internal static partial class SustainabilityNativeLcaEngine
         {
             var sb = new StringBuilder();
             sb.AppendLine("Stage,CarbonFootprint(kg CO2e),TotalEnergy(MJ),AirAcidification(kg SO2e),WaterEutrophication(kg PO4e)");
-            sb.AppendLine($"Material,{stages.Material.CarbonKgCo2e:F6},{stages.Material.EnergyMj:F6},{stages.Material.AirKgSo2e:F8},{stages.Material.WaterKgPo4e:F8}");
-            sb.AppendLine($"Manufacturing,{stages.Manufacturing.CarbonKgCo2e:F6},{stages.Manufacturing.EnergyMj:F6},{stages.Manufacturing.AirKgSo2e:F8},{stages.Manufacturing.WaterKgPo4e:F8}");
-            sb.AppendLine($"Transportation,{stages.Transportation.CarbonKgCo2e:F6},{stages.Transportation.EnergyMj:F6},{stages.Transportation.AirKgSo2e:F8},{stages.Transportation.WaterKgPo4e:F8}");
-            sb.AppendLine($"Use,{stages.Use.CarbonKgCo2e:F6},{stages.Use.EnergyMj:F6},{stages.Use.AirKgSo2e:F8},{stages.Use.WaterKgPo4e:F8}");
-            sb.AppendLine($"EndOfLife,{stages.EndOfLife.CarbonKgCo2e:F6},{stages.EndOfLife.EnergyMj:F6},{stages.EndOfLife.AirKgSo2e:F8},{stages.EndOfLife.WaterKgPo4e:F8}");
-            sb.AppendLine($"Total,{tot.CarbonKgCo2e:F6},{tot.EnergyMj:F6},{tot.AirKgSo2e:F8},{tot.WaterKgPo4e:F8}");
+            sb.AppendLine(FormattableString.Invariant($"Material,{stages.Material.CarbonKgCo2e:F6},{stages.Material.EnergyMj:F6},{stages.Material.AirKgSo2e:F8},{stages.Material.WaterKgPo4e:F8}"));
+            sb.AppendLine(FormattableString.Invariant($"Manufacturing,{stages.Manufacturing.CarbonKgCo2e:F6},{stages.Manufacturing.EnergyMj:F6},{stages.Manufacturing.AirKgSo2e:F8},{stages.Manufacturing.WaterKgPo4e:F8}"));
+            sb.AppendLine(FormattableString.Invariant($"Transportation,{stages.Transportation.CarbonKgCo2e:F6},{stages.Transportation.EnergyMj:F6},{stages.Transportation.AirKgSo2e:F8},{stages.Transportation.WaterKgPo4e:F8}"));
+            sb.AppendLine(FormattableString.Invariant($"Use,{stages.Use.CarbonKgCo2e:F6},{stages.Use.EnergyMj:F6},{stages.Use.AirKgSo2e:F8},{stages.Use.WaterKgPo4e:F8}"));
+            sb.AppendLine(FormattableString.Invariant($"EndOfLife,{stages.EndOfLife.CarbonKgCo2e:F6},{stages.EndOfLife.EnergyMj:F6},{stages.EndOfLife.AirKgSo2e:F8},{stages.EndOfLife.WaterKgPo4e:F8}"));
+            sb.AppendLine(FormattableString.Invariant($"Total,{tot.CarbonKgCo2e:F6},{tot.EnergyMj:F6},{tot.AirKgSo2e:F8},{tot.WaterKgPo4e:F8}"));
             File.WriteAllText(absPath, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
         }
         else if (ext == ".xlsx")
@@ -121,12 +120,12 @@ internal static partial class SustainabilityNativeLcaEngine
             var sb = new StringBuilder();
             sb.AppendLine($"# SOLIDWORKS Sustainability Native LCA Report ({docTitle})");
             sb.AppendLine($"- Document Type: {docType}");
-            sb.AppendLine($"- Material: {matName} ({matClass}), Mass: {massKg:F6} kg, Surface Area: {areaMm2:F2} mm^2");
+            sb.AppendLine(FormattableString.Invariant($"- Material: {matName} ({matClass}), Mass: {massKg:F6} kg, Surface Area: {areaMm2:F2} mm^2"));
             sb.AppendLine($"- Region: Mfg={mfgRegion}, Use={useRegion}, Process={procKey}");
-            sb.AppendLine($"- Carbon Footprint: {tot.CarbonKgCo2e:F6} kg CO2e");
-            sb.AppendLine($"- Total Energy: {tot.EnergyMj:F6} MJ");
-            sb.AppendLine($"- Air Acidification: {tot.AirKgSo2e:F8} kg SO2e");
-            sb.AppendLine($"- Water Eutrophication: {tot.WaterKgPo4e:F8} kg PO4e");
+            sb.AppendLine(FormattableString.Invariant($"- Carbon Footprint: {tot.CarbonKgCo2e:F6} kg CO2e"));
+            sb.AppendLine(FormattableString.Invariant($"- Total Energy: {tot.EnergyMj:F6} MJ"));
+            sb.AppendLine(FormattableString.Invariant($"- Air Acidification: {tot.AirKgSo2e:F8} kg SO2e"));
+            sb.AppendLine(FormattableString.Invariant($"- Water Eutrophication: {tot.WaterKgPo4e:F8} kg PO4e"));
             File.WriteAllText(absPath, sb.ToString(), Encoding.UTF8);
         }
     }
@@ -146,13 +145,13 @@ internal static partial class SustainabilityNativeLcaEngine
         string[] lines =
         [
             $"SOLIDWORKS Sustainability Native LCA Report - {docTitle}",
-            $"Type: {docType} | Material: {matName} | Mass: {massKg:F6} kg",
+            FormattableString.Invariant($"Type: {docType} | Material: {matName} | Mass: {massKg:F6} kg"),
             $"Manufacturing: {mfgRegion} ({procKey}) | Use Region: {useRegion}",
-            $"Total Carbon Footprint: {tot.CarbonKgCo2e:F6} kg CO2e",
-            $"Total Energy: {tot.EnergyMj:F6} MJ",
-            $"Total Air Acidification: {tot.AirKgSo2e:F8} kg SO2e",
-            $"Total Water Eutrophication: {tot.WaterKgPo4e:F8} kg PO4e",
-            $"Stages CO2e (kg): Mat={st.Material.CarbonKgCo2e:F6}, Mfg={st.Manufacturing.CarbonKgCo2e:F6}, Trans={st.Transportation.CarbonKgCo2e:F6}, Use={st.Use.CarbonKgCo2e:F6}, EoL={st.EndOfLife.CarbonKgCo2e:F6}"
+            FormattableString.Invariant($"Total Carbon Footprint: {tot.CarbonKgCo2e:F6} kg CO2e"),
+            FormattableString.Invariant($"Total Energy: {tot.EnergyMj:F6} MJ"),
+            FormattableString.Invariant($"Total Air Acidification: {tot.AirKgSo2e:F8} kg SO2e"),
+            FormattableString.Invariant($"Total Water Eutrophication: {tot.WaterKgPo4e:F8} kg PO4e"),
+            FormattableString.Invariant($"Stages CO2e (kg): Mat={st.Material.CarbonKgCo2e:F6}, Mfg={st.Manufacturing.CarbonKgCo2e:F6}, Trans={st.Transportation.CarbonKgCo2e:F6}, Use={st.Use.CarbonKgCo2e:F6}, EoL={st.EndOfLife.CarbonKgCo2e:F6}")
         ];
 
         XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -178,17 +177,17 @@ internal static partial class SustainabilityNativeLcaEngine
             </Relationships>
             """;
 
-        using var fs = new FileStream(absPath, FileMode.Create, FileAccess.Write);
+        using var fs = new FileStream(absPath, FileMode.CreateNew, FileAccess.Write);
         using var zip = new ZipArchive(fs, ZipArchiveMode.Create);
         WriteZipEntry(zip, "[Content_Types].xml", contentTypes);
         WriteZipEntry(zip, "_rels/.rels", rels);
-        WriteZipEntry(zip, "word/document.xml", docXml.ToString());
+        WriteZipEntry(zip, "word/document.xml", docXml.Declaration + "\n" + docXml.ToString());
     }
 
     static void WriteZipEntry(ZipArchive zip, string entryName, string content)
     {
         var entry = zip.CreateEntry(entryName);
-        using var sw = new StreamWriter(entry.Open(), Encoding.UTF8);
+        using var sw = new StreamWriter(entry.Open(), new UTF8Encoding(false));
         sw.Write(content);
     }
 }
@@ -256,12 +255,7 @@ internal static partial class SustainabilityUtil
         if (!string.IsNullOrWhiteSpace(reportPath))
         {
             absReport = toAbsolute(reportPath!);
-            string? repDir = Path.GetDirectoryName(absReport);
-            if (string.IsNullOrWhiteSpace(repDir))
-                throw new ArgumentException("无效的 reportPath 目录。");
-            string baseName = Path.GetFileNameWithoutExtension(absReport);
-            if (string.IsNullOrWhiteSpace(baseName))
-                throw new ArgumentException("reportPath 必须包含有效文件名。");
+            ReportOutput.Validate(absReport);
         }
 
         return new ValidatedOptions(
@@ -285,7 +279,7 @@ internal static partial class SustainabilityUtil
             absReport);
     }
 
-    internal static void ApplyPartMaterialOnModel(IPartDoc partDoc, IModelDoc2 doc, ResolvedSldMaterial resolvedMat)
+    internal static void ApplyPartMaterialOnModel(IPartDoc partDoc, IModelDoc2 doc, string config, ResolvedSldMaterial resolvedMat)
     {
         var attempts = new List<(string db, string name)>();
         if (!string.IsNullOrWhiteSpace(resolvedMat.LocalizedDatabasePath) && !string.IsNullOrWhiteSpace(resolvedMat.LocalizedName))
@@ -296,15 +290,22 @@ internal static partial class SustainabilityUtil
         {
             try
             {
-                partDoc.SetMaterialPropertyName2("", db, name);
-                doc.EditRebuild3();
-                string applied = partDoc.GetMaterialPropertyName2("", out _) ?? "";
-                if (!string.IsNullOrWhiteSpace(applied))
-                    return;
+                partDoc.SetMaterialPropertyName2(config, db, name);
+                if (!doc.EditRebuild3()) throw new InvalidOperationException("Sustainability 赋材后重建失败。");
+                string applied = partDoc.GetMaterialPropertyName2(config, out var library) ?? "";
+                if (MaterialMatches(db, name, library, applied)) return;
             }
-            catch { }
+            catch (System.Runtime.InteropServices.COMException) { }
         }
+        throw new InvalidOperationException("Sustainability 无法确认指定材质和材料库已生效。");
     }
+
+    internal static bool MaterialMatches(string? expectedDb, string? expectedName, string? db, string? name) =>
+        string.Equals(expectedName ?? "", name ?? "", StringComparison.OrdinalIgnoreCase) &&
+        (string.IsNullOrEmpty(expectedName) ||
+         (Path.IsPathFullyQualified(db ?? "") && Path.IsPathFullyQualified(expectedDb ?? "")
+            ? string.Equals(Path.GetFullPath(db!), Path.GetFullPath(expectedDb!), StringComparison.OrdinalIgnoreCase)
+            : string.Equals(Path.GetFileNameWithoutExtension(db), Path.GetFileNameWithoutExtension(expectedDb), StringComparison.OrdinalIgnoreCase)));
 
     internal static ResolvedSldMaterial ResolveMaterial(
         string swDir,

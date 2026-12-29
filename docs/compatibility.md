@@ -4,12 +4,31 @@
 
 ### 调用方升级注意事项
 
-两个目标年份使用同一份[工具契约](tool-schema.json)和 [Skill](modeling-skill.md)。现有调用可省略 `expectations` 与 `fdmProfile`。读取以下字段的程序须处理新状态。
+本分支的[工具契约](tool-schema.json)和 [Skill](modeling-skill.md)面向 2026。使用 2025 时以历史归档中的接口为准。现有调用可省略 `expectations` 与 `fdmProfile`。读取以下字段的程序须处理新状态。
 
+- `sw_document_open` 复用已打开的文档时要求读写模式一致。模式不符会报错，调用方应保留未保存的修改。
+- `sw_sustainability` 只向已有目录中的新文件写入报告。内置引擎支持 JSON、CSV、XLSX、XML、GaBi、DOCX、Markdown，强制原生模式支持 DOCX、XLSX、GaBi。
+- 疲劳分析在已有多个事件时拒绝整体替换。只有确实需要追加时才传 `replaceEvents=false`。写入中断后须检查材料和事件状态。
+- 体积细分未收敛时，依赖该值的体积验收返回 `unknown`。网格体积无法可靠判断时不得把缺失读数当成零。
+- `sw_bridge` 的 `undo_step` 只报告撤销命令是否已提交。`undo_events` 的 `clear` 保留当前页之后的记录。
+- 安装和打包复用同一构建的服务端、桥接组件与启动器。旧构建缺少摘要时请先重新构建。若旧安装缺少可确认归属的清单，安装程序可能拒绝覆盖。
 - 无活动驱动草图时 `sketchStatus=notApplicable`，`allSketchesFullyConstrained=false`。平展型式的系统草图保留明细。无活动组件时不报告全部约束。
 - DFM 的 `manufacturable` 允许 null。`mode=all` 始终为 null，单工艺的 `warning` 或 `unknown` 也不作确定判断。未指定打印尺寸时不检验设备上限。
 - 三维公差链超过精确枚举范围时 `worstCaseResultantPlusMinus=null`，改读明确标记的上界。分布和良率算法见[工程验收说明](engineering.md)。
 - `sw batch` 的 `require` 由 CLI 实现。条件不满足时读取失败步的 `executed`、`type` 和 `data`，先检查实际状态再决定如何继续。
+
+### 旧安装缺少受管清单时
+
+对于从旧源码部署且没有 `.solidworks-managed.json` 或 `distribution-manifest.json` 的 CLI，自动升级会保留原安装并报告归属不明。不要递归删除原应用目录或整套命令目录。先确认 `Get-Command sw -All` 的路径和同目录 `sw.cfg` 中的 `APP_DIR`。有自定义文件时保留它们，使用新的空目录并行安装，验证新入口后再切换使用。
+
+在源码根目录用 PowerShell 7 执行以下示例。它不会替换旧命令入口或全局 Skill。通过绝对路径调用新版本可避免 PATH 顺序造成混淆。
+
+```powershell
+$app = Join-Path $env:LOCALAPPDATA 'SolidworksCli\1.2.0\app'
+$bin = Join-Path $env:LOCALAPPDATA 'SolidworksCli\1.2.0\commands'
+.\scripts\install-cli.ps1 -TargetYear 2026 -AppDir $app -BinDir $bin -SkipSkillSync -SkipPathUpdate
+& (Join-Path $bin 'sw.exe') doctor
+```
 
 ### 版本对应关系
 

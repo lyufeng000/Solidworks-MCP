@@ -24,7 +24,7 @@ internal readonly record struct ScanPoint(double X, double Y, double Z)
 
 internal sealed record ScanSummary(int Vertices, int Facets, int Edges, int BoundaryEdges, int NonManifoldEdges,
     int InconsistentEdges, int UnusedVertices, int DegenerateFacets, bool ClosedOriented, double AreaMm2,
-    double? EnclosedVolumeMm3, double[] BoxMm);
+    double? EnclosedVolumeMm3, double[] BoxMm, string? VolumeDiagnostic = null);
 
 internal sealed record ScanMesh(ScanPoint[] Points, int[] Indices)
 {
@@ -43,14 +43,25 @@ internal sealed record ScanMesh(ScanPoint[] Points, int[] Indices)
         Size(Points.Length, FacetCount);
         if (Indices.Length % 3 != 0 || Points.Any(p => !p.IsValid()) ||
             Indices.Any(i => i < 0 || i >= Points.Length)) throw new InvalidDataException("三角网格的坐标或索引无效。");
-        var edges = new Dictionary<(int, int), (int Uses, int Orientation)>();
+        var edges = new Dictionary<(int, int), (int Uses, int Orientation, int Face)>();
+        int[] parents = Enumerable.Range(0, FacetCount).ToArray();
+        int Root(int index)
+        {
+            while (index != parents[index])
+            {
+                parents[index] = parents[parents[index]];
+                index = parents[index];
+            }
+            return index;
+        }
         var used = new bool[Points.Length];
-        void Edge(int a, int b)
+        void Edge(int a, int b, int face)
         {
             used[a] = true;
             var key = a < b ? (a,b) : (b,a);
             edges.TryGetValue(key, out var data);
-            edges[key] = (data.Uses+1, data.Orientation+(a<b ? 1 : -1));
+            if (data.Uses == 1) parents[Root(face)] = Root(data.Face);
+            edges[key] = (data.Uses+1, data.Orientation+(a<b ? 1 : -1), face);
         }
         int degenerate = 0;
         double area = 0, volume = 0;
@@ -62,7 +73,7 @@ internal sealed record ScanMesh(ScanPoint[] Points, int[] Indices)
             var normal = (Points[v]-a).Cross(Points[w]-a);
             double value = normal.Norm()/2;
             if (value <= 1e-14) degenerate++;
-            Edge(u,v); Edge(v,w); Edge(w,u);
+            Edge(u,v,i/3); Edge(v,w,i/3); Edge(w,u,i/3);
             area += value;
             volume += (a-origin).Dot(normal)/6;
         }
@@ -75,10 +86,110 @@ internal sealed record ScanMesh(ScanPoint[] Points, int[] Indices)
             else if (e.Orientation != 0) ++inconsistent;
         }
         bool closed = boundary+nonManifold+inconsistent+degenerate == 0;
+        double? enclosed = null;
+        string? diagnostic = closed ? null : "open_or_invalid_mesh";
+        if (closed)
+        {
+            var shells = Enumerable.Range(0, FacetCount).GroupBy(Root).Take(4097).Select(g => g.ToArray()).ToArray();
+            enclosed = shells.Length == 1 ? Math.Abs(volume) : ShellVolume(shells);
+            if (enclosed is null or <= 0 || !double.IsFinite(enclosed.Value))
+            {
+                enclosed = null;
+                diagnostic = "intersecting_touching_or_indeterminate_shells";
+            }
+        }
         return new(Points.Length, FacetCount, edges.Count, boundary, nonManifold, inconsistent,
-            used.Count(x => !x), degenerate, closed, area, closed ? Math.Abs(volume) : null,
+            used.Count(x => !x), degenerate, closed, area, enclosed,
             [Points.Min(p => p.X), Points.Min(p => p.Y), Points.Min(p => p.Z),
-             Points.Max(p => p.X), Points.Max(p => p.Y), Points.Max(p => p.Z)]);
+             Points.Max(p => p.X), Points.Max(p => p.Y), Points.Max(p => p.Z)], diagnostic);
+    }
+
+    // Edge-connected shells can have opposite windings. Test contact before applying cavity parity.
+    double? ShellVolume(int[][] shells)
+    {
+        if (shells.Length > 4096) return null;
+        ScanPoint P(int face, int i) => Points[Indices[face * 3 + i]];
+        const double eps = 1e-9;
+        var boxes = new (ScanPoint Min, ScanPoint Max)[shells.Length];
+        var volumes = new double[shells.Length];
+        var depth = new int[shells.Length];
+        for (int k = 0; k < shells.Length; k++)
+        {
+            var origin = P(shells[k][0], 0);
+            var lo = origin;
+            var hi = origin;
+            foreach (int f in shells[k])
+            {
+                var a = P(f,0);
+                volumes[k] += (a-origin).Dot((P(f,1)-a).Cross(P(f,2)-a))/6;
+                for (int i = 0; i < 3; i++)
+                {
+                    var p = P(f,i);
+                    lo = new(Math.Min(lo.X,p.X),Math.Min(lo.Y,p.Y),Math.Min(lo.Z,p.Z));
+                    hi = new(Math.Max(hi.X,p.X),Math.Max(hi.Y,p.Y),Math.Max(hi.Z,p.Z));
+                }
+            }
+            boxes[k] = (lo,hi);
+            if (volumes[k] == 0 || !double.IsFinite(volumes[k])) return null;
+        }
+
+        bool Separate(int f, int g)
+        {
+            var origin = P(f,0);
+            var a = P(f,1)-origin; var b = P(f,2)-origin;
+            var c = P(g,0)-origin; var d = P(g,1)-origin; var e = P(g,2)-origin;
+            bool Gap(ScanPoint axis)
+            {
+                double len = axis.Norm();
+                if (len < 1e-18 || !double.IsFinite(len)) return false;
+                double u = axis.Dot(a), v = axis.Dot(b);
+                double x = axis.Dot(c), y = axis.Dot(d), z = axis.Dot(e);
+                return Math.Max(0, Math.Max(u,v)) + eps*len < Math.Min(x,Math.Min(y,z)) ||
+                    Math.Max(x,Math.Max(y,z)) + eps*len < Math.Min(0,Math.Min(u,v));
+            }
+            var n = a.Cross(b); var m = (d-c).Cross(e-c);
+            if (Gap(n) || Gap(m)) return true;
+            // The in-plane normals also distinguish disjoint coplanar triangles.
+            ScanPoint[] first = [a, b, b-a], second = [d-c,e-c,e-d];
+            foreach (var edge in first)
+            {
+                if (Gap(edge.Cross(n))) return true;
+                foreach (var other in second) if (Gap(edge.Cross(other))) return true;
+            }
+            foreach (var edge in second) if (Gap(edge.Cross(m))) return true;
+            return false;
+        }
+        // Solid angle is insensitive to ray/edge ties. Reject non-integral winding numbers.
+        int Inside(ScanPoint p, int[] shell)
+        {
+            double sum = 0;
+            foreach (int f in shell)
+            {
+                var a = P(f,0)-p; var b = P(f,1)-p; var c = P(f,2)-p;
+                double x = a.Norm(), y = b.Norm(), z = c.Norm();
+                if (Math.Min(x,Math.Min(y,z)) <= eps) return -1;
+                sum += 2 * Math.Atan2(a.Dot(b.Cross(c)), x*y*z + a.Dot(b)*z + b.Dot(c)*x + c.Dot(a)*y);
+            }
+            double w = Math.Abs(sum)/(4*Math.PI);
+            return w < 1e-6 ? 0 : Math.Abs(w-1) < 1e-6 ? 1 : -1;
+        }
+        long budget = 2_000_000;
+        for (int i = 0; i < shells.Length; i++)
+        for (int j = 0; j < i; j++)
+        {
+            var (a,b) = boxes[i]; var (c,d) = boxes[j];
+            if (b.X+eps < c.X || d.X+eps < a.X || b.Y+eps < c.Y || d.Y+eps < a.Y || b.Z+eps < c.Z || d.Z+eps < a.Z) continue;
+            budget -= (long)shells[i].Length * shells[j].Length;
+            if (budget < 0) return null;
+            foreach (var f in shells[i])
+            foreach (var g in shells[j])
+                if (!Separate(f,g)) return null;
+            int x = Inside(P(shells[i][0],0),shells[j]), y = Inside(P(shells[j][0],0),shells[i]);
+            if (x < 0 || y < 0 || x + y > 1) return null;
+            depth[i] += x;
+            depth[j] += y;
+        }
+        return volumes.Select((v,i) => (depth[i]%2 == 0 ? 1 : -1)*Math.Abs(v)).Sum();
     }
 
     // A single IReveng.OpenFile call can keep only one of several disconnected shells.

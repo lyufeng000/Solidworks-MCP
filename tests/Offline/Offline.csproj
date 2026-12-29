@@ -7,6 +7,7 @@
     <DefineConstants>$(DefineConstants);OFFLINE_TESTS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/SolidworksMcp/ReviewGuards.cs" />
     <Compile Include="../../src/SolidworksMcp/ToolboxRules.cs" />
     <Compile Include="../../src/SolidworksMcp/ToolboxTables.cs" />
     <Compile Include="../../src/SolidworksMcp/SustainabilitySplashMatcher.cs" />

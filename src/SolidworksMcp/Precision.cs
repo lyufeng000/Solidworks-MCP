@@ -52,7 +52,7 @@ public sealed partial class SwWorker
         catch { ReleaseCopy(original, current); throw; }
     }
 
-    (double Volume, object Report) RefinedVolume(IBody2[] bodies)
+    (double Volume, bool Converged, double? MaxChangeMm3, object Report) RefinedVolume(IBody2[] bodies)
     {
         var reports = new List<RefinementInfo>(); double total = 0;
         foreach (var body in bodies)
@@ -62,7 +62,9 @@ public sealed partial class SwWorker
             try { total += refined.Info.Steps[^1].VolumeMm3; reports.Add(refined.Info); }
             finally { ReleaseCopy(body, refined.Body); }
         }
-        return (total, new { method = "periodic_face_subdivision", converged = reports.All(r => r.Converged),
+        bool converged = reports.All(r => r.Converged);
+        double? maxChangeMm3 = reports.Select(r => r.Steps[^1].ChangeMm3).Max();
+        return (total, converged, maxChangeMm3, new { method = "periodic_face_subdivision", converged, maxChangeMm3,
             targetChangeMm3 = VolumeDeltaMm3, bodies = reports,
             note = "收敛变化量是数值诊断，不是任意形状的严格误差上界；高精度交付仍需独立几何验算。原始实体未被分割。" });
     }

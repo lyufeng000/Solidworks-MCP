@@ -245,6 +245,8 @@ public sealed partial class SwWorker
                 activatePlot);
         }
 
+        var fatiguePlan = normMode == "fatigue" && (act is "setup" or "create" or "configure" or "setup_and_run" or "run")
+            ? PlanFatigue(sm, studyName, options) : null;
         if (act is "setup" or "create" or "configure" or "setup_and_run")
         {
             var (studyIndex, study) = EnsureAdvancedStudyInstance(sm, studyName, normMode, act, meshType, options);
@@ -270,7 +272,7 @@ public sealed partial class SwWorker
             if (normMode is "dynamic" or "nonlinear")
             {
                 // 动力学/非线性算例先配置频率/伪时间范围，再挂载载荷以便自动关联激励曲线
-                configured = ConfigureAdvancedModeOptions(doc, document, sm, study, normMode, options);
+                configured = ConfigureAdvancedModeOptions(doc, document, sm, study, normMode, options, fatiguePlan);
                 if (loads.ValueKind == JsonValueKind.Array)
                 {
                     foreach (var item in loads.EnumerateArray())
@@ -289,7 +291,7 @@ public sealed partial class SwWorker
                 }
                 else if (loads.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
                     throw new ArgumentException("loads 必须是 JSON 数组。");
-                configured = ConfigureAdvancedModeOptions(doc, document, sm, study, normMode, options);
+                configured = ConfigureAdvancedModeOptions(doc, document, sm, study, normMode, options, fatiguePlan);
             }
 
             if (act != "setup_and_run")
@@ -334,7 +336,7 @@ public sealed partial class SwWorker
             var (idx, study) = FindStudy(sm, studyName);
             sm.ActiveStudy = idx;
             if (options.ValueKind == JsonValueKind.Object)
-                ConfigureAdvancedModeOptions(doc, document, sm, study, normMode, options);
+                ConfigureAdvancedModeOptions(doc, document, sm, study, normMode, options, fatiguePlan);
             return RunAdvancedStudyCore(doc, document, sm, idx, study, normMode, elementSizeMm, toleranceMm, quality, remesh, solve, out _);
         }
 
@@ -466,14 +468,14 @@ public sealed partial class SwWorker
         ICWStudyManager sm,
         ICWStudy study,
         string normMode,
-        JsonElement options)
+        JsonElement options, FatiguePlan? fatiguePlan)
     {
         return normMode switch
         {
             "droptest" => ConfigureDropTestStudy(doc, documentId, study, options),
             "nonlinear" => ConfigureNonlinearStudy(documentId, study, options),
             "dynamic" => ConfigureDynamicStudy(doc, documentId, study, options),
-            "fatigue" => ConfigureFatigueStudy(doc, documentId, sm, study, options),
+            "fatigue" => ConfigureFatigueStudy(documentId, sm, study, fatiguePlan ?? throw new InvalidOperationException("疲劳输入未通过校验。")),
             "pressure_vessel" => ConfigurePressureVesselStudy(doc, documentId, sm, study, options),
             "topology" => ConfigureTopologyStudy(documentId, study, options),
             _ => null
@@ -580,18 +582,21 @@ public sealed partial class SwWorker
         {
             var cfg = fatigueConfigs.TryGetValue((documentId, study.Name), out var saved)
                 ? saved
-                : new FatigueConfigRecord(DiscoverFatigueAssociatedStudies(study), "elastic_modulus_asme_carbon", -1.0, null);
+                : throw new InvalidOperationException("缺少已验证的 S-N 曲线配置，请先明确配置疲劳材料。");
 
-            foreach (var srcName in cfg.AssociatedStudies)
+            try
             {
-                if (!TryFindStudy(sm, srcName, out int srcIdx, out var srcStudy) || srcStudy == null) continue;
-                sm.ActiveStudy = srcIdx;
-                ApplyFatigueSnCurveToStudyBodies(sm, srcStudy, cfg);
-                int reErr = srcStudy.RunAnalysis();
-                if (reErr != 0)
-                    throw new InvalidOperationException($"为疲劳算例补写 S-N 曲线后重算参考算例 \"{srcName}\" 失败：{DescribeRunError(reErr)}。");
+                foreach (var srcName in cfg.AssociatedStudies)
+                {
+                    var (srcIdx, srcStudy) = FindStudy(sm, srcName);
+                    sm.ActiveStudy = srcIdx;
+                    ApplyFatigueSnCurveToStudyBodies(sm, srcStudy, cfg);
+                    int reErr = srcStudy.RunAnalysis();
+                    if (reErr != 0)
+                        throw new InvalidOperationException($"为疲劳算例补写 S-N 曲线后重算参考算例 \"{srcName}\" 失败：{DescribeRunError(reErr)}。");
+                }
             }
-            sm.ActiveStudy = studyIdx;
+            finally { sm.ActiveStudy = studyIdx; }
             ApplyFatigueSnCurveToStudyBodies(sm, study, cfg);
             runErr = study.RunAnalysis();
         }

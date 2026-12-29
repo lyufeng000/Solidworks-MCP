@@ -239,15 +239,19 @@ public sealed partial class SwWorker
         return registrations.Values.ToArray();
     }
 
-    // SW can write AddInsStartup again on exit. Only unload add-ins explicitly
-    // loaded by this worker, in a process we own and are about to release.
-    readonly Dictionary<string, (string File, int? Startup)> temporaryAddIns = new(StringComparer.OrdinalIgnoreCase);
+    // Record the original preference and the exact process only after a new load.
+    readonly Dictionary<string, (string File, int ProcessId)> temporaryAddIns = new(StringComparer.OrdinalIgnoreCase);
     internal int LoadOptionalAddIn(string clsid, string file)
     {
         using var key = Registry.CurrentUser.OpenSubKey($@"Software\SolidWorks\AddInsStartup\{clsid}");
         int? startup = key?.GetValue("") as int?;
+        int pid = App.GetProcessID();
         int result = LoadForSession(App, clsid, file);
-        if (result == 0 && launchedBySession) temporaryAddIns.TryAdd(clsid, (file, startup));
+        if (result == 0)
+        {
+            temporaryAddIns.TryAdd(clsid, (file, pid));
+            if (launchedBySession) companionStartup.TryAdd(clsid, (startup, key != null));
+        }
         return result;
     }
 
@@ -257,7 +261,13 @@ public sealed partial class SwWorker
         {
             try
             {
-                int rc = App.UnloadAddIn(entry.File);
+                if (App.GetProcessID() != entry.ProcessId || Items(App.GetDocuments()).Length > 0)
+                {
+                    warnings.Add($"实例已改变或仍有文档，保留本次加载的插件 {id}。");
+                    continue;
+                }
+                int rc = id.StartsWith("native:", StringComparison.Ordinal) ? App.UnloadAddIn(entry.File)
+                    : WithStartupPreserved(id, () => App.UnloadAddIn(entry.File), 0);
                 if (rc != 0) warnings.Add($"{id} 卸载返回 {rc}。");
             }
             catch (Exception ex) { warnings.Add($"{id} 卸载失败。{ex.Message}"); }
@@ -273,6 +283,7 @@ public sealed partial class SwWorker
         string path = $@"Software\SolidWorks\AddInsStartup\{clsid}";
         using var before = Registry.CurrentUser.OpenSubKey(path);
         var value = before?.GetValue("");
+        if (value is not (null or 0 or 1)) throw new InvalidOperationException($"插件 {clsid} 启动项类型或值异常。");
         try { return operation(); }
         finally
         {
@@ -281,6 +292,11 @@ public sealed partial class SwWorker
             {
                 if (value is int previous) after.SetValue("", previous, RegistryValueKind.DWord);
                 else if (value == null) after.DeleteValue("", false);
+            }
+            if (after != null && before == null && after.SubKeyCount == 0 && after.ValueCount == 0)
+            {
+                after.Dispose();
+                Registry.CurrentUser.DeleteSubKey(path, false);
             }
         }
     }

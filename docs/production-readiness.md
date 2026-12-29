@@ -1,8 +1,10 @@
 # 正式使用准入
 
-> 本文记录第一阶段 2025 基线。新分支的适用范围、构建和验证方式见 [2025 / 2026 兼容说明](compatibility.md)。
+版本 `1.2.0` 面向 **SOLIDWORKS 2026 / 91 项工具**。验收结论只适用于记录的构建和环境。请对照本版本的构建清单、实机汇总与发布审计记录。
 
 当前分支可按[工程目标](engineering.md)检查局部尺寸、活动配置、孔边距、装配间隙和打印摆放。见[实机记录](verification.md)。通过固定夹具不等于完成整套制造验证。设备包络由用户给定，材料强度、工装、切片和实测配合另验。
+
+## 历史归档 · 第一阶段
 
 **1.0.0 在本文限定范围内通过正式使用准入。** 判定来自同一发布二进制的十一套实机回归、独立 STEP 复核和发布审计，不以接口数量推断功能已验证。
 
@@ -25,8 +27,16 @@
 
 接收分发目录后按 [Agent 部署说明](../AGENT_DEPLOYMENT.md) 执行自检、协议探测和配置生成；私有运行时目录不需要另装 .NET，也不需要 Python 或 SDK。源码开发仍可使用 `scripts/build.ps1` 和 `scripts/client-config.ps1`；构建会替换 `artifacts/server`，不用于保持第一阶段基线的分发流程。连接后先调用 `sw_capabilities`、`sw_connect`、`sw_documents`。Python 和 OCP 仅供验收。
 
-改变安装路径、SW 版本、模板或构造算法后重新执行 `scripts/verify.ps1 -OutputDirectory <新绝对目录> -PrecisionPython <精度环境python.exe>`。正式发布要求 `summary.json.fullAcceptancePassed=true`，并通过 `scripts/audit-release.py --results <结果目录>`。没有独立精度环境时，只能称本次配置的功能回归通过。
+核对构建清单后指定尚不存在的绝对目录。`verify.ps1` 会依次执行静态审计、门禁反例、离线与协议测试。全部实机检查通过后会自动调用带结果的发布审计。完整验收要求独占桌面、有效的横向 A3 工程图模板、具备 OCP 的 Python 环境和相关插件许可。
 
-第一阶段存档包含 1081/1081 项断言、44/44 工具和 10697 次 MCP 调用。当前分支的 14 套结果、70 项工具覆盖及适用范围见[实机验证记录](verification.md)。
+```powershell
+.\scripts\verify.ps1 -OutputDirectory $newDirectory -NativeDrawingTemplate $drawingTemplate -PrecisionPython $occtPython
+if ($LASTEXITCODE -ne 0) { throw "验收未通过，请保留 $newDirectory" }
+```
+
+- 基础模式报告 `basicPassed`。缺少模板或 OCP 环境时只执行已配置部分，`fullAcceptancePassed` 固定为 `false`。
+- 完整模式要求 14 套常规测试、14 个原生专项、91 项工具直接成功调用、会话采样、两套 OCCT 结果和两项 CLI 检查。`summary.json` 列出失败与跳过项。审计从原始记录复算，并将源码、构建输入、产物和结果绑定。
+- 无 Document Manager 许可时只能验证缺许可诊断。`pluginCoverage.documentManager=not_tested_missing_license` 表示离线读写未测。
+- 完整模式要求 `fullAcceptancePassed=true` 和带结果审计 `passed=true`。发布还要确认版本、干净提交、分发文件与实际验收产物匹配。修改输入或重新生成二进制后，重新构建和验收。
 
 MCP 执行期间的事件音效使用临时作用域，正常退出后恢复原偏好；已知重建询问通过明确激活参数消除，其他窗口由独立状态工具查询。参见 [声音](event-sounds.md) 和 [弹窗](session-monitoring.md)。验收期间如需在套件间安全停止，可在本次结果目录创建 `stop-requested` 文件；当前套件完成并清理后，下一场景拒绝开始，此轮不能计为完整通过。

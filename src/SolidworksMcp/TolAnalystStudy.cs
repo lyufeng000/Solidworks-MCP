@@ -386,9 +386,22 @@ public sealed partial class SwWorker
         void ViewClick(nint view, int x, int y)
         {
             var local = new ScreenPoint { X = x, Y = y };
-            Need(WindowOf(view, pid) && IsChild(frame, view) && view == View() && GetForegroundWindow() == frame &&
-                x is > 0 and < 32768 && y is > 0 and < 32768 && ClientToScreen(view, ref local) &&
-                WindowFromPoint(local) == view, "模型视图已切换或遮挡。");
+            string WindowInfo(nint hwnd)
+            {
+                GetWindowThreadProcessId(hwnd, out uint owner);
+                return $"hwnd=0x{hwnd:X} pid={owner} class={ControlClass(hwnd)}";
+            }
+            Need(WindowOf(view, pid), $"TolAnalyst 目标进程不符 {WindowInfo(view)}");
+            Need(IsChild(frame, view), $"TolAnalyst 视图不属于主窗口 {WindowInfo(view)}");
+            Need(view == View(), $"TolAnalyst 活动视图已切换 {WindowInfo(view)}");
+            var foreground = GetForegroundWindow();
+            Need(foreground == frame, $"TolAnalyst 主窗口不在前台 {WindowInfo(foreground)}");
+            Need(GetClientRect(view, out var rect) && x is > 0 and < 32768 && y is > 0 and < 32768 &&
+                x < rect.Right && y < rect.Bottom,
+                $"TolAnalyst 坐标越界 x={x} y={y} w={rect.Right} h={rect.Bottom} dpi={GetDpiForWindow(view)}");
+            Need(ClientToScreen(view, ref local), $"TolAnalyst ClientToScreen 失败 x={x} y={y}");
+            var hit = WindowFromPoint(local);
+            Need(hit == view, $"TolAnalyst 点击位置被遮挡 x={x} y={y} dpi={GetDpiForWindow(view)} {WindowInfo(hit)}");
             nint pos = (y << 16) | x;
             ControlMessage(view, 0x200, 0, pos);
             Need(PostMessage(view, 0x201, 1, pos) && PostMessage(view, 0x202, 0, pos), "未完成视图选择。");

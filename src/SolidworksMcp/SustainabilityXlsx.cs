@@ -29,8 +29,7 @@ internal static class SustainabilityXlsx
         string procKey,
         IReadOnlyList<SustainabilityXlsxStage> rows)
     {
-        string? dir = Path.GetDirectoryName(absPath);
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
 
         var sheetRows = new List<XElement>();
         int rowIndex = 1;
@@ -111,7 +110,7 @@ internal static class SustainabilityXlsx
             </Relationships>
             """;
 
-        using var fs = new FileStream(absPath, FileMode.Create, FileAccess.Write);
+        using var fs = new FileStream(absPath, FileMode.CreateNew, FileAccess.Write);
         using var zip = new ZipArchive(fs, ZipArchiveMode.Create);
         WriteEntry(zip, "[Content_Types].xml", contentTypes);
         WriteEntry(zip, "_rels/.rels", rootRels);

@@ -76,7 +76,14 @@ def main():
     p.add_argument("--schema", type=Path)
     args = p.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
-    c = Client(args.dll, args.output / "server.log")
+    root = Path(__file__).resolve().parents[1]
+    config = json.loads((root / "config/mcp.json").read_text(encoding="utf8"))["mcpServers"]["solidworks"]
+    if config != {"command": "dotnet", "args": [r"<PATH_TO_REPO>\artifacts\server\SolidworksMcp.dll", "mcp"]}:
+        raise ValueError("MCP 示例必须使用可替换的仓库路径和显式 mcp 子命令")
+    command = [config["command"], *(arg.replace("<PATH_TO_REPO>", str(root)) for arg in config["args"])]
+    if Path(command[1]).resolve() != args.dll.resolve():
+        raise ValueError("协议验收要求示例配置和 --dll 指向同一构建")
+    c = Client(args.dll, args.output / "server.log", command=command)
     checks = []
     failure = None
     expected_checks = 21

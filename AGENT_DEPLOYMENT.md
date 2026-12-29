@@ -2,7 +2,7 @@
 
 推荐从[标准 Agent Skill 安装流程](docs/modeling-skill.md)开始。可在安装好的 Skill 目录中运行 `pwsh -NoProfile -File .\scripts\setup.ps1 -Check -Json`，获得部署授权后再运行 `-Install -Json`。已有外部 Skill 时执行发行包的 `.\install.ps1 -SkipSkill`。下文的 MCP 配置只用于需要 stdio 的客户端。
 
-本项目兼容 **Windows 本机 stdio MCP**，必须运行在安装了 SOLIDWORKS 的同一电脑、同一交互式 Windows 用户会话中。CLI、MCP 服务、Skill 与部署目录版本均为 **1.1.1**，含 **70 个 MCP 工具**。本次仅分发 SOLIDWORKS 2025 版本。
+当前分发基线为 **SOLIDWORKS 2026 / 91 项工具**。在安装 SOLIDWORKS 的同一台 Windows x64 电脑和同一交互式用户会话中运行服务。核对分发清单的 `targetYear`、`serverVersion` 和 `expectedToolCount`，并核对 Skill 版本。
 
 ## 先识别你收到的目录
 
@@ -23,7 +23,7 @@
    .\deployment\doctor.ps1
    ```
 
-   脚本只检查清单、运行时、COM 注册与本机 Interop 元数据，不启动 SW、不创建文档。必须得到 `passed=true`。`stage1VersionMatch=false` 表示与已验收的 SW 2025 SP5 不同，需要目标版本复验。
+   脚本只检查清单、运行时、COM 注册与本机 Interop 元数据，不启动 SW、不创建文档。必须得到 `passed=true`。目标 Interop 主版本应为 `34`，完整实机验收另外执行。
 
 3. 检查协议，再生成当前电脑的配置：
 
@@ -32,9 +32,9 @@
    .\deployment\configure.ps1
    ```
 
-   必须成功发现 **70 个工具**（或与清单 `expectedToolCount` 一致）。`configure.ps1` 只向 stdout 输出 JSON，不修改 Agent 的全局配置。可用 `-OutputPath` 写入一个尚不存在的文件。将生成的 `mcpServers.solidworks` 合并到客户端支持的 MCP 配置入口，保留其他服务；若客户端采用 TOML 或其他结构，逐项转写 `command`、`args`、`env`，不能把命令和参数拼成一个 Shell 字符串。
+   必须成功发现 **91 项工具**，且与清单 `expectedToolCount` 一致。`configure.ps1` 只向 stdout 输出 JSON，不修改 Agent 的全局配置。可用 `-OutputPath` 写入一个尚不存在的文件。将生成的 `mcpServers.solidworks` 合并到客户端支持的 MCP 配置入口，保留其他服务；若客户端采用 TOML 或其他结构，逐项转写 `command`、`args`、`env`，不能把命令和参数拼成一个 Shell 字符串。
 
-4. 让客户端重新加载该 MCP 配置。在真实客户端中调用 `sw_capabilities`，核对 **70 个工具**和单位，再调用 `sw_connect`。只有用户已允许启动 SW 时才传 `launch=true`。若 SW 已手动启动，可先检查：
+4. 让客户端重新加载该 MCP 配置。在真实客户端中调用 `sw_capabilities`，核对 **91 项工具**和单位，再调用 `sw_connect`。只有用户已允许启动 SW 时才传 `launch=true`。若 SW 已手动启动，可先检查：
 
    ```powershell
    .\deployment\probe.ps1 -Connect
@@ -50,6 +50,8 @@
 
 - **推荐使用 CLI + Skill 模式**：双击 `install.cmd` 或运行 `.\install.ps1` 即可完成 `sw` 全局注册、多宿主 Skill 自动同步（支持 Antigravity / Claude Code / Codex / Cursor / `.agents`）与 `sw doctor` 只读自检；后续可用 `sw skill sync --target auto` 更新由 CLI 管理且未被修改的副本。
 - **传统 stdio MCP 模式**：仍可按上方步骤通过 `deployment/configure.ps1` 生成带 `mcp` 参数的配置；Antigravity 用户装好 `sw` 后也可直接运行 `agy mcp add solidworks -- sw mcp` 接入。如仅手动分发 Skill 文件夹，放入目标 Agent 的 Skill 搜索目录即可（详情见 [Skill 使用说明](docs/modeling-skill.md)）。
+
+源码方式接入 MCP 时，把 `config/mcp.json` 中的 `<PATH_TO_REPO>` 替换为仓库绝对路径，并按 JSON 规则转义反斜杠。保留 `args` 末尾的 `mcp`。需要指定安装位置时，通过服务进程环境变量 `SW_INSTALL_DIR` 传入。已安装 CLI 的使用者无需为此修改客户端配置。
 
 ## 非默认安装位置与多个版本
 
@@ -84,4 +86,4 @@
 
 升级时把新目录放在独立路径，核对清单、运行 `doctor`/`probe` 后切换配置。不要覆盖仍在运行的服务 DLL。移除 MCP 配置并停止对应 MCP 客户端进程即可停止服务；MCP 退出不关闭 SW，不删除模型或修改安装注册。
 
-反馈时提供分发清单 SHA-256、`doctor`/`probe` 输出、实际 SW 版本和失败工具的结构化错误。用户模型路径和完整调用日志可能含业务信息，仅在需要时提供。成功部署的 Agent 应记录：运行目录、运行时模式、实际 SW 版本、70 工具发现、模板检查、建模冒烟及尚未验证范围。
+反馈时提供分发清单 SHA-256、`doctor`/`probe` 输出、实际 SW 版本和失败工具的结构化错误。用户模型路径和完整调用日志可能含业务信息，仅在需要时提供。成功部署的 Agent 应记录：运行目录、运行时模式、实际 SW 版本、91 项工具发现、模板检查、建模冒烟及尚未验证范围。

@@ -32,16 +32,18 @@ internal static class SwMcpRunner
             throw new Win32Exception(Marshal.GetLastWin32Error(), "无法保留 MCP 输出管道。");
 
         var stderr = GetStdHandle(-12);
-        bool hasSeparateStderr = stderr != IntPtr.Zero && stderr != new IntPtr(-1) && stderr != stdout;
+        bool missing = stderr == IntPtr.Zero || stderr == new IntPtr(-1);
+        bool merged = !missing && (stderr == stdout ||
+            (OperatingSystem.IsWindowsVersionAtLeast(10) && CompareObjectHandles(stdout, stderr)));
+        bool hasSeparateStderr = !missing && !merged;
 
         try
         {
             if (hasSeparateStderr)
             {
                 Console.SetOut(Console.Error);
-                if (DuplicateDescriptor(2, 1) != 0 || !SetStdHandle(-11, stderr))
-                    throw new IOException("无法隔离原生插件的标准输出。");
-                return new FileStream(pipe, FileAccess.Write);
+                if (DuplicateDescriptor(2, 1) == 0 && SetStdHandle(-11, stderr))
+                    return new FileStream(pipe, FileAccess.Write);
             }
 
             // Windows GUI hosts may launch MCP servers with stdout piped and no separate stderr.
@@ -53,37 +55,34 @@ internal static class SwMcpRunner
 
             var nul = CreateFileW("NUL", GENERIC_WRITE, FILE_SHARE_READ_WRITE, IntPtr.Zero,
                 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, IntPtr.Zero);
-            if (!nul.IsInvalid)
+            if (nul.IsInvalid) throw new IOException("无法打开 NUL，不能隔离协议输出。");
+            nulRedirectHandle = nul;
+            Console.SetOut(TextWriter.Null);
+            if (!hasSeparateStderr) Console.SetError(TextWriter.Null);
+            if (!SetStdHandle(-11, nul.DangerousGetHandle()) ||
+                (!hasSeparateStderr && !SetStdHandle(-12, nul.DangerousGetHandle())))
+                throw new IOException("无法隔离 Win32 协议输出。");
+            if (!DuplicateHandle(process, nul.DangerousGetHandle(), process, out var copy, 0, false, 2))
+                throw new IOException("复制 NUL 句柄失败。");
+            using (copy)
             {
-                nulRedirectHandle = nul;
-                Console.SetOut(TextWriter.Null);
-                if (stderr == IntPtr.Zero || stderr == new IntPtr(-1))
-                    Console.SetError(TextWriter.Null);
-                SetStdHandle(-11, nul.DangerousGetHandle());
-                if (DuplicateHandle(process, nul.DangerousGetHandle(), process, out var nulForCrt, 0, false, 2))
+                int fd = OpenOsfHandle(copy.DangerousGetHandle(), 1);
+                if (fd < 0) throw new IOException("无法建立 UCRT 输出描述符。");
+                copy.SetHandleAsInvalid();
+                try
                 {
-                    int fd = OpenOsfHandle(nulForCrt.DangerousGetHandle(), 0x0001 /* _O_WRONLY */);
-                    if (fd >= 0)
-                    {
-                        nulForCrt.SetHandleAsInvalid(); // ownership transferred to UCRT fd
-                        DuplicateDescriptor(fd, 1);
-                        CloseDescriptor(fd);
-                    }
-                    else
-                    {
-                        nulForCrt.Dispose();
-                    }
+                    if ((fd != 1 && DuplicateDescriptor(fd, 1) != 0) ||
+                        (!hasSeparateStderr && fd != 2 && DuplicateDescriptor(fd, 2) != 0))
+                        throw new IOException("无法隔离 UCRT 协议输出。");
                 }
-            }
-            else
-            {
-                Console.SetOut(TextWriter.Null);
+                finally { if (fd != 1 && (hasSeparateStderr || fd != 2)) CloseDescriptor(fd); }
             }
             return new FileStream(pipe, FileAccess.Write);
         }
         catch { pipe.Dispose(); throw; }
     }
 
+    [DllImport("kernelbase.dll")] static extern bool CompareObjectHandles(IntPtr first, IntPtr second);
     [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
     [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int id);
     [DllImport("kernel32.dll")] static extern bool SetStdHandle(int id, IntPtr handle);

@@ -406,6 +406,8 @@ namespace SolidworksMcp.Bridge
                     info["protocolMajor"] = ProtocolMajor;
                     info["protocolMinor"] = ProtocolMinor;
                     info["version"] = BridgeVersion;
+                    info["moduleId"] = typeof(BridgeAddin).Module.ModuleVersionId.ToString("D");
+                    info["loadedPath"] = typeof(BridgeAddin).Assembly.Location;
                     info["processId"] = pid;
                     info["cookie"] = _cookie;
                     info["trackingCookie"] = _trackingCookie;
@@ -951,6 +953,7 @@ namespace SolidworksMcp.Bridge
             if (limit < 1) limit = 1;
             if (limit > 512) limit = 512;
 
+            long lastReturned = 0;
             var snapshot = _undoEvents.ToArray();
             var list = new List<Dictionary<string, object>>();
             for (int i = 0; i < snapshot.Length && list.Count < limit; i++)
@@ -963,13 +966,15 @@ namespace SolidworksMcp.Bridge
                 row["markerId"] = item.MarkerId;
                 row["displayName"] = item.DisplayName;
                 row["timestampUtc"] = item.TimestampUtc;
+                lastReturned = item.Seq;
                 list.Add(row);
             }
 
-            if (clear)
+            if (clear && list.Count != 0)
             {
-                UndoEventRecord dropped;
-                while (_undoEvents.TryDequeue(out dropped)) { }
+                UndoEventRecord head;
+                while (_undoEvents.TryPeek(out head) && head.Seq <= lastReturned)
+                    if (!_undoEvents.TryDequeue(out head)) break;
             }
 
             var res = new Dictionary<string, object>();
@@ -1099,21 +1104,15 @@ namespace SolidworksMcp.Bridge
         {
             string startupPath = @"Software\SolidWorks\AddInsStartup\" + clsid;
             object originalValue = null;
-            bool existed = false;
-            try
+            bool existed;
+            using (var before = Registry.CurrentUser.OpenSubKey(startupPath))
             {
-                using (var before = Registry.CurrentUser.OpenSubKey(startupPath))
-                {
-                    if (before != null)
-                    {
-                        existed = true;
-                        originalValue = before.GetValue("");
-                    }
-                }
+                existed = before != null;
+                if (before != null)
+                    originalValue = before.GetValue("", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
             }
-            catch
-            {
-            }
+            if (originalValue != null && !(originalValue is int))
+                throw new InvalidOperationException("Unexpected AddInsStartup registry value type.");
 
             try
             {
@@ -1121,36 +1120,29 @@ namespace SolidworksMcp.Bridge
             }
             finally
             {
-                try
+                bool deleteEmpty = false;
+                using (var after = Registry.CurrentUser.OpenSubKey(startupPath, true))
                 {
-                    bool deleteEmpty = false;
-                    using (var after = Registry.CurrentUser.OpenSubKey(startupPath, true))
+                    if (after != null)
                     {
-                        if (after != null)
+                        // Restore only the automatic enablement performed during LoadAddIn.
+                        if (object.Equals(after.GetValue(""), 1) && !object.Equals(originalValue, 1))
                         {
-                            if (originalValue is int)
-                            {
-                                after.SetValue("", (int)originalValue, RegistryValueKind.DWord);
-                            }
-                            else
-                            {
-                                after.DeleteValue("", false);
-                                deleteEmpty = !existed && after.SubKeyCount == 0 && after.ValueCount == 0;
-                            }
+                            if (originalValue == null) after.DeleteValue("", false);
+                            else after.SetValue("", originalValue, RegistryValueKind.DWord);
                         }
+                        deleteEmpty = !existed && after.SubKeyCount == 0 && after.ValueCount == 0;
                     }
-                    if (deleteEmpty)
-                        Registry.CurrentUser.DeleteSubKey(startupPath, false);
                 }
-                catch
-                {
-                }
+                if (deleteEmpty)
+                    Registry.CurrentUser.DeleteSubKey(startupPath, false);
             }
         }
 
         sealed class AutoTaskSnapshot
         {
             public bool Found;
+            public bool QueueAvailable;
             public string StatusName;
             public int StatusCode;
             public int ProgressPercentage;
@@ -1160,7 +1152,12 @@ namespace SolidworksMcp.Bridge
             public int TotalTaskCount;
         }
 
-        static AutoTaskSnapshot InspectAutoDrawingTasks(string expectedOutputPath, string inputFilePath, int baselineCount)
+        sealed class TaskIdentity { public long Id; }
+        readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, TaskIdentity> taskIds =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<object, TaskIdentity>();
+        long taskSequence;
+
+        AutoTaskSnapshot InspectAutoDrawingTasks(string expectedOutputPath, string inputFilePath, long watermark)
         {
             var snap = new AutoTaskSnapshot();
             snap.StatusName = "Unknown";
@@ -1199,6 +1196,7 @@ namespace SolidworksMcp.Bridge
                         {
                             if (item != null) allItems.Add(item);
                         }
+                        snap.QueueAvailable = true;
                         snap.TotalTaskCount = allItems.Count;
                         for (int i = allItems.Count - 1; i >= 0; i--)
                             candidates.Add(allItems[i]);
@@ -1206,6 +1204,7 @@ namespace SolidworksMcp.Bridge
                 }
 
                 object matched = null;
+                object matchedIdentity = null;
                 for (int i = 0; i < candidates.Count; i++)
                 {
                     var t = candidates[i];
@@ -1213,22 +1212,18 @@ namespace SolidworksMcp.Bridge
                     var ti = tiProp != null ? tiProp.GetValue(t, null) : null;
                     string outPath = ReadPropString(ti, "OutputFilePath");
                     string inPath = ReadPropString(ti, "InputFilePath");
-                    if (!string.IsNullOrWhiteSpace(expectedOutputPath) &&
-                        string.Equals(outPath, expectedOutputPath, StringComparison.OrdinalIgnoreCase))
-                    {
-                        matched = t;
-                        break;
-                    }
-                    if (!string.IsNullOrWhiteSpace(inputFilePath) &&
-                        string.Equals(inPath, inputFilePath, StringComparison.OrdinalIgnoreCase))
-                    {
-                        matched = t;
-                        break;
-                    }
+                    object identity = ti ?? t;
+                    TaskIdentity stamp = taskIds.GetValue(identity, delegate(object unused) {
+                        return new TaskIdentity { Id = ++taskSequence };
+                    });
+                    if (stamp.Id <= watermark || string.IsNullOrWhiteSpace(expectedOutputPath) ||
+                        !string.Equals(outPath, expectedOutputPath, StringComparison.OrdinalIgnoreCase) ||
+                        !string.Equals(inPath, inputFilePath, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (matched != null && !object.ReferenceEquals(matchedIdentity, identity))
+                        throw new InvalidOperationException("Ambiguous auto-drawing tasks for the same output.");
+                    matched = t;
+                    matchedIdentity = identity;
                 }
-
-                if (matched == null && snap.TotalTaskCount > baselineCount && candidates.Count > 0)
-                    matched = candidates[0];
 
                 if (matched != null)
                 {
@@ -1259,8 +1254,9 @@ namespace SolidworksMcp.Bridge
                     snap.InputFilePath = ReadPropString(ti, "InputFilePath");
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                throw new InvalidOperationException("Unable to identify the auto-drawing task.", ex);
             }
 
             return snap;
@@ -1308,7 +1304,9 @@ namespace SolidworksMcp.Bridge
                 {
                     loadRc = _swApp.LoadAddIn(addInDllPath);
                 });
-                loadedNow = true;
+                if (loadRc != 0 && !(loadRc == 2 && (bool)BuildAutoDrawingProbeData()["addInLoadedInProcess"]))
+                    throw new InvalidOperationException("LoadAddInFailed (" + loadRc + ")");
+                loadedNow = loadRc == 0;
             }
 
             // Strictly in-process activation inside SLDWORKS.exe!
@@ -1317,14 +1315,25 @@ namespace SolidworksMcp.Bridge
             if (bridgeObj == null)
                 throw new InvalidOperationException("Failed to activate AutoDrawingsComBridge in-process.");
 
-            int baselineCount = InspectAutoDrawingTasks("", "", 0).TotalTaskCount;
-
-            object rawReturn = bridgeType.InvokeMember(
-                "autoGenerateDrawings",
-                BindingFlags.InvokeMethod | BindingFlags.Public | BindingFlags.Instance,
-                null,
-                bridgeObj,
-                new object[] { specJson });
+            object rawReturn;
+            int baselineCount;
+            long watermark;
+            try
+            {
+                var baseline = InspectAutoDrawingTasks("", "", 0);
+                if (!baseline.QueueAvailable)
+                    throw new InvalidOperationException("Cannot read the auto-drawing queue before enqueue.");
+                baselineCount = baseline.TotalTaskCount;
+                watermark = taskSequence;
+                rawReturn = bridgeType.InvokeMember(
+                    "autoGenerateDrawings",
+                    BindingFlags.InvokeMethod | BindingFlags.Public | BindingFlags.Instance,
+                    null, bridgeObj, new object[] { specJson });
+            }
+            finally
+            {
+                if (Marshal.IsComObject(bridgeObj)) Marshal.ReleaseComObject(bridgeObj);
+            }
 
             string enqueueResult = rawReturn as string ?? Convert.ToString(rawReturn) ?? "";
             if (!string.Equals(enqueueResult, "success", StringComparison.OrdinalIgnoreCase))
@@ -1344,6 +1353,7 @@ namespace SolidworksMcp.Bridge
             res["loadedAddInNow"] = loadedNow;
             res["loadAddInRc"] = loadRc;
             res["baselineCount"] = baselineCount;
+            res["watermark"] = watermark;
             res["expectedOutputPath"] = expectedOutputPath;
             return SerializeOk(res);
         }
@@ -1352,9 +1362,9 @@ namespace SolidworksMcp.Bridge
         {
             string inputFilePath = GetString(payload, "inputFilePath", "");
             string expectedOutputPath = GetString(payload, "expectedOutputPath", "");
-            int baselineCount = GetInt(payload, "baselineCount", 0);
-
-            AutoTaskSnapshot latest = InspectAutoDrawingTasks(expectedOutputPath, inputFilePath, baselineCount);
+            long watermark = GetLong(payload, "watermark", -1);
+            if (watermark < 0 || watermark > taskSequence) throw new InvalidOperationException("Missing auto-drawing watermark.");
+            AutoTaskSnapshot latest = InspectAutoDrawingTasks(expectedOutputPath, inputFilePath, watermark);
             bool terminal = false;
 
             if (latest.Found)
@@ -1369,23 +1379,6 @@ namespace SolidworksMcp.Bridge
                     terminal = true;
                 }
             }
-            else if (!string.IsNullOrWhiteSpace(expectedOutputPath) && File.Exists(expectedOutputPath))
-            {
-                try
-                {
-                    if (new FileInfo(expectedOutputPath).Length > 0)
-                    {
-                        latest.Found = true;
-                        latest.StatusName = "Succeeded";
-                        latest.StatusCode = 4;
-                        latest.OutputFilePath = expectedOutputPath;
-                        terminal = true;
-                    }
-                }
-                catch
-                {
-                }
-            }
 
             string finalOutputPath = !string.IsNullOrWhiteSpace(latest.OutputFilePath)
                 ? latest.OutputFilePath
@@ -1393,7 +1386,7 @@ namespace SolidworksMcp.Bridge
             bool outputExists = !string.IsNullOrWhiteSpace(finalOutputPath) && File.Exists(finalOutputPath);
             bool succeeded = terminal &&
                 (latest.StatusCode == 4 || string.Equals(latest.StatusName, "Succeeded", StringComparison.OrdinalIgnoreCase)) &&
-                outputExists;
+                outputExists && new FileInfo(finalOutputPath).Length > 0;
 
             var res = new Dictionary<string, object>();
             res["found"] = latest.Found;

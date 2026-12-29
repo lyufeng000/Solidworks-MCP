@@ -72,24 +72,6 @@ function Find-SwInstallDir([int]$TargetYear) {
     return ''
 }
 
-function Stop-InstalledDaemons([string]$TargetAppDir, [string]$InstalledSwExe) {
-    if ($InstalledSwExe -and (Test-Path -LiteralPath $InstalledSwExe -PathType Leaf)) {
-        try {
-            & $InstalledSwExe daemon stop *> $null
-            Start-Sleep -Milliseconds 300
-        } catch {}
-    }
-    $escaped = [Regex]::Escape($TargetAppDir)
-    $procs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-        ($_.Name -in @('dotnet.exe', 'SolidworksMcp.exe', 'sw.exe')) -and
-        (($_.CommandLine -and $_.CommandLine -match $escaped) -or ($_.ExecutablePath -and $_.ExecutablePath -match $escaped))
-    }
-    foreach ($p in $procs) {
-        Write-Host ("停止占用目标目录的后台进程 PID={0} ({1})" -f $p.ProcessId, $p.Name)
-        Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
-    }
-    if ($procs) { Start-Sleep -Milliseconds 400 }
-}
 
 function Ensure-UserPathEntry([string]$Directory) {
     $norm = $Directory.TrimEnd('\')
@@ -157,6 +139,8 @@ foreach ($prop in $manifest.files.PSObject.Properties) {
 }
 
 $requiredEntries = @(
+    'deployment/managed-install.ps1',
+    'server/sw-target.json',
     'server/SolidworksMcp.dll',
     'server/SolidworksMcp.InspectionBridge.dll',
     'server/SolidworksMcp.NativeBridge.dll',
@@ -185,49 +169,28 @@ foreach ($sub in @('server', 'bin', 'runtime')) {
         }
     }
 }
-# /MIR must never target an unrelated non-empty directory.
-if ($AppDir.TrimEnd('\') -ine $bundleRoot.TrimEnd('\') -and (Test-Path -LiteralPath $AppDir) -and
-    ((Get-Item -LiteralPath $AppDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint -or
-    ((Get-ChildItem -LiteralPath $AppDir -Force | Select-Object -First 1) -and
-    !(Test-Path -LiteralPath (Join-Path $AppDir 'server\SolidworksMcp.dll') -PathType Leaf)))) {
-    throw "请使用独立的空目录或现有 Solidworks CLI 运行目录：$AppDir"
-}
+. (Join-Path $bundleRoot 'deployment\managed-install.ps1')
+$AppDir = Get-SwFullPath $AppDir
+$BinDir = Get-SwFullPath $BinDir
+Assert-SwSeparate $BinDir $bundleRoot
+if ($bundleRoot -ine $AppDir) { Assert-SwSeparate $AppDir $bundleRoot }
+Assert-SwCandidateHashes (Join-Path $bundleRoot 'server') (Join-Path $bundleRoot 'bin\sw.exe')
+$built = Get-Content -LiteralPath (Join-Path $bundleRoot 'server\sw-target.json') -Raw | ConvertFrom-Json
+if ($built.year -ne 2026 -or $manifest.targetYear -ne 2026 -or ([version]$built.interopVersion).Major -ne 34 -or
+    ($built.binarySha256 -and $built.binarySha256 -ne $actualSha)) { throw '发行包目标与构建清单不一致。' }
 $targetYear = 0
 if ($manifest.targetYear) { $targetYear = [int]$manifest.targetYear }
 Write-Host ("准备安装 Solidworks CLI {0}（目标 SW {1}，模式 {2}）..." -f $manifest.bundleVersion, $targetYear, $manifest.mode)
 
 # 2. Stop running daemon and deploy bundle to AppDir
 $binSwExe = Join-Path $BinDir 'sw.exe'
-Stop-InstalledDaemons -TargetAppDir $AppDir -InstalledSwExe $binSwExe
-
-$sameDir = $bundleRoot.TrimEnd('\') -ieq $AppDir.TrimEnd('\')
-if (-not $sameDir) {
-    if (-not (Test-Path -LiteralPath $AppDir)) {
-        New-Item -ItemType Directory -Path $AppDir -Force | Out-Null
-    }
-    & robocopy $bundleRoot $AppDir /MIR /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
-    if ($LASTEXITCODE -ge 8) {
-        throw "复制安装文件到 $AppDir 失败（robocopy exit=$LASTEXITCODE）。"
-    }
-    Write-Host "已部署运行目录：$AppDir"
-} else {
-    Write-Host "当前目录即为目标运行目录：$AppDir"
+$inputs = @{}
+foreach ($prop in $manifest.files.PSObject.Properties) {
+    $key = $prop.Name.Replace('\','/')
+    $inputs[$key] = Get-SwChild $bundleRoot $key
 }
-
-# 3. Install sw.exe + sw.cfg into BinDir
-if (-not (Test-Path -LiteralPath $BinDir)) {
-    New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
-}
-foreach ($legacy in @('sw.cmd', 'sw.bat', 'sw.ps1')) {
-    $legacyPath = Join-Path $BinDir $legacy
-    if (Test-Path -LiteralPath $legacyPath) {
-        Remove-Item -LiteralPath $legacyPath -Force -ErrorAction SilentlyContinue
-    }
-}
-Copy-Item -LiteralPath (Join-Path $AppDir 'bin\sw.exe') -Destination $binSwExe -Force
-
-$privateDotnet = Join-Path $AppDir 'runtime\dotnet.exe'
-$usePrivate = Test-Path -LiteralPath $privateDotnet -PathType Leaf
+$inputs['distribution-manifest.json'] = $manifestPath
+$usePrivate = $manifest.mode -eq 'private-runtime'
 $dotnetRoot = ''
 if ($usePrivate) {
     $dotnetRoot = Join-Path $AppDir 'runtime'
@@ -251,14 +214,15 @@ $cfgLines = @(
     "APP_DIR=$AppDir",
     ("SERVER_DIR={0}" -f (Join-Path $AppDir 'server')),
     ("TARGET_DLL={0}" -f (Join-Path $AppDir 'server\SolidworksMcp.dll')),
-    ("TARGET_EXE={0}" -f (Join-Path $AppDir 'server\SolidworksMcp.exe')),
+
     ("USE_PRIVATE_RUNTIME={0}" -f ($(if ($usePrivate) { '1' } else { '0' })))
 )
+$appHost = Join-Path $AppDir 'server\SolidworksMcp.exe'
+if ($manifestFiles.ContainsKey('server/solidworksmcp.exe')) { $cfgLines += "TARGET_EXE=$appHost" }
 if ($dotnetRoot) { $cfgLines += "DOTNET_ROOT=$dotnetRoot" }
 if ($resolvedSwDir) { $cfgLines += "SW_INSTALL_DIR=$resolvedSwDir" }
 
-$cfgPath = Join-Path $BinDir 'sw.cfg'
-[IO.File]::WriteAllText($cfgPath, ($cfgLines -join "`r`n") + "`r`n", [Text.UTF8Encoding]::new($false))
+Install-SwFiles $AppDir $BinDir $inputs $cfgLines
 Write-Host "已安装全局命令：$binSwExe"
 
 if (-not $SkipPathUpdate) {

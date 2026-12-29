@@ -16,6 +16,7 @@ import concurrent.futures
 import hashlib
 import json
 import math
+import os
 import pathlib
 import re
 import shutil
@@ -32,6 +33,9 @@ MCP_CONFIG_PATH = USER_HOME / ".gemini" / "config" / "mcp_config.json"
 GLOBAL_SKILL_DIR = USER_HOME / ".agents" / "skills" / "solidworks"
 if not GLOBAL_SKILL_DIR.is_dir():
     GLOBAL_SKILL_DIR = USER_HOME / ".codex" / "skills" / "solidworks"
+CANDIDATE = os.getenv("SW_TEST_CLI")
+if CANDIDATE:
+    GLOBAL_SKILL_DIR = pathlib.Path(os.environ["SW_TEST_SKILL"])
 REPO_SKILL_DIR = REPO_ROOT / "skills" / "solidworks"
 DEFAULT_TEMP_DIR = pathlib.Path(tempfile.gettempdir()) / "sw-cli-test"
 NON_PROJECT_CWD = USER_HOME
@@ -58,7 +62,7 @@ def run_sw(
 ) -> tuple[int, str, str, float]:
     t0 = time.perf_counter()
     proc = subprocess.run(
-        ["sw", *args],
+        [CANDIDATE or "sw", *args],
         input=stdin_text,
         text=True,
         capture_output=True,
@@ -104,6 +108,7 @@ def list_daemon_processes() -> list[dict[str, Any]]:
                 "Get-CimInstance Win32_Process | Where-Object { "
                 "($_.Name -eq 'SolidworksMcp.exe' -or $_.Name -eq 'dotnet.exe') "
                 "-and $_.CommandLine -like '*SolidworksMcp*' -and $_.CommandLine -like '*serve*' "
+                "-and (!$env:SW_CLI_PIPE -or $_.CommandLine.Contains($env:SW_CLI_PIPE)) "
                 "} | Select-Object ProcessId,Name | ConvertTo-Json"
             ),
         ],
@@ -253,10 +258,10 @@ def verify_cli_progressive_disclosure(runner: CheckRunner) -> dict[str, set[str]
         h.get("host") for h in sk_hosts if h.get("installed") and h.get("ownership") == "plugin" and not h.get("inSync")
     ]
     runner.check(
-        "2.8 sw skill status 检测到内置Skill且全部受管宿主同步一致",
-        sk_data.get("bundledAvailable") is True
-        and sk_data.get("installedHostCount", 0) >= 1
-        and len(managed_out_of_sync) == 0,
+        "2.8 检查内置 Skill 与目标目录",
+        sk_data.get("bundledAvailable") is True and (
+            (GLOBAL_SKILL_DIR / "SKILL.md").is_file() if CANDIDATE else
+            sk_data.get("installedHostCount", 0) >= 1 and not managed_out_of_sync),
         {
             "ms": round(sk_ms, 1),
             "installedHostCount": sk_data.get("installedHostCount"),
@@ -326,9 +331,7 @@ def verify_daemon_lifecycle(runner: CheckRunner) -> None:
 
 
 def verify_solidworks_e2e(runner: CheckRunner, temp_dir: pathlib.Path, keep_temp: bool) -> None:
-    if temp_dir.exists():
-        shutil.rmtree(temp_dir)
-    temp_dir.mkdir(parents=True, exist_ok=True)
+    temp_dir.mkdir(parents=True, exist_ok=False)
 
     launched_by_test = False
     created_doc: str | None = None
@@ -343,24 +346,29 @@ def verify_solidworks_e2e(runner: CheckRunner, temp_dir: pathlib.Path, keep_temp
         all_procs = sw_status.get("allProcesses") or []
         runner.check("4.1 sw doc status 无阻塞只读探测", True, {"processAlive": sw_status.get("processAlive"), "allProcessesCount": len(all_procs)})
 
-        # Probe with --launch false
-        rc_probe, out_probe, _, _ = run_sw(["doc", "connect", "--launch", "false"])
-        probe_json = json.loads(out_probe) if out_probe.strip().startswith("{") else {"ok": False}
-        if rc_probe == 0 and probe_json.get("ok"):
-            conn_data = probe_json["data"]
-            launched_by_test = False
-            before_docs = conn_data.get("documents", [])
-            original_active = next((d["document"] for d in before_docs if d.get("active")), None)
+        expected_pid = os.getenv("SW_TEST_PROCESS_ID")
+        if expected_pid:
+            result, _, _ = sw_json(["doc", "connect", "--stdin"], stdin_text=json.dumps(
+                {"launch": False, "processId": int(expected_pid), "closeEmptyInstances": False}))
+            conn_data = result["data"]
+            before_docs = conn_data["documents"]
+            runner.check("4.2 连接指定的空白测试实例", conn_data["processId"] == int(expected_pid)
+                         and not before_docs and not conn_data["runningCommand"], {"processId": conn_data["processId"]})
         else:
-            conn_res, launch_ms, _ = sw_json(["doc", "connect", "--launch", "true"], timeout=180)
-            conn_data = conn_res["data"]
-            launched_by_test = True
+            rc_probe, out_probe, _, _ = run_sw(["doc", "connect", "--launch", "false"])
+            probe_json = json.loads(out_probe) if out_probe.strip().startswith("{") else {"ok": False}
+            if rc_probe == 0 and probe_json.get("ok"):
+                conn_data = probe_json["data"]
+            else:
+                conn_res, launch_ms, _ = sw_json(["doc", "connect", "--launch", "true"], timeout=180)
+                conn_data = conn_res["data"]
+                launched_by_test = conn_data.get("launchedBySession") is True
             before_docs = conn_data.get("documents", [])
             original_active = next((d["document"] for d in before_docs if d.get("active")), None)
             runner.check(
-                "4.2 启动 SOLIDWORKS 实例成功",
+                "4.2 连接 SOLIDWORKS 实例成功",
                 conn_data.get("processId", 0) > 0,
-                {"processId": conn_data.get("processId"), "launchMs": round(launch_ms, 1)},
+                {"processId": conn_data.get("processId")},
             )
 
         # 4.3 Multi-step sw batch modeling on Top Plane:
@@ -612,8 +620,9 @@ def verify_solidworks_e2e(runner: CheckRunner, temp_dir: pathlib.Path, keep_temp
                 rc_l, out_l, _, _ = run_sw(["doc", "list"], timeout=15)
                 if rc_l == 0:
                     dl = json.loads(out_l).get("data") or []
-                    if dl:
-                        created_doc = dl[-1].get("document")
+                    own = [d for d in dl if d.get("createdBySession") and not d.get("path")]
+                    if len(own) == 1:
+                        created_doc = own[0].get("document")
             except Exception:
                 pass
         # Close ONLY the document we created; release SW process ONLY if we launched it!
@@ -804,7 +813,13 @@ def main() -> int:
 
     runner = CheckRunner()
     try:
-        verify_mcp_removed(runner)
+        if CANDIDATE:
+            if not os.getenv("SW_TEST_PROCESS_ID") or not os.getenv("SW_CLI_PIPE") or GLOBAL_SKILL_DIR.exists():
+                raise ValueError("候选 CLI 验收需要独立管道、空实例和新的 Skill 目录")
+            sw_json(["skill", "sync", "--target", str(GLOBAL_SKILL_DIR)])
+            runner.check("1.1 隔离安装候选 Skill", (GLOBAL_SKILL_DIR / "SKILL.md").is_file())
+        else:
+            verify_mcp_removed(runner)
         valid_cmds = verify_cli_progressive_disclosure(runner)
         verify_daemon_lifecycle(runner)
         verify_solidworks_e2e(runner, args.temp_dir, args.keep_temp)

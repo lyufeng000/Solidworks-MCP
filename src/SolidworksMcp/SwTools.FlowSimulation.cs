@@ -67,7 +67,7 @@ public sealed partial class SwTools
         "static_pressure（Pa）、total_pressure（Pa）、environment_pressure（Pa）、" +
         "real_wall、ideal_wall、heat_flux（W/m²）、total_heat_flow（W）、wall_temperature（K）、" +
         "convection_wall（需传 heatTransferCoeffWPerM2K [W/(m²·K)] 与 externalTemperatureK [K]）、symmetry；可通过 faceIds 绑定拓扑面句柄。" +
-        "add_goal 的 itemType 支持 global_goal / surface_goal / volume_goal，goalParameter 支持 static_pressure / total_pressure / velocity / temperature / wall_temperature / mass_flow / volume_flow / heat_transfer_rate / heat_flux / heat_transfer_coefficient / reynolds_number / nusselt_number / prandtl_number / force 等，" +
+        "add_goal 的 itemType 支持 global_goal / surface_goal / volume_goal，goalParameter 支持 static_pressure / pressure_drop / total_pressure / velocity / velocity_x / velocity_y / velocity_z / temperature / wall_temperature / mass_flow / volume_flow / heat_transfer_rate / heat_flux / heat_transfer_coefficient / reynolds_number / nusselt_number / prandtl_number / force 等，" +
         "goalCalcType 支持 average / min / max / bulk_average / integral。" +
         "mesh 操作支持全局网格精细度 meshLevel（1..7）、minGapSizeM（m）、minWallThicknessM（m）、fluidRefinement（0..7）、solidRefinement（0..7）。" +
         "仅用于会话估算，不生成实际网格。requireAddIn=true 将拒绝未验证的原生同步。")]

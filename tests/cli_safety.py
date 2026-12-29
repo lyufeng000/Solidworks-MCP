@@ -31,6 +31,7 @@ def main():
     def connect():
         data = call("doc connect", {"launch": False, "processId": pid})
         assert data["processId"] == pid and not data["documents"] and not data["runningCommand"]
+        print(f"SESSION {data['processId']}", flush=True)
         assert not call("doc status")["potentiallyBlocked"]
 
     def close(doc):
@@ -106,6 +107,16 @@ def main():
             assert all(len(failure["utilitiesReport"][m]["attempts"]) == 1 for m in ("thin", "thick"))
             assert blocked.read_text() == "not a directory"
             print("PASS independent native wall reports, stale output isolation and strict failure", flush=True)
+        else:
+            wall = dict(document=part, mode="thin", targetThicknessMm=25)
+            fallback = call("inspect thickness", wall)
+            assert fallback["engine"] == "brep_native" and fallback["nativeStatus"] == "unavailable"
+            assert fallback["utilitiesDiagnostic"] and not fallback["utilitiesReport"]
+            assert fallback["thinWallRisk"]["hasRisk"] and 0 < fallback["minThicknessMm"] < 25
+            failure = call("inspect thickness", dict(wall, requireAddIn=True), error=True)
+            assert failure["error"] and "Utilities" in failure["error"]
+            print("SKIP native wall checks: Utilities add-in not loaded", flush=True)
+            print("PASS B-rep thickness and strict rejection without Utilities", flush=True)
         capture = dict(document=part, width=640, height=480)
         valid = args.output / "plate.png"
         call("view capture", {**capture, "out": str(valid)})

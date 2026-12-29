@@ -195,7 +195,7 @@ public sealed partial class SwWorker
         {
             result = App.LoadAddIn(file);
             // Classic InitUserDLL3 modules have no per-CLSID AddInsStartup entry.
-            if (result == 0 && launchedBySession) temporaryAddIns.TryAdd("native:" + name, (file, null));
+            if (result == 0) temporaryAddIns.TryAdd("native:" + name, (file, App.GetProcessID()));
         }
         Need(result is 0 or 2, $"未能加载 {name}。LoadAddIn 返回 {result}。");
     }

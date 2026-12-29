@@ -5,6 +5,8 @@ using System.Text.Json.Nodes;
 #if !OFFLINE_TESTS
 using System.IO.MemoryMappedFiles;
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using SolidWorks.Interop.sldworks;
@@ -32,7 +34,7 @@ internal sealed record BridgeProtocolInfo(
     string Version,
     int ProcessId,
     int TrackingCookie,
-    string[] Capabilities);
+    string[] Capabilities, string? ModuleId = null, string? LoadedPath = null);
 
 internal sealed record AutoDrawingSpecResult(
     string SpecJson,
@@ -114,26 +116,35 @@ internal static class BridgeAddinHost
         string shadowPath = BuildShadowDllPath(root, sha8);
         long sourceLength = new FileInfo(fullSource).Length;
 
+        string shadowDir = Path.GetDirectoryName(shadowPath)!;
+        Directory.CreateDirectory(root);
+        if (File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint))
+            throw new IOException("桥接影子目录不能为重解析点。");
+        Directory.CreateDirectory(shadowDir);
+        if (File.GetAttributes(shadowDir).HasFlag(FileAttributes.ReparsePoint))
+            throw new IOException("桥接影子版本目录不能为重解析点。");
         if (File.Exists(shadowPath))
         {
+            if (File.GetAttributes(shadowPath).HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException("桥接影子文件不能为重解析点。");
             var existingInfo = new FileInfo(shadowPath);
             if (existingInfo.Length == sourceLength &&
                 string.Equals(ComputeFileSha256Hex(shadowPath), sha256, StringComparison.OrdinalIgnoreCase))
             {
                 return new BridgeShadowCopyResult(fullSource, shadowPath, sha256, sha8, Copied: false, root);
             }
+            throw new IOException($"桥接影子副本摘要不匹配，已保留冲突文件 {shadowPath}");
         }
-
-        string shadowDir = Path.GetDirectoryName(shadowPath)!;
-        Directory.CreateDirectory(shadowDir);
 
         string tempFile = Path.Combine(shadowDir, $".tmp-{Guid.NewGuid():N}.dll");
         try
         {
-            File.Copy(fullSource, tempFile, overwrite: true);
+            File.Copy(fullSource, tempFile, overwrite: false);
+            if (ComputeFileSha256Hex(tempFile) != sha256)
+                throw new IOException("复制期间桥接程序集已变化。");
             try
             {
-                File.Move(tempFile, shadowPath, overwrite: true);
+                File.Move(tempFile, shadowPath, overwrite: false);
             }
             catch (IOException) when (File.Exists(shadowPath))
             {
@@ -243,7 +254,9 @@ internal static class BridgeAddinHost
             }
         }
 
-        return new BridgeProtocolInfo(major, minor, version, pid, trackingCookie, caps.ToArray());
+        return new BridgeProtocolInfo(major, minor, version, pid, trackingCookie, caps.ToArray(),
+            root.TryGetProperty("moduleId", out var module) ? module.GetString() : null,
+            root.TryGetProperty("loadedPath", out var location) ? location.GetString() : null);
     }
 
     internal static bool IsBridgeWriteAction(string action) =>
@@ -422,6 +435,7 @@ public sealed partial class SwWorker
     BridgeProtocolInfo? residentBridgeProtocol;
     bool residentBridgeLoadedByWorker;
     bool residentBridgeRegistryOwned;
+    readonly string bridgeRegistrationOwner = Guid.NewGuid().ToString("N");
 
     internal static string UnifiedBridgeSourceDllPath =>
         Path.Combine(AppContext.BaseDirectory, BridgeAddinHost.BridgeDllName);
@@ -431,11 +445,7 @@ public sealed partial class SwWorker
 
     void ResetResidentBridgeState()
     {
-        if (residentBridgeObject != null)
-        {
-            SafeReleaseCom(residentBridgeObject);
-            residentBridgeObject = null;
-        }
+        residentBridgeObject = null;
         residentBridgePid = 0;
         residentBridgeShadowPath = null;
         residentBridgeProtocol = null;
@@ -443,48 +453,76 @@ public sealed partial class SwWorker
         residentBridgeRegistryOwned = false;
     }
 
-    static void DeleteBridgeStartupEntry()
+    static bool BridgeMatchesBuild(BridgeProtocolInfo info)
     {
-        try
-        {
-            Registry.CurrentUser.DeleteSubKeyTree(
-                @"Software\SolidWorks\AddInsStartup\" + BridgeAddinHost.BridgeClsid,
-                throwOnMissingSubKey: false);
-        }
-        catch { }
+        if (!Guid.TryParse(info.ModuleId, out var actual) || !File.Exists(UnifiedBridgeSourceDllPath)) return false;
+        using var stream = File.OpenRead(UnifiedBridgeSourceDllPath);
+        using var reader = new PEReader(stream);
+        var meta = reader.GetMetadataReader();
+        return actual == meta.GetGuid(meta.GetModuleDefinition().Mvid);
     }
 
-    static void CleanupBridgeHkcuRegistration()
+    static void RequireBridgeBuild(BridgeProtocolInfo info) =>
+        Need(BridgeMatchesBuild(info), "进程内桥接版本过旧或无法确认，请保存工作并重启对应 SOLIDWORKS 实例。");
+
+    static bool OtherSwProcesses(int pid)
     {
-        try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\" + BridgeAddinHost.BridgeProgId, false); } catch { }
-        try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\CLSID\" + BridgeAddinHost.BridgeClsid, false); } catch { }
-        DeleteBridgeStartupEntry();
+        var processes = System.Diagnostics.Process.GetProcessesByName("SLDWORKS");
+        try { return processes.Any(p => p.Id != pid); }
+        finally { foreach (var process in processes) process.Dispose(); }
+    }
+
+    void CleanupBridgeHkcuRegistration(List<string> warnings)
+    {
+        if (!residentBridgeRegistryOwned) return;
+        if (OtherSwProcesses(residentBridgePid))
+        {
+            warnings.Add("其他 SOLIDWORKS 进程仍在运行，保留桥接注册。");
+            return;
+        }
+        string cls = @"Software\Classes\CLSID\" + BridgeAddinHost.BridgeClsid;
+        string prog = @"Software\Classes\" + BridgeAddinHost.BridgeProgId;
+        using (var c = Registry.CurrentUser.OpenSubKey(cls))
+        using (var p = Registry.CurrentUser.OpenSubKey(prog))
+        using (var server = c?.OpenSubKey("InprocServer32"))
+        using (var id = p?.OpenSubKey("CLSID"))
+        {
+            if (c?.GetValue("SolidworksMcpOwner") as string != bridgeRegistrationOwner ||
+                p?.GetValue("SolidworksMcpOwner") as string != bridgeRegistrationOwner ||
+                c?.GetValue("SolidworksMcpSource") as string != UnifiedBridgeSourceDllPath ||
+                p?.GetValue("SolidworksMcpSource") as string != UnifiedBridgeSourceDllPath ||
+                !string.Equals(id?.GetValue("") as string, BridgeAddinHost.BridgeClsid, StringComparison.OrdinalIgnoreCase) ||
+                !BridgeRegistrationPolicy.SameCodeBase(server?.GetValue("CodeBase") as string, new Uri(residentBridgeShadowPath!).ToString()) ||
+                !BridgeRegistrationPolicy.MatchesLayout(c, p, BridgeAddinHost.BridgeClsid, BridgeAddinHost.BridgeProgId,
+                    BridgeAddinHost.BridgeClassName, "Apartment", AssemblyName.GetAssemblyName(UnifiedBridgeSourceDllPath).FullName!,
+                    new Uri(residentBridgeShadowPath!).ToString()))
+            {
+                warnings.Add("桥接注册已变化，保留现有注册。");
+                return;
+            }
+        }
+        Registry.CurrentUser.DeleteSubKeyTree(prog, false);
+        Registry.CurrentUser.DeleteSubKeyTree(cls, false);
     }
 
     void UnloadResidentBridgeOnExit(List<string> warnings)
     {
         try
         {
-            if (app != null && launchedBySession && residentBridgeLoadedByWorker && !string.IsNullOrWhiteSpace(residentBridgeShadowPath))
+            if (residentBridgeLoadedByWorker && residentBridgeShadowPath != null)
             {
-                try
+                if (app == null || App.GetProcessID() != residentBridgePid || Items(App.GetDocuments()).Length > 0)
                 {
-                    int rc = app.UnloadAddIn(residentBridgeShadowPath);
-                    if (rc != 0) warnings.Add($"BridgeAddin 卸载返回 {rc}。");
+                    warnings.Add("原实例存在活动文档或已失联，保留桥接及其注册。");
+                    return;
                 }
-                catch (Exception ex)
-                {
-                    warnings.Add($"BridgeAddin 卸载失败：{ex.Message}");
-                }
+                int rc = WithStartupPreserved(BridgeAddinHost.BridgeClsid, () => App.UnloadAddIn(residentBridgeShadowPath), 0);
+                if (rc != 0) { warnings.Add($"BridgeAddin 卸载返回 {rc}，已保留注册。"); return; }
             }
+            CleanupBridgeHkcuRegistration(warnings);
         }
-        finally
-        {
-            DeleteBridgeStartupEntry();
-            if (launchedBySession && residentBridgeRegistryOwned)
-                CleanupBridgeHkcuRegistration();
-            ResetResidentBridgeState();
-        }
+        catch (Exception ex) { warnings.Add($"BridgeAddin 清理失败。{ex.Message}"); }
+        finally { ResetResidentBridgeState(); }
     }
 
     static string InvokeBridgeMethodString(object bridgeObj, string methodName, params object[] args)
@@ -512,16 +550,18 @@ public sealed partial class SwWorker
         // 1. Reuse already cached resident bridge for this SW process
         if (residentBridgeObject != null && residentBridgePid == pid)
         {
-            try
-            {
-                string rawInfo = InvokeBridgeMethodString(residentBridgeObject, "GetProtocolInfo");
-                var validated = BridgeAddinHost.ParseAndValidateProtocolInfo(rawInfo, pid);
-                residentBridgeProtocol = validated;
-                return (residentBridgeObject, validated);
-            }
-            catch
+            string? rawInfo = null;
+            try { rawInfo = InvokeBridgeMethodString(residentBridgeObject, "GetProtocolInfo"); }
+            catch (Exception ex) when (ex is COMException or InvalidComObjectException)
             {
                 ResetResidentBridgeState();
+            }
+            if (rawInfo != null && residentBridgeObject != null)
+            {
+                var validated = BridgeAddinHost.ParseAndValidateProtocolInfo(rawInfo, pid);
+                RequireBridgeBuild(validated);
+                residentBridgeProtocol = validated;
+                return (residentBridgeObject, validated);
             }
         }
 
@@ -531,6 +571,7 @@ public sealed partial class SwWorker
         {
             string rawInfo = InvokeBridgeMethodString(existing, "GetProtocolInfo");
             var validated = BridgeAddinHost.ParseAndValidateProtocolInfo(rawInfo, pid);
+            RequireBridgeBuild(validated);
             residentBridgeObject = existing;
             residentBridgePid = pid;
             residentBridgeProtocol = validated;
@@ -547,7 +588,7 @@ public sealed partial class SwWorker
             $"{BridgeAddinHost.BridgeDllName} 版本或程序集名称不匹配。");
 
         var shadow = BridgeAddinHost.EnsureShadowCopy(sourceDll);
-        BridgeAddinHost.CleanupStaleShadowCopies(shadow.ShadowRoot, shadow.Sha8);
+        // Do not remove shadow copies owned by other running instances.
 
         // 4. Register HKCU-only COM entries pointing CodeBase to the shadow copy
         string classPath = @"Software\Classes\CLSID\" + BridgeAddinHost.BridgeClsid;
@@ -561,56 +602,90 @@ public sealed partial class SwWorker
         }
 
         string shadowCodeBase = new Uri(shadow.ShadowPath).ToString();
-        DeleteBridgeStartupEntry();
-
-        using (var cls = Registry.CurrentUser.CreateSubKey(classPath)
-            ?? throw new InvalidOperationException($"无法创建注册表项 HKCU\\{classPath}。"))
+        BridgeRegistrationAction regAction;
+        string? previousCode;
+        using (var existingClass = Registry.CurrentUser.OpenSubKey(classPath))
+        using (var existingProg = Registry.CurrentUser.OpenSubKey(progPath))
+        using (var existingServer = existingClass?.OpenSubKey("InprocServer32"))
+        using (var existingId = existingProg?.OpenSubKey("CLSID"))
         {
-            cls.SetValue("", BridgeAddinHost.BridgeProgId);
-            using var server = cls.CreateSubKey("InprocServer32")
-                ?? throw new InvalidOperationException($"无法创建注册表项 HKCU\\{classPath}\\InprocServer32。");
-            server.SetValue("", "mscoree.dll");
-            // Must be Apartment so COM creates BridgeAddin in SW's main STA thread and marshals
-            // all external ExecuteJson / ExecuteBinaryChannel calls onto SW's main STA thread
-            // (required for unregistered in-process dual interfaces like IScanTo3D and UI-bound add-ins like Inspection).
-            server.SetValue("ThreadingModel", "Apartment");
-            using var versionKey = server.CreateSubKey(assemblyVersion.ToString())
-                ?? throw new InvalidOperationException($"无法创建桥接版本注册表项 {assemblyVersion}。");
-            foreach (var subKey in new[] { server, versionKey })
+            previousCode = existingServer?.GetValue("CodeBase") as string;
+            regAction = BridgeRegistrationPolicy.DecideUnifiedRegistration(
+                existingClass != null,
+                existingProg != null,
+                existingServer?.GetValue("Class") as string,
+                existingId?.GetValue("") as string,
+                previousCode,
+                shadowCodeBase,
+                shadow.ShadowRoot,
+                OtherSwProcesses(pid));
+        }
+        Need(regAction != BridgeRegistrationAction.Reject,
+            "当前用户已有其他桥接注册或存在并行 SOLIDWORKS 实例占用旧版注册，拒绝覆盖。请先关闭占用实例并清理旧版注册。");
+        residentBridgePid = pid;
+        residentBridgeShadowPath = shadow.ShadowPath;
+        if (regAction == BridgeRegistrationAction.MigrateOwnedShadow)
+        {
+            using var cls = Registry.CurrentUser.OpenSubKey(classPath, true)
+                ?? throw new InvalidOperationException("桥接注册已变化。");
+            using var prog = Registry.CurrentUser.OpenSubKey(progPath, true)
+                ?? throw new InvalidOperationException("桥接 ProgID 已变化。");
+            Need(!OtherSwProcesses(pid), "其他 SOLIDWORKS 实例正在运行，保留旧桥接。");
+            BridgeRegistrationPolicy.Migrate(cls, prog, previousCode!, shadowCodeBase, assembly.FullName!,
+                shadow.ShadowRoot, bridgeRegistrationOwner, sourceDll);
+            residentBridgeRegistryOwned = true;
+        }
+        else if (regAction == BridgeRegistrationAction.CreateNew)
+        {
+            using (var cls = Registry.CurrentUser.CreateSubKey(classPath)
+                ?? throw new InvalidOperationException($"无法创建注册表项 HKCU\\{classPath}。"))
             {
-                subKey.SetValue("Class", BridgeAddinHost.BridgeClassName);
-                subKey.SetValue("Assembly", assembly.FullName);
-                subKey.SetValue("RuntimeVersion", "v4.0.30319");
-                subKey.SetValue("CodeBase", shadowCodeBase);
+                cls.SetValue("SolidworksMcpOwner", bridgeRegistrationOwner);
+                cls.SetValue("SolidworksMcpSource", sourceDll);
+                cls.SetValue("", BridgeAddinHost.BridgeProgId);
+                using var server = cls.CreateSubKey("InprocServer32")
+                    ?? throw new InvalidOperationException($"无法创建注册表项 HKCU\\{classPath}\\InprocServer32。");
+                server.SetValue("", "mscoree.dll");
+                // Must be Apartment so COM creates BridgeAddin in SW's main STA thread and marshals
+                // all external ExecuteJson / ExecuteBinaryChannel calls onto SW's main STA thread
+                // (required for unregistered in-process dual interfaces like IScanTo3D and UI-bound add-ins like Inspection).
+                server.SetValue("ThreadingModel", "Apartment");
+                using var versionKey = server.CreateSubKey(assemblyVersion.ToString())
+                    ?? throw new InvalidOperationException($"无法创建桥接版本注册表项 {assemblyVersion}。");
+                foreach (var subKey in new[] { server, versionKey })
+                {
+                    subKey.SetValue("Class", BridgeAddinHost.BridgeClassName);
+                    subKey.SetValue("Assembly", assembly.FullName);
+                    subKey.SetValue("RuntimeVersion", "v4.0.30319");
+                    subKey.SetValue("CodeBase", shadowCodeBase);
+                }
+                using var category = cls.CreateSubKey(@"Implemented Categories\{62C8FE65-4EBB-45E7-B440-6E39B2CDBF29}")
+                    ?? throw new InvalidOperationException("无法创建 COM 分类注册表项。");
+                using var progKey = cls.CreateSubKey("ProgId")
+                    ?? throw new InvalidOperationException("无法创建 COM ProgId 注册表项。");
+                progKey.SetValue("", BridgeAddinHost.BridgeProgId);
             }
-            using var category = cls.CreateSubKey(@"Implemented Categories\{62C8FE65-4EBB-45E7-B440-6E39B2CDBF29}")
-                ?? throw new InvalidOperationException("无法创建 COM 分类注册表项。");
-            using var progKey = cls.CreateSubKey("ProgId")
-                ?? throw new InvalidOperationException("无法创建 COM ProgId 注册表项。");
-            progKey.SetValue("", BridgeAddinHost.BridgeProgId);
-        }
-        using (var prog = Registry.CurrentUser.CreateSubKey(progPath)
-            ?? throw new InvalidOperationException($"无法创建注册表项 HKCU\\{progPath}。"))
-        {
-            prog.SetValue("", BridgeAddinHost.BridgeProgId);
-            using var id = prog.CreateSubKey("CLSID")
-                ?? throw new InvalidOperationException($"无法创建注册表项 HKCU\\{progPath}\\CLSID。");
-            id.SetValue("", BridgeAddinHost.BridgeClsid);
-        }
+            using (var prog = Registry.CurrentUser.CreateSubKey(progPath)
+                ?? throw new InvalidOperationException($"无法创建注册表项 HKCU\\{progPath}。"))
+            {
+                prog.SetValue("SolidworksMcpOwner", bridgeRegistrationOwner);
+                prog.SetValue("SolidworksMcpSource", sourceDll);
+                prog.SetValue("", BridgeAddinHost.BridgeProgId);
+                using var id = prog.CreateSubKey("CLSID")
+                    ?? throw new InvalidOperationException($"无法创建注册表项 HKCU\\{progPath}\\CLSID。");
+                id.SetValue("", BridgeAddinHost.BridgeClsid);
+            }
 
-        residentBridgeRegistryOwned = true;
-        int status;
-        try
-        {
-            status = App.LoadAddIn(shadow.ShadowPath);
+            residentBridgeRegistryOwned = true;
         }
-        finally
-        {
-            // Never let SW auto-load BridgeAddin on future manual launches.
-            DeleteBridgeStartupEntry();
-        }
-
-        Need(status == 0, $"BridgeAddin 加载失败，返回码 {status}。");
+        using var previousStartup = Registry.CurrentUser.OpenSubKey(@"Software\SolidWorks\AddInsStartup\" + BridgeAddinHost.BridgeClsid);
+        int? startup = previousStartup?.GetValue("") as int?;
+        int status = LoadForSession(App, BridgeAddinHost.BridgeClsid, shadow.ShadowPath);
+        residentBridgeLoadedByWorker = status == 0;
+        if (status == 2) residentBridgeRegistryOwned = false;
+        if (residentBridgeLoadedByWorker && launchedBySession)
+            companionStartup.TryAdd(BridgeAddinHost.BridgeClsid, (startup, previousStartup != null));
+        Need(status is 0 or 2, $"BridgeAddin 加载失败，返回码 {status}。");
 
         var loadedObj = App.GetAddInObject(BridgeAddinHost.BridgeClsid)
             ?? App.GetAddInObject(BridgeAddinHost.BridgeProgId)
@@ -623,7 +698,7 @@ public sealed partial class SwWorker
         residentBridgePid = pid;
         residentBridgeShadowPath = shadow.ShadowPath;
         residentBridgeProtocol = protocol;
-        residentBridgeLoadedByWorker = true;
+        RequireBridgeBuild(protocol);
         return (loadedObj, protocol);
     }
 
@@ -740,6 +815,8 @@ public sealed partial class SwWorker
                 shadowPath = residentBridgeShadowPath ?? expectedShadowPath,
                 shadowExists = File.Exists(residentBridgeShadowPath ?? expectedShadowPath ?? ""),
                 loaded = true,
+                staleInProcess = false,
+                protocol.ModuleId, protocol.LoadedPath,
                 processId = protocol.ProcessId,
                 protocol = new
                 {
@@ -787,6 +864,9 @@ public sealed partial class SwWorker
             shadowPath = residentBridgeShadowPath ?? expectedShadowPath,
             shadowExists,
             loaded,
+            staleInProcess = liveProtocol != null && !BridgeMatchesBuild(liveProtocol),
+            moduleId = liveProtocol?.ModuleId,
+            loadedPath = liveProtocol?.LoadedPath,
             processId = liveProtocol?.ProcessId,
             protocol = liveProtocol == null ? null : new
             {
@@ -1054,7 +1134,8 @@ public sealed partial class SwWorker
             Need(!doc.IsOpenedReadOnly(), "文档为只读，无法执行撤销操作。");
             int count = BridgeAddinHost.ValidateUndoSteps(steps);
             doc.EditUndo2(count);
-            return new { action = op, document, steps = count, undone = true };
+            return new { action = op, document, steps = count, requestedSteps = count, commandSubmitted = true,
+                verified = false, note = "EditUndo2 不返回实际撤销步数，请通过 sw_validate 或 undo_events 核对。" };
         }
 
         if (op == "undo_marker")

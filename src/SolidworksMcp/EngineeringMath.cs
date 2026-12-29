@@ -55,6 +55,12 @@ internal static class EngineeringMath
         return Math.Sqrt(sum);
     }
 
+    internal static string VolumeStatus(double? actual, double target, double? tolerance, bool converged)
+    {
+        if (!converged || !actual.HasValue || !tolerance.HasValue || !double.IsFinite(actual.Value)) return "unknown";
+        return Math.Abs(actual.Value - target) <= tolerance.Value ? "pass" : "fail";
+    }
+
     internal static string Status(IEnumerable<string> statuses)
     {
         var items = statuses.ToHashSet();

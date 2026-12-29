@@ -20,6 +20,11 @@ if (-not (Test-Path -LiteralPath $outDir)) {
     New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 }
 
+$gcc = Get-Command gcc -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$compiler = if ($gcc -and (Test-Path -LiteralPath $cSource -PathType Leaf)) { 'gcc' } else { 'csc' }
+$compilerPath = if ($compiler -eq 'gcc') { $gcc.Source } else { $csc }
+$compilerHash = (Get-FileHash -LiteralPath $compilerPath -Algorithm SHA256).Hash
 function Get-LauncherInputHash {
     $inputs = @($selfScript, $cSource, $manifestFile, $rcFile)
     $parts = foreach ($item in $inputs) {
@@ -30,6 +35,7 @@ function Get-LauncherInputHash {
             "$(Split-Path -Leaf $item)=MISSING"
         }
     }
+    $parts += "$compiler=$compilerHash"
     $bytes = [Text.Encoding]::UTF8.GetBytes(($parts -join "`n"))
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
@@ -45,7 +51,7 @@ $stampPath = Join-Path $stampDir 'launcher-build.sha256'
 
 if (-not $Force -and (Test-Path -LiteralPath $OutputPath -PathType Leaf) -and (Test-Path -LiteralPath $stampPath -PathType Leaf)) {
     $outHash = (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA256).Hash.ToLowerInvariant()
-    $expectedStamp = "$inputHash $outHash"
+    $expectedStamp = "$compiler $inputHash $outHash"
     $actualStamp = (Get-Content -LiteralPath $stampPath -Raw -Encoding UTF8).Trim()
     if ($actualStamp -eq $expectedStamp) {
         [pscustomobject]@{
@@ -62,12 +68,12 @@ $tempDir = Join-Path ([IO.Path]::GetTempPath()) ('sw-launcher-build-' + [Guid]::
 New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 
 try {
-    $gcc = Get-Command gcc -ErrorAction SilentlyContinue
+
     $tmpExe = Join-Path $tempDir 'sw.exe'
     $kind = ''
 
     if ($gcc -and $gcc.Source -and (Test-Path -LiteralPath $cSource -PathType Leaf)) {
-        $gccArgs = @('-O2', '-Wall', '-Wextra', '-municode', '-mconsole', '-static', '-static-libgcc', '-s', '-o', $tmpExe, $cSource)
+        $gccArgs = @('-O2', '-Wall', '-Wextra', '-Werror', '-municode', '-mconsole', '-static', '-static-libgcc', '-s', '-o', $tmpExe, $cSource)
         if ((Test-Path -LiteralPath $rcFile -PathType Leaf) -and (Test-Path -LiteralPath $manifestFile -PathType Leaf)) {
             $gccDir = Split-Path -Parent $gcc.Source
             $windresPath = Join-Path $gccDir 'windres.exe'
@@ -260,6 +266,7 @@ internal static class Program
             argsPrefix = "\"" + targetDll + "\"";
         }
 
+        if (!File.Exists(targetDll)) { Console.Error.WriteLine("sw: SolidworksMcp.dll not found."); return 3; }
         string tail = ExtractTail(Environment.CommandLine);
         string arguments = string.IsNullOrEmpty(argsPrefix)
             ? tail
@@ -273,6 +280,7 @@ internal static class Program
         };
         using (var proc = Process.Start(psi))
         {
+            if (proc == null) { Console.Error.WriteLine("sw: failed to launch runtime."); return 1; }
             proc.WaitForExit();
             return proc.ExitCode;
         }
@@ -280,7 +288,7 @@ internal static class Program
 }
 '@
         [IO.File]::WriteAllText($csPath, $csCode, [Text.UTF8Encoding]::new($false))
-        $cscArgs = @('/nologo', '/optimize+', '/platform:x64', "/out:$tmpExe")
+        $cscArgs = @('/nologo', '/warnaserror+', '/optimize+', '/platform:x64', "/out:$tmpExe")
         if (Test-Path -LiteralPath $manifestFile -PathType Leaf) {
             $cscArgs += "/win32manifest:$manifestFile"
         }
@@ -318,7 +326,7 @@ internal static class Program
     if (-not (Test-Path -LiteralPath $stampDir)) {
         New-Item -ItemType Directory -Path $stampDir -Force | Out-Null
     }
-    [IO.File]::WriteAllText($stampPath, "$inputHash $finalHash`n", [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($stampPath, "$compiler $inputHash $finalHash`n", [Text.UTF8Encoding]::new($false))
 
     [pscustomobject]@{
         path = $OutputPath

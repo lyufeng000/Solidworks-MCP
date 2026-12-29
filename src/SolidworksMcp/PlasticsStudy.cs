@@ -76,20 +76,35 @@ public sealed partial class SwWorker
             else Need(channel==null && !reverse,"仅 cfpw 支持冷却水路。");
             var transitions = new List<object>();
             var start = Interlocked.Read(ref operationStarted);
-            void Mark(string step) => transitions.Add(new { step, elapsedMs=System.Environment.TickCount64-start });
-            pane.OnStep = Mark;
-            Mark("new");
-            pane.New(stages);
-            Mark("polymer");
-            pane.Polymer(polymer);
-            Mark("gate");
-            pane.Gate(gateItem);
-            Mark("cooling");
-            var cooling = line!=null ? pane.Cooling(line,reverse,mold) : null;
-            var labels=PlasticsPane.Labels(pane.Tree().Roots);
-            Mark("verified");
-            plasticsJobs[document]=new(files.BaseName,stages,polymer,line==null?null:mold,model.GetUpdateStamp());
-            return new { action,document,stages,config,study=files.Folder,polymer,cooling,labels,transitions,dialogs=pane.Dialogs,processId=App.GetProcessID(),frame=$"0x{App.IFrameObject().GetHWndx64():X}",revisionWarning=RevisionBaselineWarning() };
+            string currentStep = "new";
+            long stepStart = System.Environment.TickCount64;
+            void Mark(string step)
+            {
+                currentStep = step;
+                stepStart = System.Environment.TickCount64;
+                transitions.Add(new { step, elapsedMs = stepStart - start });
+            }
+            try
+            {
+                pane.OnStep = Mark;
+                Mark("new");
+                pane.New(stages);
+                Mark("polymer");
+                pane.Polymer(polymer);
+                Mark("gate");
+                pane.Gate(gateItem);
+                Mark("cooling");
+                var cooling = line!=null ? pane.Cooling(line,reverse,mold) : null;
+                var labels=PlasticsPane.Labels(pane.Tree().Roots);
+                Mark("verified");
+                plasticsJobs[document]=new(files.BaseName,stages,polymer,line==null?null:mold,model.GetUpdateStamp());
+                return new { action,document,stages,config,study=files.Folder,polymer,cooling,labels,transitions,dialogs=pane.Dialogs,processId=App.GetProcessID(),frame=$"0x{App.IFrameObject().GetHWndx64():X}",revisionWarning=RevisionBaselineWarning() };
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException($"Plastics prepare step={currentStep} elapsedMs={System.Environment.TickCount64-stepStart} " +
+                    $"totalMs={System.Environment.TickCount64-start} {ex.Message}", ex);
+            }
         }
         var state=job ?? throw new InvalidOperationException("请先在本会话 prepare 建立并核对当前算例。");
         if (action=="finish")

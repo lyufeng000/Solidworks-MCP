@@ -11,10 +11,10 @@ from pathlib import Path
 
 
 class Client:
-    def __init__(self, dll: Path, log: Path):
+    def __init__(self, dll: Path, log: Path, *, command=None):
         log.parent.mkdir(parents=True, exist_ok=True)
         self.log = log.open("w", encoding="utf-8")
-        self.process = subprocess.Popen(["dotnet", str(dll), "mcp"], stdin=subprocess.PIPE,
+        self.process = subprocess.Popen(command or ["dotnet", str(dll), "mcp"], stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=self.log, text=True, encoding="utf-8", bufsize=1)
         self.responses = queue.Queue()
         self.seq = 0
@@ -129,6 +129,13 @@ class Client:
             raise RuntimeError(f"{tool_name}: {body}")
         if tool_name == "sw_connect" and pid and body["data"]["processId"] != int(pid):
             raise RuntimeError("SOLIDWORKS 测试进程不匹配")
+        if tool_name == "sw_connect":
+            sample = self.tool("sw_session_status")
+            if not sample.get("processAlive") or sample.get("processId") != body["data"]["processId"]:
+                raise RuntimeError("连接后会话采样 PID 不一致")
+            self.calls[-1]["backgroundObservation"] = True
+            self.monitor_events.append({"waitingFor": "sw_connect", "requestId": request_id,
+                                        "phase": "connected", "status": sample})
         return body["data"]
 
     def stop(self):

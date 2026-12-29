@@ -181,6 +181,7 @@ public sealed partial class SwWorker
                 "未能确认新算例的初始仿真类型。");
             if (stages=="fp") return;
             bool cool = stages=="cfpw";
+            OnStep?.Invoke("simulation-start");
             Start("SimType");
             page=Page("仿真类型","Simulation Type");
             foreach (int i in new[]{0,1,2,3})

@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/.NET-10%20Desktop-512BD4?style=flat-square" alt=".NET 10 Desktop" />
   <img src="https://img.shields.io/badge/Tools-91%20Commands%20%C2%B7%2010%20Groups-0F766E?style=flat-square" alt="91 Tools" />
   <img src="https://img.shields.io/badge/COM%20Catalog-Local%20Interop%20%2B%20TLB-1E293B?style=flat-square" alt="Local COM catalog" />
-  <img src="https://img.shields.io/badge/v1.1.0%20Archive-1%2C323%2F1%2C323%20Checks-16A34A?style=flat-square" alt="v1.1.0 Historical Checks" />
+  <img src="https://img.shields.io/badge/Version-1.2.0-315B8A?style=flat-square" alt="Version 1.2.0" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-B91C1C?style=flat-square" alt="MITNC-1.0 License" /></a>
 </p>
 
@@ -36,9 +36,9 @@
 
 ## 快速安装
 
-当前主线面向 Windows x64 和已授权的 **SOLIDWORKS 2026**（共 91 项工具）。SOLIDWORKS 2025 已弃用并归档于 [v1.1.1](https://github.com/lyufeng000/Solidworks-MCP/releases/tag/v1.1.1)，请勿混用 2025 与 2026 安装包。
+当前主线 `1.2.0` 面向 Windows x64 和已授权的 **SOLIDWORKS 2026 / 91 项工具**。工具数表示接口范围。构建和实机验收状态见[验证记录](docs/verification.md)。
 
-**只选一种方式。** 已装过 `sw` 的用户先运行 `sw doctor` 和 `sw skill status`。
+**只选一种方式。** 已装过 `sw` 的用户先运行 `sw doctor` 和 `sw skill status`。旧安装如果缺少文件归属清单，请先查阅[升级说明](docs/compatibility.md)。仅在对应年份的发行包可用时使用在线安装，源码构建不依赖该发行包。
 
 | 使用场景 | 安装方式 | 以后怎么更新 |
 |---|---|---|
@@ -105,11 +105,8 @@ sw skill status
 <details>
 <summary><strong>查看高级安装开关、GitHub Release 打包与传统 stdio MCP 兼容接入</strong></summary>
 
-- **源码安装脚本常用开关**：`-TargetYear 2025|2026`、`-SkipBuild`（跳过编译直接部署与同步 Skill）、`-SkipSkillSync`（仅安装 CLI）、`-SkillTarget auto|all|antigravity|claude|codex|agents|cursor|<path>`、`-BinDir <dir>`、`-SkillsDir <dir>`、`-DotnetRoot <dir>`。
-- **双版本发行打包**：在 SW 2025 与 SW 2026 构建机上分别运行以下命令生成 `standalone` + `lite` + 纯 Skill 包与 `SHA256SUMS.txt` 并汇总至同一 Release：
-  ```powershell
-  .\scripts\pack-release.ps1 -Version v1.1.1
-  ```
+- **源码安装脚本常用开关**：`-TargetYear 2026`、`-SkipBuild`（跳过编译直接部署与同步 Skill）、`-SkipSkillSync`（仅安装 CLI）、`-SkillTarget auto|all|antigravity|claude|codex|agents|cursor|<path>`、`-BinDir <dir>`、`-SkillsDir <dir>`、`-DotnetRoot <dir>`。
+- 在 SOLIDWORKS 2026 构建机运行 `.\scripts\pack-release.ps1 -TargetYear 2026` 可生成 `standalone`、`lite`、纯 Skill 包与校验清单。发布前按[准入说明](docs/production-readiness.md)核对候选证据。
 - **传统 stdio MCP 兼容模式**：如需直接接入仅支持 stdio MCP 的客户端，参阅 [AGENT_DEPLOYMENT.md](AGENT_DEPLOYMENT.md)、[deployment/README.md](deployment/README.md) 与 [docs/portability.md](docs/portability.md)。
 
 </details>
@@ -481,7 +478,7 @@ python tests/cli_e2e.py
 |---|---|---|
 | **架构与工具** | [docs/architecture.md](docs/architecture.md) · [docs/tools.md](docs/tools.md) | STA COM 调度、Tier 3 桥接架构、句柄生命周期、数据流与 91 项工具详细定义 |
 | **工程验收** | [docs/engineering.md](docs/engineering.md) | 配置与尺寸目标、孔位、装配间隙、工艺筛查、公差链与批处理条件 |
-| **兼容与验证** | [docs/compatibility.md](docs/compatibility.md) · [docs/verification.md](docs/verification.md) · [docs/production-readiness.md](docs/production-readiness.md) | SW 2025/2026 分版本策略、完整实机证据与正式准入范围 |
+| **兼容与验证** | [docs/compatibility.md](docs/compatibility.md) · [docs/verification.md](docs/verification.md) · [docs/production-readiness.md](docs/production-readiness.md) | 当前基线与历史版本、完整实机证据与正式准入范围 |
 | **高级建模与精度** | [docs/precision.md](docs/precision.md) · [docs/guided-modeling.md](docs/guided-modeling.md) · [docs/freeform-modeling.md](docs/freeform-modeling.md) | 细分积分、解析导引、三次样条与受控扭转的算法边界 |
 | **Skill 与部署** | [docs/modeling-skill.md](docs/modeling-skill.md) · [AGENT_DEPLOYMENT.md](AGENT_DEPLOYMENT.md) · [deployment/README.md](deployment/README.md) · [docs/portability.md](docs/portability.md) | Skill 编排说明、离线分发目录导出与传统 stdio MCP 接入 |
 | **排错与变更** | [docs/troubleshooting.md](docs/troubleshooting.md) · [CHANGELOG.md](CHANGELOG.md) · [startup-optimization/README.md](startup-optimization/README.md) | 常见故障排查、版本演进记录与 SW 冷启动提速独立实验资料 |
@@ -491,7 +488,7 @@ python tests/cli_e2e.py
 ```text
 Solidworks-MCP/
 ├── src/
-│   ├── SolidworksMcp/        # C# 薄 CLI（含 doctor/skill）、热命名管道 Daemon、批处理引擎、SW 2025/2026 兼容层与 COM 调度
+│   ├── SolidworksMcp/        # C# 薄 CLI（含 doctor/skill）、热命名管道 Daemon、批处理引擎、SW 2026 版本检查与 COM 调度
 │   └── SwLauncher/           # ~27 KB 零外部依赖原生 Win32 启动器源码（sw_launcher.c）
 ├── skills/
 │   └── solidworks/           # 渐进式披露 Agent Skill 源码（SKILL.md + 7 份按需参考文档）
@@ -499,7 +496,7 @@ Solidworks-MCP/
 │   ├── install-cli.ps1       # 源码一键构建、部署统一应用目录、注册 sw.exe 并多宿主同步 Skill
 │   ├── install-remote.ps1    # GitHub Releases 一键在线 / 离线安装器（自动探测年份与 .NET 10，校验 SHA-256）
 │   ├── pack-release.ps1      # 发行打包脚本（输出 standalone / lite / 纯 Skill Zip 与 SHA256SUMS.txt）
-│   ├── build.ps1             # 按目标年份（2025/2026）与锁定依赖编译至 artifacts/server/
+│   ├── build.ps1             # 按目标年份和锁定依赖编译至 artifacts/server/
 │   ├── build-launcher.ps1    # 编译并校验 x64 原生 sw.exe 启动器
 │   ├── verify.ps1            # 顺序执行真实实机多套件回归测试
 │   └── audit-release.py      # 发布审计脚本（校验服务端/启动器二进制、源码、实测产物与文档链接/#anchor）

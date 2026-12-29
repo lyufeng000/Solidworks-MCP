@@ -1,0 +1,169 @@
+"""复核构建输入、候选产物、观测数据和独立 STEP 报告。"""
+import hashlib
+import json
+import math
+import subprocess
+from collections import Counter
+from pathlib import Path
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        result = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            result.update(chunk)
+        return result.hexdigest()
+
+
+def load(path):
+    return json.loads(path.read_text(encoding='utf-8-sig'))
+
+
+def check_build(root):
+    manifest = load(root / 'artifacts/build-manifest.json')
+    server = root / 'artifacts/server'
+    target = load(server / 'sw-target.json')
+    if manifest.get('target') != target or not manifest.get('sdk'):
+        raise ValueError('构建清单和目标描述不一致')
+    files = {'binarySha256': server / 'SolidworksMcp.dll', 'appHostSha256': server / 'SolidworksMcp.exe',
+             'launcherSha256': root / 'artifacts/launcher/sw.exe', **{
+                 name[0].lower() + name[1:] + 'Sha256': server / f'SolidworksMcp.{name}.dll'
+                 for name in ('BridgeAddin', 'InspectionBridge', 'NativeBridge')}}
+    for key, path in files.items():
+        if not path.stat().st_size or target.get(key) != digest(path):
+            raise ValueError(f'候选产物与构建清单不一致 {path.name}')
+    sources = ['global.json', 'docs/tool-schema.json', 'docs/production-readiness.md',
+               '.antigravity-plugin/plugin.json', 'config/mcp.json', 'README.md', 'AGENT_DEPLOYMENT.md']
+    extensions = set('.cs .c .cmd .csproj .py .ps1 .txt .json .md .yaml .rc .manifest .props .targets'.split())
+    for directory in ('src', 'tests', 'scripts', 'deployment', 'skills/solidworks'):
+        sources.extend(p.relative_to(root).as_posix() for p in (root / directory).rglob('*')
+                       if p.is_file() and p.suffix.lower() in extensions and
+                       not {'bin', 'obj', '__pycache__'}.intersection(part.lower() for part in p.relative_to(root).parts))
+    actual = {name: digest(root / name) for name in sorted(sources)}
+    recorded = manifest['sourceSha256']
+    if recorded != actual:
+        changed = sorted(name for name in set(actual) | set(recorded) if actual.get(name) != recorded.get(name))
+        raise ValueError('构建后输入变化，请重新构建 ' + ', '.join(changed[:10]))
+    if (root / '.git').exists():
+        head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root).decode().strip()
+        dirty = bool(subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=normal'], cwd=root))
+        if target.get('gitCommit') != head or target.get('gitDirty') is not dirty:
+            raise ValueError('当前提交或工作区状态与构建时不符')
+    return manifest
+
+
+SAFETY_CHECKS = (
+    'stale handle rejected after daemon restart',
+    'postconditions preserve readings and stop subsequent writes',
+    'capture refuses existing targets and non-PNG extensions',
+    'invalid mixed selections preserve entities and marks',
+    'duplicate, reserved, malformed and forward references cause zero writes',
+    'runtime failure preserves completed steps and numeric index references work',
+    'real under-constrained sketch stops before extrusion',
+    'small centered rectangles have exactly four edges',
+)
+WALL_CHECK = 'independent native wall reports, stale output isolation and strict failure'
+WALL_FALLBACK = 'B-rep thickness and strict rejection without Utilities'
+WALL_SKIP = 'SKIP native wall checks: Utilities add-in not loaded'
+E2E_STEPS = [f'{group}.{step}' for group, total in enumerate((1, 8, 4, 11, 3), 1) for step in range(1, total+1)]
+
+
+def cli_log_ok(name, log, checks, pid):
+    """Bind parsed assertions to the complete log and the actual SOLIDWORKS session."""
+    lines = log.read_text(encoding='utf8').splitlines()
+    if name == 'cli-safety':
+        sessions = [line for line in lines if line.startswith('SESSION ')]
+        raw = [dict(name=line[5:], passed=True) for line in lines if line.startswith('PASS ')]
+        required = list(SAFETY_CHECKS)
+        required.insert(2, WALL_FALLBACK if WALL_SKIP in lines else WALL_CHECK)
+        return (sessions == [f'SESSION {pid}', f'SESSION {pid}'] and raw == checks
+                and [row['name'] for row in raw] == required)
+    raw = [json.loads(line) for line in lines if line.startswith('{')]
+    done = f'ALL CHECKS PASSED: {len(E2E_STEPS)}/{len(E2E_STEPS)}'
+    return (raw == checks and [row['name'].split()[0] for row in raw] == E2E_STEPS
+            and raw[E2E_STEPS.index('4.2')]['details']['processId'] == pid
+            and lines[-1] == done)
+
+
+def observations_ok(rows, names):
+    if Counter(row.get('name') for row in rows) != Counter(names):
+        return False
+    for row in rows:
+        values = [row.get(key) for key in ('actual', 'expected', 'tolerance')]
+        if not all(type(x) in (int, float) and math.isfinite(x) for x in values):
+            return False
+        actual, expected, tolerance = values
+        if row.get('passed') is not True or abs(actual - expected) > tolerance:
+            return False
+    return True
+
+
+def check_occt(results, precision, freeform):
+    if not precision or not freeform or precision.get('independentReference', {}).get('passed') is not True:
+        return False
+
+    def accurate(row):
+        return row.get('strictVolumePassed') is True and row.get('geometryChecksPassed') is True
+
+    def matches(folder, row):
+        name = row.get('file')
+        if not name or Path(name).name != name or not name.lower().endswith(('.step', '.stp')):
+            return False
+        file = results / folder / name
+        return file.is_file() and row.get('sha256') == digest(file)
+
+    if not accurate(precision) or freeform.get('passed') is not True:
+        return False
+    for key, folder, count in [('cases', 'mechanical', 2), ('parameterVariants', 'precision', 4),
+                               ('advancedCases', 'advanced', 5), ('guidedCases', 'guided', 7),
+                               ('analyticVariants', 'analytic', 9), ('freeform', 'freeform', 14)]:
+        rows = freeform.get('cases', []) if key == 'freeform' else precision.get(key, [])
+        if len(rows) != count:
+            return False
+        seen = set()
+        for row in rows:
+            if key in ('guidedCases', 'parameterVariants'):
+                raw = row.get('raw' if key == 'guidedCases' else 'native') or {}
+                chosen = row.get('precise') or {}
+                if not matches(folder, raw) or raw['file'] in seen:
+                    return False
+                seen.add(raw['file'])
+            else:
+                chosen = row
+            if not matches(folder, chosen) or chosen['file'] in seen or not accurate(chosen):
+                return False
+            seen.add(chosen['file'])
+            if key == 'guidedCases' and not accurate(row):
+                return False
+            if key in ('advancedCases', 'analyticVariants') and row.get('exactBoxPassed') is not True:
+                return False
+            if key == 'analyticVariants' and row.get('designBoundary', {}).get('passed') is not True:
+                return False
+            if key == 'freeform' and row.get('passed') is not True:
+                return False
+    return True
+
+
+def plugin_evidence(calls):
+    actions = {'sw_docmgr': set(), 'sw_bridge': set()}
+    status = {}
+    probe = False
+    for call in calls:
+        if call.get('isError') is not False or call.get('backgroundObservation') or call.get('response', {}).get('ok') is not True:
+            continue
+        tool, action = call['tool'], call.get('arguments', {}).get('action')
+        if tool in actions:
+            actions[tool].add(action)
+        if (tool, action) == ('sw_docmgr', 'status'):
+            status = call['response']['data']
+        if (tool, action) == ('sw_drawing', 'auto_probe'):
+            probe = True
+    bridge = probe and {'status', 'brep_summary', 'track_set', 'track_get', 'track_find', 'track_remove',
+                        'undo_marker', 'undo_events', 'undo_step'} <= actions['sw_bridge']
+    dm = 'incomplete'
+    if status.get('available') is True and {'read', 'set_property', 'delete_property'} <= actions['sw_docmgr']:
+        dm = 'read_write_verified'
+    elif (status.get('available') is False and status.get('licenseKeyConfigured') is False
+          and status.get('reason') == 'missing_or_invalid_dm_license_key'):
+        dm = 'not_tested_missing_license'
+    return {'bridge': bridge, 'documentManager': dm}

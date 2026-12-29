@@ -1,14 +1,15 @@
 """从实际 MCP 记录生成覆盖及哈希摘要，不把已知精度失败计为通过。"""
 import argparse
 import datetime
-import hashlib
+import sys
 import json
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
-def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from verification_evidence import check_build, check_occt, digest, load, observations_ok, plugin_evidence, cli_log_ok
 
 
 def _is_dialog_window(window):
@@ -91,21 +92,33 @@ def flow_startup_countdown(events, calls):
         disabled = [w for w in windows if w.get('enabled') is False and not _is_dialog_window(w)]
         if (len(disabled) != 1 or not disabled[0].get('windowClass','').startswith('Afx:')
                 or not disabled[0].get('title','').startswith('SOLIDWORKS ')
-                or len(dialogs) != status.get('blockingDialogCount') or len(dialogs) != status.get('dialogCount')):
+                or len(dialogs) != status.get('dialogCount')):
             return set()
         # SW may show one disabled, untitled add-in placeholder under the countdown.
-        # Require the exact placeholder controls on the same HWND in this request.
+        # On SW 2026 the pre-countdown frame can disable the main window before the
+        # placeholder flips blockedOwner=True; require exact HWND fingerprint later.
         shells = [w for w in dialogs if w.get('enabled') is False]
+        active_dialogs = [w for w in dialogs if w.get('enabled') is not False]
         if len(shells) > 1:
             return set()
+        pre_countdown_shell = (not active_dialogs and not countdown and not matched and len(shells) == 1)
+        expected_blocking = sum(1 for w in dialogs if w.get('blockedOwner') is True)
+        if pre_countdown_shell:
+            if status.get('blockingDialogCount') != expected_blocking:
+                return set()
+        elif len(dialogs) != status.get('blockingDialogCount'):
+            return set()
         for w in shells:
+            allowed_owner = (w.get('blockedOwner') in (True, False)) if pre_countdown_shell else (w.get('blockedOwner') is True)
+            allowed_text = (w.get('text') == []) if (pre_countdown_shell and not w.get('blockedOwner')) else (
+                w.get('text') in ([], ['标题', '描述', 'Button1']))
             if (not w.get('handle') or w.get('windowClass') != '#32770' or w.get('title') != ''
-                    or w.get('blockedOwner') is not True or w.get('text') not in ([], ['标题', '描述', 'Button1'])):
+                    or not allowed_owner or not allowed_text):
                 return set()
             placeholders.add(w['handle'])
             if w['text']:
                 fingerprinted.add(w['handle'])
-        dialogs = [w for w in dialogs if w.get('enabled') is not False]
+        dialogs = active_dialogs
         if not dialogs:
             if countdown or matched:
                 return set()
@@ -150,7 +163,7 @@ def plastics_dialogs(events, calls):
             or data["document"]!=args.get("document") or not 0<call.get("elapsedMs",0)<90000):
         return set()
     steps = data.get("transitions",[])
-    if [s.get("step") for s in steps] != ["new","simulation","polymer","gate","cooling","water","mold","steel","inlet","verified"]:
+    if [s.get("step") for s in steps] != ["new","simulation-start","simulation","polymer","gate","cooling","water","mold","steel","inlet","verified"]:
         return set()
     times = [s.get("elapsedMs") for s in steps]
     if (not all(type(t) is int and t>=0 for t in times) or times[-1]>call["elapsedMs"]+20
@@ -199,111 +212,182 @@ def plastics_dialogs(events, calls):
     return matched
 
 
+def collect(results, basic=False):
+    results = results.resolve()
+    root = Path(__file__).resolve().parents[1]
+    manifest = check_build(root)
+    target = manifest['target']
+    suites = load(root / 'scripts/suites.json')
+    native = ['native-' + case for case in load(root / 'scripts/native-suites.json')]
+    if len(set(suites + native)) != 28 or len(suites) != 14 or len(native) != 14:
+        raise ValueError('验收清单不完整或套件名称重复')
+    required = load(root / 'scripts/required-observations.json')
+    expected = load(root / 'docs/tool-schema.json')['tools']
+    discovered = {t['name'] for t in expected}
+    if len(discovered) != 91 or len(expected) != 91:
+        raise ValueError('工具清单不完整或存在重名')
+    skipped, failures, summaries, used = [], [], [], set()
+    def evidence(name, relative):
+        path = results / relative
+        if not path.is_file():
+            skipped.append(dict(suite=name, reason='缺少 ' + relative))
+            return None
+        return load(path)
+
+    schema = evidence('protocol', 'tool-schema.json')
+    schema_ok = bool(schema and len(schema['tools']) == len(expected)
+                     and {t['name']: t for t in schema['tools']} == {t['name']: t for t in expected})
+    if not schema_ok:
+        failures.append('协议清单与发布 Schema 不一致或缺失')
+    control = evidence('controller', 'controller.json') or {}
+    pid = control.get('processId')
+    close = control.get('closeResult')
+    released = (control.get('released') is True and control.get('exitObserved') is True
+                and isinstance(close, dict) and close.get('closed') is True and close.get('remainingDocuments') == 0
+                and close.get('processReleased') is True and close.get('releasedProcessId') == pid
+                and not any(close.get(k) for k in ('camRestoreWarning', 'addInWarnings', 'releaseWarning')))
+    controller_ok = (_positive_int(pid) and control.get('success') is True
+                     and control.get('binarySha256') == target['binarySha256']
+                     and (released if control.get('owned') is True else basic and control.get('owned') is False))
+    if not controller_ok:
+        failures.append('受控进程身份或清理记录不完整')
+    monitor, countdown, handled = [], [], []
+    plugins = plugin_evidence([])
+    precision, geometry = [], []
+    volume_ok = geometry_ok = True
+    for name in suites + native:
+        relative = name + '/result.json'
+        row = evidence(name, relative)
+        if row is None:
+            if name in required:
+                volume_ok &= 'precisionObservations' not in required[name]
+                geometry_ok &= 'geometryObservations' not in required[name]
+            continue
+        calls, checks = row.get('calls', []), row.get('checks', [])
+        passed = sum(c.get('passed') is True for c in checks)
+        valid = (row.get('success') is True and row.get('functionalSuccess', True) is True
+                 and not row.get('failure') and row.get('binarySha256') == target['binarySha256']
+                 and passed == len(checks) > 0 and bool(calls))
+        for call in calls:
+            if call['tool'] not in discovered or type(call.get('isError')) is not bool:
+                valid = False
+            if call.get('isError') is False and not call.get('backgroundObservation'):
+                if call.get('response', {}).get('ok') is not True:
+                    valid = False
+                elif call['tool'] in discovered:
+                    used.add(call['tool'])
+        if name == 'remaining':
+            plugins = plugin_evidence(calls)
+            valid &= plugins['bridge'] and plugins['documentManager'] != 'incomplete'
+        if name in native:
+            valid &= row.get('case') == name[7:] and bool(row.get('actual')) and not any(
+                row.get(key) for key in ('cleanupBlocked', 'cleanupFailure', 'startupRestoreFailure'))
+            if name == 'native-inspection':
+                valid &= row.get('bridgeSha256') == target['inspectionBridgeSha256']
+            if name in ('native-scanto3d', 'native-motion'):
+                valid &= row.get('nativeBridgeSha256') == target['nativeBridgeSha256']
+        if name != 'protocol':
+            events = evidence(name, name + '/session-monitor.json') or []
+            connections = {(c.get('requestId'), c['response']['data'].get('processId')) for c in calls
+                           if c['tool'] == 'sw_connect' and c.get('isError') is False and not c.get('backgroundObservation')}
+            samples = {(e.get('requestId'), e['status'].get('processId')) for e in events
+                       if e.get('phase') == 'connected' and e.get('waitingFor') == 'sw_connect'
+                       and e.get('status', {}).get('processAlive') is True and e['status'].get('connected') is True}
+            valid &= bool(connections) and connections == samples and all(
+                _positive_int(req) and _positive_int(process) and (name in native or process == pid)
+                for req, process in connections)
+            expected_events = set()
+            if name == 'native-flow':
+                expected_events = flow_startup_countdown(events, calls)
+            if name == 'native-plastics':
+                expected_events = plastics_dialogs(events, calls)
+            for i, event in enumerate(events):
+                known = handled if name == 'native-plastics' else countdown
+                (known if i in expected_events else monitor).append(dict(suite=name, **event))
+        names = required.get(name, {})
+        volumes, shapes = row.get('precisionObservations', []), row.get('geometryObservations', [])
+        volume_ok &= observations_ok(volumes, names.get('precisionObservations', [])) and row.get('strictVolumePassed', True) is True
+        geometry_ok &= observations_ok(shapes, names.get('geometryObservations', [])) and row.get('strictGeometryPassed', True) is True
+        precision.extend(volumes)
+        geometry.extend(shapes)
+        if not valid:
+            failures.append(name)
+        summaries.append(dict(suite=name, result=relative, sha256=digest(results / relative),
+                              binarySha256=row.get('binarySha256'), success=row.get('success'), functionalSuccess=valid,
+                              checksPassed=passed, checksTotal=len(checks), calls=len(calls),
+                              expectedErrorCalls=sum(c.get('isError') is True for c in calls), checks=checks))
+    blocked = [e for e in monitor if classify_monitor_event(e) == 'blocking']
+    non_blocking = [e for e in monitor if classify_monitor_event(e) == 'non_blocking']
+    present = {x['suite'] for x in summaries}
+    cli = {}
+    for name in ('cli-safety', 'cli-e2e'):
+        row = evidence(name, name + '/result.json')
+        if row is None:
+            continue
+        cli[name] = row
+        if not (row.get('processId') == pid and type(row.get('exitCode')) is int and row['exitCode'] == 0
+                and row.get('success') is True and row.get('checks') and all(x.get('passed') is True for x in row['checks'])
+                and all(row.get(key) == target[key] for key in ('binarySha256', 'launcherSha256', 'appHostSha256'))
+                and row.get('logSha256') == digest(results / name / 'run.log')
+                and cli_log_ok(name, results / name / 'run.log', row['checks'], pid)):
+            failures.append(name)
+    occt = evidence('occt-precision', 'occt-precision.json')
+    freeform = evidence('occt-freeform', 'occt-freeform.json')
+    independent = check_occt(results, occt, freeform)
+    if (occt is not None or freeform is not None) and not independent:
+        failures.append('OCCT 独立 STEP 复核未通过或不完整')
+    functional = (not failures and set(suites) <= present and len(cli) == 2 and not blocked and bool(monitor))
+    strict_volume = bool(precision) and volume_ok
+    strict_geometry = bool(geometry) and geometry_ok
+    basic_passed = functional and strict_volume and strict_geometry
+    full = (not basic and basic_passed and not skipped and set(native) <= present and independent
+            and used == discovered and target['year'] == 2026 and control.get('owned') is True)
+    version = ET.parse(root / 'src/SolidworksMcp/SolidworksMcp.csproj').findtext('PropertyGroup/Version')
+    report = {'target': target, 'version': version, 'mode': 'basic' if basic else 'full',
+        'generatedAt': datetime.datetime.now().astimezone().isoformat(),
+        'basicPassed': basic_passed, 'fullAcceptancePassed': full, 'functionalSuccess': functional,
+        'strictVolumePassed': strict_volume, 'strictGeometryPassed': strict_geometry,
+        'skipped': skipped, 'failures': failures, 'pluginCoverage': plugins, 'cli': cli, 'controller': control,
+        'independentChecksPassed': independent, 'independentStepVerification': occt,
+        'independentFreeformVerification': freeform, 'suites': summaries,
+        'precisionObservations': precision, 'geometryObservations': geometry,
+        'discoveredToolCount': len(discovered), 'directSuccessfulToolCount': len(used),
+        'directSuccessfulTools': sorted(used), 'missingDirectTools': sorted(discovered-used),
+        'checksPassed': sum(x['checksPassed'] for x in summaries), 'checksTotal': sum(x['checksTotal'] for x in summaries),
+        'toolCalls': sum(x['calls'] for x in summaries), 'expectedErrorCalls': sum(x['expectedErrorCalls'] for x in summaries),
+        'sessionObservation': {'samples': len(monitor)+len(countdown)+len(handled),
+            'plasticsDialogObservations': len(handled), 'plasticsDialogs': handled,
+            'flowStartupCountdownObservations': len(countdown), 'flowStartupCountdown': countdown,
+            'unexpectedDialogObservations': len(blocked), 'dialogs': blocked,
+            'nonBlockingDialogObservations': len(non_blocking), 'nonBlockingDialogs': non_blocking},
+        'buildManifestSha256': digest(root / 'artifacts/build-manifest.json'),
+        'sourceSha256': manifest['sourceSha256'], **{k:v for k,v in target.items() if k.endswith('Sha256')},
+        'artifactSha256': {f.relative_to(results).as_posix(): digest(f) for f in sorted(results.rglob('*'))
+                           if f.is_file() and f.relative_to(results).as_posix() not in ('summary.json', 'release-audit.json')}}
+    return report
+
+
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--results',type=Path,required=True)
-    p.add_argument('--output',type=Path,required=True);args=p.parse_args()
-    root=Path(__file__).resolve().parent.parent
-    schema=json.loads((args.results/'tool-schema.json').read_text(encoding='utf-8'))
-    discovered={t['name'] for t in schema['tools']}
-    summaries=[];used=set();hashes=set();observations=[];geometry_observations=[]
-    suites=json.loads((root/'scripts/suites.json').read_text(encoding='utf8'))
-    native=json.loads((root/'scripts/native-suites.json').read_text(encoding='utf8'))
-    if any((args.results/('native-'+case)).exists() for case in native):
-        suites.extend('native-'+case for case in native)
-    expected=json.loads((root/'docs/tool-schema.json').read_text(encoding='utf8'))['tools']
-    if (len(discovered)!=len(schema['tools']) or len(discovered)!=len(expected)
-            or {t['name']:t for t in schema['tools']}!={t['name']:t for t in expected}):
-        raise ValueError("运行工具与版本清单不同，请核对 docs/tool-schema.json")
-    for name in suites:
-        path=args.results/name/'result.json'
-        result=json.loads(path.read_text(encoding='utf-8'))
-        if name.startswith('native-'):
-            if result['case'] != name[7:] or not result.get('actual'):
-                raise ValueError(f"{name} 缺少实测结果或专项名称不符")
-            if result['case']=='inspection' and result['bridgeSha256'] != digest(root/'artifacts/server/SolidworksMcp.InspectionBridge.dll'):
-                raise ValueError('Inspection 桥接组件与验收构建不一致')
-            if result['case'] in ('scanto3d', 'motion') and result.get('nativeBridgeSha256') != digest(root/'artifacts/server/SolidworksMcp.NativeBridge.dll'):
-                raise ValueError('ScanTo3D/Motion 桥接组件与验收构建不一致')
-        calls=result['calls'];used.update(c['tool'] for c in calls if not c['isError'] and not c.get('backgroundObservation'))
-        sha=result['binarySha256'];hashes.add(sha)
-        try:relative=path.resolve().relative_to(root).as_posix()
-        except ValueError:relative=str(path.resolve())
-        summaries.append({'suite':name,'result':relative,'sha256':digest(path),'binarySha256':sha,
-            'success':result['success'],'functionalSuccess':result.get('functionalSuccess',result['success']),
-            'checksPassed':sum(c['passed'] for c in result['checks']),'checksTotal':len(result['checks']),
-            'calls':len(calls),'expectedErrorCalls':sum(c['isError'] for c in calls),
-            'checks':result['checks']})
-        observations.extend(result.get('precisionObservations',[]))
-        geometry_observations.extend(result.get('geometryObservations',[]))
-    binary=root/'artifacts/server/SolidworksMcp.dll'
-    launcher=root/'artifacts/launcher/sw.exe'
-    bridge_addin=binary.with_name('SolidworksMcp.BridgeAddin.dll')
-    if not launcher.is_file():raise FileNotFoundError(f'缺少原生启动器产物：{launcher}')
-    if not bridge_addin.is_file():raise FileNotFoundError(f'缺少统一常驻桥接产物：{bridge_addin}')
-    if hashes!={digest(binary)}:raise ValueError('各套验收必须使用同一发布二进制')
-    if not used<=discovered:raise ValueError('调用集合超出 Schema')
-    occt_path=args.results/'occt-precision.json'
-    occt=json.loads(occt_path.read_text(encoding='utf-8')) if occt_path.exists() else None
-    freeform_path=args.results/'occt-freeform.json'
-    freeform=json.loads(freeform_path.read_text(encoding='utf-8')) if freeform_path.exists() else None
-    functional=all(x['functionalSuccess'] for x in summaries)
-    monitor=[]
-    countdown=[]
-    handled=[]
-    for path in sorted(args.results.glob('*/session-monitor.json')):
-        events = json.loads(path.read_text(encoding='utf-8'))
-        expected = set()
-        if path.parent.name == 'native-flow':
-            calls = json.loads((path.parent/'result.json').read_text(encoding='utf-8'))['calls']
-            expected = flow_startup_countdown(events, calls)
-        if path.parent.name == 'native-plastics':
-            calls = json.loads((path.parent/'result.json').read_text(encoding='utf-8'))['calls']
-            expected = plastics_dialogs(events, calls)
-        for i, event in enumerate(events):
-            record = dict(suite=path.parent.name, **event)
-            known = handled if path.parent.name=='native-plastics' else countdown
-            (known if i in expected else monitor).append(record)
-    blocked=[];non_blocking=[]
-    for e in monitor:
-        kind=classify_monitor_event(e)
-        if kind=='blocking':blocked.append(e)
-        elif kind=='non_blocking':non_blocking.append(e)
-    target=json.loads((binary.parent/'sw-target.json').read_text(encoding='utf-8-sig'))
-    version=ET.parse(root/'src/SolidworksMcp/SolidworksMcp.csproj').findtext('PropertyGroup/Version')
-    report={'target':target,'version':version,'generatedAt':datetime.datetime.now().astimezone().isoformat(),
-        'functionalSuccess':functional,'strictVolumePassed':all(x['passed'] for x in observations),
-        'strictGeometryPassed':all(x['passed'] for x in geometry_observations),
-        'fullAcceptancePassed':functional and used==discovered and not blocked and all(x['passed'] for x in observations)
-            and all(x['passed'] for x in geometry_observations)
-            and bool(occt and occt['strictVolumePassed'] and occt['geometryChecksPassed'] and len(occt.get('advancedCases',[]))==5 and len(occt.get('guidedCases',[]))==7 and len(occt.get('analyticVariants',[]))==9)
-            and bool(freeform and freeform['passed'] and len(freeform['cases'])==14),
-        'discoveredToolCount':len(discovered),'directSuccessfulToolCount':len(used),
-        'directSuccessfulTools':sorted(used),'missingDirectTools':sorted(discovered-used),
-        'checksPassed':sum(x['checksPassed'] for x in summaries),'checksTotal':sum(x['checksTotal'] for x in summaries),
-        'toolCalls':sum(x['calls'] for x in summaries),'expectedErrorCalls':sum(x['expectedErrorCalls'] for x in summaries),
-        'sessionObservation':{'samples':len(monitor)+len(countdown)+len(handled),
-            'plasticsDialogObservations':len(handled),'plasticsDialogs':handled,'flowStartupCountdownObservations':len(countdown),'flowStartupCountdown':countdown,
-            'unexpectedDialogObservations':len(blocked),'dialogs':blocked,
-            'nonBlockingDialogObservations':len(non_blocking),'nonBlockingDialogs':non_blocking,
-            'note':'每三秒采样。Flow 首次载入出现的倒计时必须连续递减，且同次调用成功、同一进程随后解除阻塞，方可单独计数。Plastics 仅单列已核对的算例类型、材料窗口及其禁用主窗时段，要求同一请求和进程立即恢复。其他阻塞样本均计入 unexpectedDialogObservations。'},
-        'bridgeAddinSha256':digest(bridge_addin),
-        'nativeBridgeSha256':digest(binary.with_name('SolidworksMcp.NativeBridge.dll')) if 'native-scanto3d' in suites else None,
-        'inspectionBridgeSha256':digest(binary.with_name('SolidworksMcp.InspectionBridge.dll')) if 'native-inspection' in suites else None,
-        'binarySha256':digest(binary),'launcherSha256':digest(launcher),'suites':summaries,'precisionObservations':observations,'geometryObservations':geometry_observations,
-        'independentStepVerification':occt,
-        'independentFreeformVerification':freeform,
-        'artifactSha256':{f.relative_to(args.results).as_posix():digest(f) for f in sorted(args.results.rglob('*'))
-            if f.is_file() and f.suffix.lower() in ['.sldprt','.sldasm','.slddrw','.step','.stl','.obj','.ply','.x_t','.x_b','.png','.bmp','.json','.pdf','.nc','.set','.fld','.xml','.csv','.mp4','.pg3','.mal','.prc','.bc3','.sync','.kd3','.wd3','.cd3','.cr3','.fr3','.pr3','.wr3']
-            and f.name not in ['summary.json','release-audit.json']},
-        'sourceSha256':{'docs/tool-schema.json':digest(root/'docs/tool-schema.json'), **{f.relative_to(root).as_posix():digest(f)
-            for directory in ['src','tests','scripts','deployment','skills/solidworks'] for f in sorted((root/directory).rglob('*'))
-            if f.is_file() and f.suffix in ['.cs','.c','.cmd','.csproj','.py','.ps1','.txt','.json','.md','.yaml']
-            and not {'bin','obj','__pycache__'}.intersection(f.relative_to(root).parts)}}}
-    args.output.parent.mkdir(parents=True,exist_ok=True)
-    args.output.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
-    print(json.dumps({k:report[k] for k in ['functionalSuccess','fullAcceptancePassed','directSuccessfulToolCount','checksPassed','toolCalls','expectedErrorCalls']},ensure_ascii=False))
-    if not functional:raise SystemExit(1)
-    if occt and freeform and not report['fullAcceptancePassed']:raise SystemExit(2)
+    p = argparse.ArgumentParser()
+    p.add_argument('--results', type=Path, required=True)
+    p.add_argument('--output', type=Path, required=True)
+    p.add_argument('--basic', action='store_true', help='仅判定基础验收，不授予完整验收通过')
+    args = p.parse_args()
+    if args.output.resolve().is_relative_to(args.results.resolve()) and args.output.resolve() != (args.results / 'summary.json').resolve():
+        p.error('结果目录内只允许写入 summary.json')
+    try:
+        report = collect(args.results, args.basic)
+    except Exception as exc:
+        report = dict(basicPassed=False, fullAcceptancePassed=False, failures=[repr(exc)])
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+    keys = ['basicPassed', 'fullAcceptancePassed', 'directSuccessfulToolCount', 'checksPassed', 'missingDirectTools', 'skipped', 'failures']
+    print(json.dumps({key: report.get(key) for key in keys}, ensure_ascii=False))
+    if not report['basicPassed']:
+        raise SystemExit(1)
+    if not args.basic and not report['fullAcceptancePassed']:
+        raise SystemExit(2)
 
 
-if __name__=='__main__':main()
+if __name__ == '__main__':
+    main()

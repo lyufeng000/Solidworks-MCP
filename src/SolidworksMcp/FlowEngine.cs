@@ -33,6 +33,10 @@ internal enum FlowGoalScope { Global, Surface, Volume }
 internal enum FlowGoalParam
 {
     StaticPressure,
+    PressureDrop,
+    VelocityX,
+    VelocityY,
+    VelocityZ,
     TotalPressure,
     DynamicPressure,
     Velocity,
@@ -178,10 +182,14 @@ internal static class FlowParseHelper
         var s = (raw ?? "static_pressure").Trim().ToLowerInvariant();
         return s switch
         {
-            "static_pressure" or "pressure" or "dp" or "pressure_drop" => FlowGoalParam.StaticPressure,
+            "static_pressure" or "pressure" => FlowGoalParam.StaticPressure,
+            "dp" or "pressure_drop" => FlowGoalParam.PressureDrop,
             "total_pressure" => FlowGoalParam.TotalPressure,
             "dynamic_pressure" => FlowGoalParam.DynamicPressure,
-            "velocity" or "velocity_x" or "velocity_y" or "velocity_z" => FlowGoalParam.Velocity,
+            "velocity" => FlowGoalParam.Velocity,
+            "velocity_x" => FlowGoalParam.VelocityX,
+            "velocity_y" => FlowGoalParam.VelocityY,
+            "velocity_z" => FlowGoalParam.VelocityZ,
             "temperature" or "fluid_temperature" or "total_temperature" => FlowGoalParam.Temperature,
             "wall_temperature" or "solid_temperature" => FlowGoalParam.WallTemperature,
             "mass_flow" or "mass_flow_rate" => FlowGoalParam.MassFlow,
@@ -249,6 +257,10 @@ internal static class FlowParseHelper
     public static string ToDisplayName(this FlowGoalParam p) => p switch
     {
         FlowGoalParam.StaticPressure => "static_pressure",
+        FlowGoalParam.PressureDrop => "pressure_drop",
+        FlowGoalParam.VelocityX => "velocity_x",
+        FlowGoalParam.VelocityY => "velocity_y",
+        FlowGoalParam.VelocityZ => "velocity_z",
         FlowGoalParam.TotalPressure => "total_pressure",
         FlowGoalParam.DynamicPressure => "dynamic_pressure",
         FlowGoalParam.Velocity => "velocity",
@@ -776,7 +788,43 @@ internal sealed record FlowGeometryMetrics(
     double WallThicknessM,
     double[] FlowDirection,
     FlowChannelMatch? PrimaryInternalBore,
-    string GeometrySourceNote);
+    string GeometrySourceNote,
+    string FlowDirectionSource = "provided",
+    double[]? EndDisplacementM = null);
+
+internal sealed record FlowEnds(List<FlowBcSpec> Inlet, List<FlowBcSpec> Outlet)
+{
+    internal static FlowEnds Resolve(FlowProjectState project)
+    {
+        var bcs = project.BoundaryConditions;
+        var incoming = bcs.Where(b => b.Kind is FlowBcKind.InletMassFlow or FlowBcKind.InletVolumeFlow
+            or FlowBcKind.InletVelocity or FlowBcKind.TotalPressure).ToList();
+        var outgoing = bcs.Where(b => b.Kind is FlowBcKind.OutletMassFlow or FlowBcKind.OutletVolumeFlow
+            or FlowBcKind.OutletVelocity or FlowBcKind.EnvironmentPressure).ToList();
+        var pressure = bcs.Where(b => b.Kind == FlowBcKind.StaticPressure).ToList();
+        if (pressure.Count == 1)
+        {
+            if (incoming.Count == 0 && outgoing.Count != 0) incoming.Add(pressure[0]);
+            else outgoing.Add(pressure[0]);
+        }
+        else if (pressure.Count >= 2)
+        {
+            if (pressure.Count > 2 || incoming.Count + outgoing.Count > 0)
+                throw new ArgumentException("内置管流模型无法唯一分配多个压力端面。");
+            var s = project.Settings;
+            double Position(FlowBcSpec b) => b.Faces.Average(f =>
+                f.CentroidM[0]*s.VelocityX + f.CentroidM[1]*s.VelocityY + f.CentroidM[2]*s.VelocityZ);
+            if (pressure.All(b => b.Faces.Count > 0) && Math.Abs(Position(pressure[0])-Position(pressure[1])) > 1e-12)
+                pressure = pressure.OrderBy(Position).ToList();
+            else if (s.Gravity)
+                throw new ArgumentException("启用重力时双静压边界需要端面和明确的有向速度，或使用指定入口与环境压力出口。");
+            else pressure = pressure.OrderByDescending(b => b.Value).ToList();
+            incoming.Add(pressure[0]);
+            outgoing.Add(pressure[1]);
+        }
+        return new(incoming, outgoing);
+    }
+}
 
 #region Coupled Hydraulic-Thermal Native Solver Engine
 
@@ -956,6 +1004,8 @@ internal static class FlowHydraulicThermalSolver
                 wettedHeatTransferAreaM2 = Math.Round(geom.WettedAreaM2, 8),
                 frontalAreaM2 = Math.Round(geom.FrontalAreaM2, 8),
                 wallThicknessM = Math.Round(geom.WallThicknessM, 6),
+                flowDirectionSource = geom.FlowDirectionSource,
+                endDisplacementM = geom.EndDisplacementM,
                 flowDirection = geom.FlowDirection.Select(v => Math.Round(v, 4)).ToArray(),
                 geometryInferenceSource = geom.GeometrySourceNote,
             },
@@ -1012,8 +1062,7 @@ internal static class FlowHydraulicThermalSolver
 
     private static double DetermineInletTemperature(FlowProjectState project)
     {
-        var inletWithTemp = project.BoundaryConditions
-            .Where(b => b.Kind is FlowBcKind.InletMassFlow or FlowBcKind.InletVolumeFlow or FlowBcKind.InletVelocity or FlowBcKind.TotalPressure)
+        var inletWithTemp = FlowEnds.Resolve(project).Inlet
             .FirstOrDefault(b => b.TemperatureK.HasValue);
         return inletWithTemp?.TemperatureK ?? project.Settings.ReferenceTemperatureK;
     }
@@ -1056,14 +1105,12 @@ internal static class FlowHydraulicThermalSolver
         var s = project.Settings;
         var inlets = bcs.Where(b => b.Kind is FlowBcKind.InletMassFlow or FlowBcKind.InletVolumeFlow or FlowBcKind.InletVelocity).ToList();
         var outletsFlow = bcs.Where(b => b.Kind is FlowBcKind.OutletMassFlow or FlowBcKind.OutletVolumeFlow or FlowBcKind.OutletVelocity).ToList();
-        var highPressBcs = bcs.Where(b => b.Kind == FlowBcKind.TotalPressure).ToList();
-        var staticPressBcs = bcs.Where(b => b.Kind == FlowBcKind.StaticPressure).ToList();
-        var envPressBcs = bcs.Where(b => b.Kind == FlowBcKind.EnvironmentPressure).ToList();
-
-        // 按物理压力高低确定进出口，消除对边界列表输入顺序的依赖
-        pOut = envPressBcs.Count > 0
-             ? envPressBcs.Min(b => b.Value)
-             : (staticPressBcs.Count > 0 ? staticPressBcs.Min(b => b.Value) : s.ReferencePressurePa);
+        var ends = FlowEnds.Resolve(project);
+        double? imposedIn = ends.Inlet.Where(b => b.Kind is FlowBcKind.StaticPressure or FlowBcKind.TotalPressure)
+            .Select(b => (double?)b.Value).Max();
+        double? imposedOut = ends.Outlet.Where(b => b.Kind is FlowBcKind.StaticPressure or FlowBcKind.EnvironmentPressure)
+            .Select(b => (double?)b.Value).Min();
+        pOut = imposedOut ?? s.ReferencePressurePa;
 
         double Mass(FlowBcSpec bc) => bc.Kind switch
         {
@@ -1092,11 +1139,11 @@ internal static class FlowHydraulicThermalSolver
         double hydrostaticDp = 0.0;
         if (s.Gravity)
         {
-            var gProj = Math.Abs(
-                s.GravityVectorMS2[0] * geom.FlowDirection[0] +
-                s.GravityVectorMS2[1] * geom.FlowDirection[1] +
-                s.GravityVectorMS2[2] * geom.FlowDirection[2]);
-            hydrostaticDp = props.DensityKgM3 * gProj * geom.CharacteristicLengthM;
+            if (geom.FlowDirectionSource == "unsigned_geometry")
+                throw new ArgumentException("重力计算需要已知进出口方向，不能由无向孔轴推断。");
+            double[] delta = geom.EndDisplacementM ?? geom.FlowDirection.Select(d => d * geom.CharacteristicLengthM).ToArray();
+            hydrostaticDp = -props.DensityKgM3 * (s.GravityVectorMS2[0] * delta[0] +
+                s.GravityVectorMS2[1] * delta[1] + s.GravityVectorMS2[2] * delta[2]);
         }
 
         double rotHeadPa = 0.0;
@@ -1133,31 +1180,44 @@ internal static class FlowHydraulicThermalSolver
                 dP = dynP * cd + hydrostaticDp;
             }
 
+            if (imposedIn.HasValue && !imposedOut.HasValue)
+            {
+                double kineticHead = ends.Inlet.Any(b => b.Kind == FlowBcKind.TotalPressure)
+                    ? 0.5 * props.DensityKgM3 * velMean * velMean : 0;
+                pOut = imposedIn.Value - kineticHead - dP;
+            }
             pIn = pOut + dP;
             return;
         }
 
-        // 压差驱动模式（未给流量/速度，但设定了进出口压力差；按压力极值确定性归类，与列表顺序无关）
-        double? pHigh = highPressBcs.Count > 0
-                     ? highPressBcs.Max(b => b.Value)
-                     : (staticPressBcs.Count >= 2
-                         ? staticPressBcs.Max(b => b.Value)
-                         : (staticPressBcs.Count == 1 && envPressBcs.Count > 0 ? staticPressBcs[0].Value : (double?)null));
-        if (pHigh.HasValue && pHigh.Value > pOut + 1e-6)
+        // Use the same signed driving head at the branch, initial estimate and every iteration.
+        if (imposedIn.HasValue)
         {
-            dP = pHigh.Value - pOut;
-            pIn = pHigh.Value;
-            double vGuess = Math.Sqrt(2.0 * dP / Math.Max(props.DensityKgM3 * (1.0 + 0.03 * geom.CharacteristicLengthM / geom.HydraulicDiameterM), 1e-9));
+            dP = imposedIn.Value - pOut;
+            pIn = imposedIn.Value;
+            double head = dP - hydrostaticDp - rotHeadPa;
+            if (head < -1e-6) throw new InvalidOperationException("有效压头反向，内置估算不支持逆流，请核对边界方向。");
+            if (head <= 1e-6)
+            {
+                velMean = velMax = re = fDarcy = mDot = vDot = dragForceN = 0;
+                flowRegime = "hydrostatic";
+                return;
+            }
+            // Only an imposed total inlet pressure includes the kinetic head.
+            double kinetic = ends.Inlet.Any(b => b.Kind == FlowBcKind.TotalPressure) ? 1.0 : 0.0;
+            double vGuess = Math.Sqrt(2.0 * head / Math.Max(props.DensityKgM3 * (kinetic + 0.03 * geom.CharacteristicLengthM / geom.HydraulicDiameterM), 1e-9));
             for (var k = 0; k < 25; k++)
             {
                 double reGuess = props.DensityKgM3 * vGuess * geom.HydraulicDiameterM / Math.Max(props.DynamicViscosityPaS, 1e-12);
                 double fGuess = ComputeFrictionFactor(reGuess, epsRel, s.FlowType, out _);
-                double kLoss = fGuess * (geom.CharacteristicLengthM / Math.Max(geom.HydraulicDiameterM, 1e-7)) + 1.0; // K_minor=1.0 进出口局部损失
-                double vNext = Math.Sqrt(Math.Max(dP - hydrostaticDp, 0.0) * 2.0 / Math.Max(props.DensityKgM3 * kLoss, 1e-9));
+                double kLoss = fGuess * (geom.CharacteristicLengthM / Math.Max(geom.HydraulicDiameterM, 1e-7)) + kinetic;
+                double vNext = Math.Sqrt(head * 2.0 / Math.Max(props.DensityKgM3 * kLoss, 1e-9));
                 vGuess = 0.5 * (vGuess + vNext);
             }
 
             velMean = vGuess;
+            pIn -= kinetic * 0.5 * props.DensityKgM3 * velMean * velMean;
+            dP = pIn - pOut;
             var areaRef = s.AnalysisType == FlowAnalysisKind.External ? geom.FrontalAreaM2 : geom.FlowCrossSectionAreaM2;
             vDot = velMean * areaRef;
             mDot = vDot * props.DensityKgM3;
@@ -1438,8 +1498,13 @@ internal static class FlowHydraulicThermalSolver
 
         foreach (var goal in project.Goals)
         {
+            if (goal.Parameter == FlowGoalParam.PressureDrop && goal.Scope != FlowGoalScope.Global)
+                throw new ArgumentException("压差仅支持全局目标。");
+            if (goal.Parameter is FlowGoalParam.VelocityX or FlowGoalParam.VelocityY or FlowGoalParam.VelocityZ &&
+                goal.CalcType == FlowGoalCalc.Integral && goal.Scope != FlowGoalScope.Surface)
+                throw new ArgumentException("速度分量积分需要明确的截面。");
             var (minV, avgV, maxV, bulkV, integV) = ResolveGoalStats(
-                goal, geom, props, mDot, vDot, velMean, velMax,
+                project, goal, geom, props, mDot, vDot, velMean, velMax,
                 pIn, pOut, dP, dragForceN, re, pr, nu, hConv,
                 tIn, tOut, tBulk, tWallAvg, tMax, tMin, qTotalW, heatedArea);
 
@@ -1469,7 +1534,7 @@ internal static class FlowHydraulicThermalSolver
         // 若未显式配置目标，也附带核心工程监控摘要目标，便于测试与快速审阅
         if (results.Count == 0)
         {
-            results.Add(new { name = "GG Pressure Drop", scope = "GG", parameter = "static_pressure", calcType = "value", value = Math.Round(dP, 4), minValue = Math.Round(pOut, 4), avgValue = Math.Round(0.5 * (pIn + pOut), 4), maxValue = Math.Round(pIn, 4), converged });
+            results.Add(new { name = "GG Pressure Drop", scope = "GG", parameter = "pressure_drop", calcType = "value", value = Math.Round(dP, 4), minValue = dP, avgValue = dP, maxValue = dP, converged });
             results.Add(new { name = "GG Velocity", scope = "GG", parameter = "velocity", calcType = "average", value = Math.Round(velMean, 6), minValue = 0.0, avgValue = Math.Round(velMean, 6), maxValue = Math.Round(velMax, 6), converged });
             results.Add(new { name = "GG Fluid Temperature", scope = "GG", parameter = "temperature", calcType = "bulk_average", value = Math.Round(tBulk, 4), minValue = Math.Round(tMin, 4), avgValue = Math.Round(tBulk, 4), maxValue = Math.Round(tMax, 4), converged });
             results.Add(new { name = "GG Heat Transfer Rate", scope = "GG", parameter = "heat_transfer_rate", calcType = "integral", value = Math.Round(qTotalW, 6), minValue = Math.Round(qTotalW, 6), avgValue = Math.Round(qTotalW, 6), maxValue = Math.Round(qTotalW, 6), converged });
@@ -1479,6 +1544,7 @@ internal static class FlowHydraulicThermalSolver
     }
 
     private static (double Min, double Avg, double Max, double Bulk, double Integral) ResolveGoalStats(
+        FlowProjectState project,
         FlowGoalSpec goal,
         FlowGeometryMetrics geom,
         FlowFluidProps props,
@@ -1507,10 +1573,48 @@ internal static class FlowHydraulicThermalSolver
         double dynP = 0.5 * props.DensityKgM3 * velMean * velMean;
         double pAvg = 0.5 * (pIn + pOut);
 
+        if (goal.Scope == FlowGoalScope.Surface)
+        {
+            var endpoints = FlowEnds.Resolve(project);
+            bool On(IEnumerable<FlowBcSpec> conditions) => goal.Faces.Count != 0 && goal.Faces.All(face =>
+                conditions.SelectMany(b => b.Faces).Any(f => (!string.IsNullOrEmpty(f.FaceId) && f.FaceId == face.FaceId) ||
+                    (f.SurfaceKind == face.SurfaceKind && Math.Abs(f.AreaM2 - face.AreaM2) < 1e-12 &&
+                     Enumerable.Range(0,3).All(i => Math.Abs(f.CentroidM[i] - face.CentroidM[i]) < 1e-8))));
+            bool wall = goal.Parameter is FlowGoalParam.HeatTransferCoefficient or FlowGoalParam.HeatTransferRate
+                or FlowGoalParam.HeatFlux or FlowGoalParam.WallTemperature;
+            if (wall)
+            {
+                if (!On(project.BoundaryConditions.Where(b => b.Kind is FlowBcKind.HeatFlux or FlowBcKind.TotalHeatFlow
+                    or FlowBcKind.WallTemperature or FlowBcKind.ConvectionWall)))
+                    throw new InvalidOperationException("换热目标需要已配置的热边界。");
+            }
+            else
+            {
+                bool input = On(endpoints.Inlet), output = On(endpoints.Outlet);
+                if (input == output || goal.Parameter == FlowGoalParam.PressureDrop)
+                    throw new InvalidOperationException("表面目标无法唯一匹配进出口，内置估算不提供任意局部场。");
+                if (goal.Parameter is FlowGoalParam.StaticPressure or FlowGoalParam.Temperature or FlowGoalParam.TotalPressure)
+                {
+                    double value = goal.Parameter == FlowGoalParam.Temperature ? (input ? tIn : tOut)
+                        : (input ? pIn : pOut) + (goal.Parameter == FlowGoalParam.TotalPressure ? dynP : 0);
+                    return (value, value, value, value, value * area);
+                }
+            }
+        }
+        if (goal.Parameter is FlowGoalParam.VelocityX or FlowGoalParam.VelocityY or FlowGoalParam.VelocityZ)
+        {
+            if (geom.FlowDirectionSource == "unsigned_geometry")
+                throw new InvalidOperationException("速度分量需要明确的流动方向。");
+            int axis = goal.Parameter == FlowGoalParam.VelocityX ? 0 : goal.Parameter == FlowGoalParam.VelocityY ? 1 : 2;
+            double mean = velMean * geom.FlowDirection[axis], peak = velMax * geom.FlowDirection[axis];
+            return (Math.Min(0, peak), mean, Math.Max(0, peak), mean, mean * area);
+        }
+        double low = Math.Min(pOut,pIn), high = Math.Max(pOut,pIn);
         return goal.Parameter switch
         {
-            FlowGoalParam.StaticPressure => (pOut, pAvg, pIn, pAvg, pAvg * area),
-            FlowGoalParam.TotalPressure => (pOut + dynP, pAvg + dynP, pIn + dynP, pAvg + dynP, (pAvg + dynP) * area),
+            FlowGoalParam.PressureDrop => (dP, dP, dP, dP, dP),
+            FlowGoalParam.StaticPressure => (low, pAvg, high, pAvg, pAvg * area),
+            FlowGoalParam.TotalPressure => (low + dynP, pAvg + dynP, high + dynP, pAvg + dynP, (pAvg + dynP) * area),
             FlowGoalParam.DynamicPressure => (0.0, dynP, 0.5 * props.DensityKgM3 * velMax * velMax, dynP, dynP * area),
             FlowGoalParam.Velocity => (0.0, velMean, velMax, velMean, velMean * area),
             FlowGoalParam.Temperature => (tMin, tBulk, tMax, tBulk, tBulk),

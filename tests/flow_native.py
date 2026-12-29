@@ -18,6 +18,8 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
+from ctypes import wintypes
 import hashlib
 import json
 import math
@@ -141,13 +143,15 @@ def make_writable_tree(path: Path) -> None:
 
 def list_sw_pids(pwsh: str) -> list[int]:
     cp = subprocess.run(
-        [pwsh, "-NoProfile", "-Command", "@(Get-Process SLDWORKS -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id) -join ','"],
-        capture_output=True, text=True, encoding="utf-8", timeout=15,
+        [pwsh, "-NoProfile", "-Command", "$ErrorActionPreference='Stop'; @([Diagnostics.Process]::GetProcessesByName('SLDWORKS') | Select-Object -ExpandProperty Id) -join ','"],
+        capture_output=True, text=True, encoding="utf-8", timeout=15, check=True,
     )
     raw = cp.stdout.strip()
     if not raw:
         return []
-    return [int(x) for x in raw.split(",") if x.strip().isdigit()]
+    if not all(x.isdecimal() for x in raw.split(",")):
+        raise RuntimeError(f"无法解析进程列表 {raw!r}")
+    return [int(x) for x in raw.split(",")]
 
 
 def wait_pid_exit(pwsh: str, pid: int, timeout_s: float = 25.0) -> bool:
@@ -167,17 +171,51 @@ def get_process_cmdline(pwsh: str, pid: int) -> str:
     return cp.stdout.strip()
 
 
+def startup_candidates(pid: int) -> list[int]:
+    """Restrict UIA to visible SW dialogs, including nested dialogs."""
+    win = ctypes.WinDLL("user32", use_last_error=True)
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    win.EnumWindows.argtypes = [callback, wintypes.LPARAM]
+    win.EnumChildWindows.argtypes = [wintypes.HWND, callback, wintypes.LPARAM]
+    win.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    win.IsWindowVisible.argtypes = [wintypes.HWND]
+    win.GetClassNameW.argtypes = win.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    candidates = []
+
+    @callback
+    def visit(hwnd, nested):
+        owner = wintypes.DWORD()
+        win.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value != pid or not win.IsWindowVisible(hwnd):
+            return True
+        cls = ctypes.create_unicode_buffer(128)
+        win.GetClassNameW(hwnd, cls, len(cls))
+        if cls.value == "#32770":
+            title = ctypes.create_unicode_buffer(256)
+            win.GetWindowTextW(hwnd, title, len(title))
+            if title.value == "SOLIDWORKS":
+                candidates.append(hwnd)
+        if not nested:
+            win.EnumChildWindows(hwnd, visit, 1)
+        return True
+
+    win.EnumWindows(visit, 0)
+    return candidates
+
+
 def dismiss_utf8_startup_dialog(pwsh: str, pid: int) -> bool:
     """仅点击 Windows UTF-8 Beta 区域设置提示弹窗的“确定”按钮，不勾选“不要再显示”。"""
+    candidates = startup_candidates(pid)
+    if not candidates:
+        return False
+    handles = ",".join(str(h) for h in candidates)
     ps = f"""
 Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class StartupDialog {{ [DllImport("user32.dll")] public static extern bool IsChild(IntPtr parent, IntPtr child); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); }}'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
-$root = [System.Windows.Automation.AutomationElement]::RootElement
-$cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, {pid})
-foreach ($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children, $cond)) {{
-    $dlgCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, "#32770")
-    foreach ($d in $w.FindAll([System.Windows.Automation.TreeScope]::Subtree, $dlgCond)) {{
+foreach ($handle in @({handles})) {{
+    $w = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$handle)
+    foreach ($d in @($w)) {{
         if ($d.Current.ProcessId -ne {pid} -or $d.Current.Name -ne "SOLIDWORKS") {{ continue }}
         $all = $d.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
         $isUtf8 = $false; $okBtn = $null
@@ -232,21 +270,40 @@ def launch_normal_sw(pwsh: str, sw_exe: Path, client: Client) -> tuple[dict, sub
         raise RuntimeError(f"检测到已有 SLDWORKS.exe 进程 {existing}，为避免干扰用户会话已中止冷启动测试。")
     proc = subprocess.Popen([str(sw_exe)])
     pid = proc.pid
-    conn = None
-    for _ in range(45):
-        if proc.poll() is not None:
-            raise RuntimeError(f"测试进程已退出：{pid}")
+    try:
+        conn = None
+        for _ in range(45):
+            if proc.poll() is not None:
+                raise RuntimeError(f"测试进程已退出：{pid}")
+            dismiss_utf8_startup_dialog(pwsh, pid)
+            try:
+                conn = client.tool("sw_connect", launch=False, processId=pid)
+                break
+            except Exception:
+                time.sleep(1.0)
+        if conn is None or conn["processId"] != pid:
+            raise RuntimeError(f"无法验证新启动的 SW 会话 PID={pid}。")
+        time.sleep(2.5)
         dismiss_utf8_startup_dialog(pwsh, pid)
+        return conn, proc
+    except BaseException as original:
         try:
-            conn = client.tool("sw_connect", launch=False, processId=pid)
-            break
-        except Exception:
-            time.sleep(1.0)
-    if conn is None or conn["processId"] != pid:
-        raise RuntimeError(f"无法验证新启动的 SW 会话，保留进程 PID={pid}，未强制退出。")
-    time.sleep(2.5)
-    dismiss_utf8_startup_dialog(pwsh, pid)
-    return conn, proc
+            if proc.poll() is None:
+                state = client.tool("sw_session_status")
+                if state.get("processId") != pid:
+                    client.tool("sw_connect", launch=False, processId=pid)
+                    state = client.tool("sw_session_status")
+                if state.get("processId") != pid or state.get("potentiallyBlocked") or client.tool("sw_documents"):
+                    raise RuntimeError("实例身份、空文档或窗口条件不满足")
+                if proc.poll() is None:
+                    subprocess.run([pwsh, "-NoProfile", "-Command",
+                                    f"$p=Get-Process -Id {pid} -ErrorAction Stop; "
+                                    "if ($p.ProcessName -ne 'SLDWORKS' -or !$p.CloseMainWindow()) { exit 1 }"],
+                                   check=True, timeout=10)
+                    proc.wait(timeout=30)
+        except Exception as cleanup:
+            raise RuntimeError(f"启动失败 {original!r}，未确认已清理 PID={pid}，{cleanup!r}") from original
+        raise
 
 
 def close_test_sw(pwsh: str, client: Client, primary_docs: list[str],

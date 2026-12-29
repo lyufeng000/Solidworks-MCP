@@ -369,8 +369,8 @@ internal static partial class SustainabilityNativeLcaEngine
         string? savedReport = null;
         if (!string.IsNullOrWhiteSpace(opts.AbsoluteReportPath))
         {
-            WriteNativeReport(
-                opts.AbsoluteReportPath!,
+            ReportOutput.Publish(opts.AbsoluteReportPath!, temporary => WriteNativeReport(
+                temporary,
                 doc.GetTitle() ?? "Model",
                 isPart ? "part" : "assembly",
                 displayMatName,
@@ -382,7 +382,7 @@ internal static partial class SustainabilityNativeLcaEngine
                 displayProcKey,
                 aggregateStages,
                 alternatives,
-                componentDetails);
+                componentDetails));
             savedReport = opts.AbsoluteReportPath;
         }
 

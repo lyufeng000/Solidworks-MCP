@@ -1,5 +1,6 @@
 """Isolated desktop checks for native workflows. Run one case per new directory."""
 import argparse
+import sys
 import csv
 import hashlib
 import json
@@ -247,17 +248,27 @@ def cam(c, folder, owned):
         overcut = invoke("simulate", confirm=True)
         assert overcut["difference"]["gouges"] > 0
         guarded = folder / "blocked"
-        invoke("post", outputDirectory=str(guarded), controller=tools["controller"], confirm=True, expect_error=True)
+        rejection = invoke("post", outputDirectory=str(guarded), controller=tools["controller"], confirm=True, expect_error=True)
+        if (rejection.get("errorCode") != "CAM_GOUGE_BLOCKED" or
+                rejection.get("gouges") != overcut["difference"]["gouges"] or
+                rejection.get("undercuts") != overcut["difference"]["undercuts"]):
+            raise AssertionError(f"CAM 未按过切规则拦截 {rejection!r}")
         assert not guarded.exists() and marker.read_bytes() == b"keep"
         restore = {k: target[k] for k in ("setup", "operation", "operationName")}
         saved = target["tool"]
         invoke("set-tool", **restore, station=int(saved["station"]), techDbId=saved["techDbId"], toolId=saved["id"], confirm=True)
         assert invoke("simulate", confirm=True)["difference"] == simulation["difference"]
-        return dict(state, stock=stock, tools=tools, change=change, post=post, library=library,
-                    toolChange=changed, simulation=simulation, oversized=swapped, overcut=overcut)
-    finally:
-        # The CAM save prompt is separate from the SW document save flag.
+        # Save only after confirmed tool restoration and a successful second comparison.
+        state_before_save = c.tool("sw_session_status")
+        if not state_before_save.get("processAlive") or any(state_before_save.get(k) for k in
+                ("potentiallyBlocked", "isHung", "blockingDialogCount", "comOperationRunning")):
+            raise RuntimeError(f"CAM 文档保存条件不满足 {state_before_save!r}")
         c.tool("sw_document_save", document=doc, path="", overwrite=True)
+        return dict(state, stock=stock, tools=tools, change=change, post=post, library=library,
+                    toolChange=changed, simulation=simulation, oversized=swapped, overcut=overcut, rejection=rejection)
+    except BaseException as failure:
+        (folder / "cam-error.txt").write_text(repr(failure), encoding="utf-8")
+        raise
 
 
 def tolerance(c, folder, owned):
@@ -1301,11 +1312,17 @@ def main():
         report["coverage"] = c.tool("sw_coverage")
         report["success"] = True
     finally:
+        primary = sys.exc_info()[1]
+        if primary is not None:
+            report["failure"] = repr(primary)
         try:
             if proc:
                 close_test_sw(pwsh, c, owned, proc, folder)
-                if opts.case == "flow":
-                    restore_flow_startup(original_flow_startup)
+            elif opts.case == "cam" and owned and primary is not None:
+                # An unresolved CAM WIP transaction may raise a modal prompt even on CloseDoc.
+                state = c.tool("sw_session_status")
+                report["cleanupBlocked"] = {"reason": "CAM 状态未确认，停止自动保存与关闭",
+                                            "pid": state.get("processId"), "state": state}
             else:
                 for i, doc in enumerate(reversed(owned)):
                     status = c.tool("sw_document_close", document=doc, discardChanges=True,
@@ -1314,16 +1331,26 @@ def main():
                 if owned:
                     report["release"] = status
                     assert status["processReleased"] and not status["remainingDocuments"], status
-        except BaseException:
+        except BaseException as cleanup:
             report["success"] = False
-            raise
+            report["cleanupFailure"] = repr(cleanup)
+            if primary is None:
+                raise
         finally:
+            try:
+                if opts.case == "flow":
+                    restore_flow_startup(original_flow_startup)
+            except Exception as restore:
+                report["success"] = False
+                report["startupRestoreFailure"] = repr(restore)
             if not c.log.closed:
                 c.stop()
             report["checks"] = [dict(name=opts.case, passed=report["success"])]
             report["calls"] = c.calls
             (folder / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf8")
             print(opts.case, report["success"], flush=True)
+    if not report["success"]:
+        raise RuntimeError(report.get("startupRestoreFailure", "原生专项未完成"))
 
 
 if __name__ == "__main__":

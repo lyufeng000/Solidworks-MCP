@@ -20,7 +20,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Check -
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Install -Json
 # 需要固定年份或指定包时二选一
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Install -TargetYear 2026 -Version v1.1.1 -Json
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Install -TargetYear 2026 -Version v1.2.0 -Json
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Install -FromZip <本地发行包.zip> -Json
 ```
 

@@ -307,6 +307,10 @@ public sealed partial class SwWorker
                     ? $"{scope.ToDisplayPrefix()} {param.ToDisplayName()} {project.Goals.Count + 1}"
                     : name.Trim();
 
+                if (scope == FlowGoalScope.Surface && resolvedFaces.Count == 0)
+                    throw new ArgumentException("表面目标须指定面。");
+                if (param == FlowGoalParam.PressureDrop && (scope != FlowGoalScope.Global || calc == FlowGoalCalc.Integral))
+                    throw new ArgumentException("压差仅支持全局非积分目标。");
                 var goal = new FlowGoalSpec(goalName, scope, param, calc, resolvedFaces);
                 project.Goals.Add(goal);
 
@@ -764,15 +768,28 @@ file static class FlowGeometryInspector
         var flowDir = InferFlowDirection(project, primaryBore, lx, ly, lz);
 
         // 结合边界条件选取面推算真实流通面积与水力直径
-        var inletBcs = project.BoundaryConditions
-            .Where(b => b.Kind is FlowBcKind.InletMassFlow or FlowBcKind.InletVolumeFlow or FlowBcKind.InletVelocity or FlowBcKind.TotalPressure or FlowBcKind.StaticPressure)
-            .ToList();
-        var outletBcs = project.BoundaryConditions
-            .Where(b => b.Kind is FlowBcKind.OutletMassFlow or FlowBcKind.OutletVolumeFlow or FlowBcKind.OutletVelocity or FlowBcKind.EnvironmentPressure or FlowBcKind.StaticPressure)
-            .ToList();
+        var ends = FlowEnds.Resolve(project);
+        var inletBcs = ends.Inlet;
+        var outletBcs = ends.Outlet;
 
         var inletFaces = inletBcs.SelectMany(b => b.Faces).ToList();
         var outletFaces = outletBcs.SelectMany(b => b.Faces).ToList();
+        string directionSource = Math.Abs(project.Settings.VelocityX) + Math.Abs(project.Settings.VelocityY) +
+            Math.Abs(project.Settings.VelocityZ) > 1e-9 ? "specified_velocity" : "unsigned_geometry";
+        double[]? displacement = null;
+        if (inletFaces.Count > 0 && outletFaces.Count > 0)
+        {
+            var start = WeightedCentroid(inletFaces);
+            var end = WeightedCentroid(outletFaces);
+            double[] delta = [end[0]-start[0], end[1]-start[1], end[2]-start[2]];
+            double norm = Math.Sqrt(delta.Sum(x => x*x));
+            if (norm > 1e-9)
+            {
+                flowDir = delta.Select(x => x/norm).ToArray();
+                directionSource = "boundary_centroids";
+                displacement = delta;
+            }
+        }
         var thermalWallFaces = project.BoundaryConditions
             .Where(b => b.Kind is FlowBcKind.HeatFlux or FlowBcKind.TotalHeatFlow or FlowBcKind.WallTemperature or FlowBcKind.ConvectionWall)
             .SelectMany(b => b.Faces)
@@ -890,7 +907,7 @@ file static class FlowGeometryInspector
             wallThickness,
             flowDir,
             primaryBore,
-            sourceNote);
+            sourceNote, directionSource, displacement);
     }
 
     private sealed record CylinderFaceRecord(

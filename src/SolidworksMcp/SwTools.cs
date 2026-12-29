@@ -60,6 +60,12 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
             RecordAttempt(caller, ok: false, e.Message);
             Console.Error.WriteLine(e.ToString());
             var node = JsonSerializer.SerializeToNode(new { ok = false, error = e.Message, type = e.GetType().Name, hresult = $"0x{e.HResult:X8}", recovery = "先读取文档、特征和几何状态；失败操作可能已产生部分更改，不要盲目重复。" }, Json)!.AsObject();
+            if (e is CamGougeException gouge)
+            {
+                node["errorCode"] = "CAM_GOUGE_BLOCKED";
+                node["gouges"] = gouge.Gouges;
+                node["undercuts"] = gouge.Undercuts;
+            }
             if (e is UtilitiesException utilities)
                 node["utilitiesReport"] = JsonSerializer.SerializeToNode(utilities.Report, Json);
             if (DirectCapture.Value is { } directErr)
@@ -102,7 +108,7 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
     [McpServerTool(Name = "sw_document_new"), Description("使用本机模板创建 part/assembly/drawing 文档。template 可为明确的模板绝对路径。SOLIDWORKS 2026 在空实例中默认临时停用 CAM，最后一个文档关闭后恢复。keepCam=true 保留当前插件状态，创建装配体时有原生退出风险。")]
     public Task<CallToolResult> NewDocument(string kind, string? template = null, bool keepCam = false, CancellationToken ct = default) => Do(w => w.NewDocument(kind, template, keepCam), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_document_open"), Description("打开原生零件、装配、工程图，默认只读。SOLIDWORKS 2026 在空实例临时暂停已加载的 CAM，最后一个文档关闭后恢复。如当前实例已打开则返回现有文档；若另一 SW 实例已打开该文件且当前为空实例则自动切换过去复用，否则提示切换避免只读冲突。")]
+    [McpServerTool(Name = "sw_document_open"), Description("打开原生零件、装配、工程图，默认只读。SOLIDWORKS 2026 在空实例临时暂停已加载的 CAM，最后一个文档关闭后恢复。新开或复用时实际只读状态必须与 readOnly 一致。跨实例复用要求当前实例为空，模式冲突会在切换前拒绝。")]
     public Task<CallToolResult> Open(string path, bool readOnly = true, CancellationToken ct = default) => Do(w => w.OpenDocument(path, readOnly), ct, quietEvents: true);
 
     [McpServerTool(Name = "sw_document_activate"), Description("显式激活文档，避免重建询问弹窗；返回 needsRebuild，实际重建由后续 sw_validate 执行。建模工具拒绝修改未激活文档。")]
@@ -156,7 +162,7 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
     [McpServerTool(Name = "sw_geometry", ReadOnly = true), Description("分页查询零件 bodies/faces/edges。实体包围盒通过极值点精算，面包围盒为近似；边含顶点位置、面含面积法向量，单位 mm/mm²。")]
     public Task<CallToolResult> Geometry(string document, string kind = "bodies", int offset = 0, int limit = 100, CancellationToken ct = default) => Do(w => w.Geometry(document, kind, offset, limit), ct);
 
-    [McpServerTool(Name = "sw_validate"), Description("强制重建，报告特征/草图错误、实体数、体积 mm³、极值包围盒 mm；检查解析导引和受控扭转的持久输入一致性。precise=true 对完整同轴圆锥/圆柱，或裁剪边界可核实的非有理多项式曲面使用实际边界积分，返回 volumeIntegration；其他复杂边界尝试周期面细分并返回 volumeRefinement。nativeVolumeMm3 始终保留原始读数；precise=false 只读原始估计。报告当前配置、单位和有效驱动草图状态。expectations 可指定零件 solidBodies、configuration、boxMm/boxToleranceMm、volumeMm3/volumeToleranceMm3、dimensions、holeCount、holes，逐项返回 acceptance。装配报告有效组件及约束状态。数值收敛不是任意形状误差保证，交付需独立 STEP 和边界验算。")]
+    [McpServerTool(Name = "sw_validate"), Description("强制重建，报告特征/草图错误、实体数、体积 mm³、极值包围盒 mm；检查解析导引和受控扭转的持久输入一致性。precise=true 对完整同轴圆锥/圆柱，或裁剪边界可核实的非有理多项式曲面使用实际边界积分，返回 volumeIntegration；其他复杂边界尝试周期面细分并返回 volumeRefinement。nativeVolumeMm3 始终保留原始读数；precise=false 只读原始估计。报告当前配置、单位和有效驱动草图状态。expectations 可指定零件 solidBodies、configuration、boxMm/boxToleranceMm、volumeMm3/volumeToleranceMm3、dimensions、holeCount、holes，逐项返回 acceptance。装配报告有效组件及约束状态。细分未收敛时体积验收为 unknown。数值收敛不保证任意形状的误差，交付需独立 STEP 和边界验算。")]
     public Task<CallToolResult> Validate(string document, bool precise = true,
         [Description("零件目标。dimensions 项用 name/value/unit/tolerance，holes 项用 centerMm/diameterMm/toleranceMm，可选 depthMm 以及 axis/angularToleranceDeg。未传目标时 acceptance=null。")] JsonElement? expectations = null, CancellationToken ct = default) => Do(w => w.Validate(document, precise, expectations), ct, quietEvents: true);
 

@@ -37,7 +37,14 @@ if (-not $OutputRoot) {
     $OutputRoot = Join-Path $projectRoot ("dist\releases\$cleanVersion")
 }
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
-New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
+if (Test-Path -LiteralPath $OutputRoot) {
+    if (!(Test-Path -LiteralPath $OutputRoot -PathType Container) -or
+        (Get-ChildItem -Force -LiteralPath $OutputRoot | Select-Object -First 1)) {
+        throw "发行目录必须为空，请用 -OutputRoot 指定新目录。已保留 $OutputRoot"
+    }
+} else {
+    New-Item -ItemType Directory -Path $OutputRoot | Out-Null
+}
 
 # 1. Build server + native sw.exe launcher
 if (-not $SkipBuild) {
@@ -50,8 +57,14 @@ if (-not $SkipBuild) {
 }
 
 $launcherExe = Join-Path $projectRoot 'artifacts\launcher\sw.exe'
-$launcherInfo = & (Join-Path $PSScriptRoot 'build-launcher.ps1') -OutputPath $launcherExe -Force | ConvertFrom-Json
-if ((Test-Path variable:LASTEXITCODE) -and $LASTEXITCODE -ne 0) { throw 'scripts\build-launcher.ps1 执行失败。' }
+. (Join-Path $projectRoot 'deployment\managed-install.ps1')
+Assert-SwCandidateHashes $ServerDirectory $launcherExe
+$launcherInfo = [pscustomobject]@{
+    path = $launcherExe
+    kind = 'cached'
+    bytes = (Get-Item -LiteralPath $launcherExe).Length
+    sha256 = Get-SwDigest $launcherExe
+}
 
 $targetMetaPath = Join-Path $ServerDirectory 'sw-target.json'
 if (-not (Test-Path -LiteralPath $targetMetaPath -PathType Leaf)) {
@@ -83,10 +96,7 @@ function Write-Sha256Sidecar([string]$ZipPath) {
 }
 
 $stagingRoot = Join-Path $OutputRoot ("staging-sw$year")
-if (Test-Path -LiteralPath $stagingRoot) {
-    Remove-Item -LiteralPath $stagingRoot -Recurse -Force
-}
-New-Item -ItemType Directory -Path $stagingRoot -Force | Out-Null
+New-Item -ItemType Directory -Path $stagingRoot | Out-Null
 
 $artifacts = [Collections.Generic.List[object]]::new()
 $exportScript = Join-Path $projectRoot 'deployment\export.ps1'
@@ -106,7 +116,6 @@ foreach ($m in $Modes) {
     if ((Test-Path variable:LASTEXITCODE) -and $LASTEXITCODE -ne 0) { throw "导出 $m 发行目录失败。" }
 
     $zipPath = Join-Path $OutputRoot "$bundleName.zip"
-    if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
     Compress-Archive -Path (Join-Path $stageDir '*') -DestinationPath $zipPath -CompressionLevel Optimal
     $zipHash = Write-Sha256Sidecar $zipPath
     $artifacts.Add([ordered]@{
@@ -123,7 +132,6 @@ foreach ($m in $Modes) {
 # Standalone Skill-only archive (for Skill marketplaces or manual Agent install)
 if (-not $SkipSkillArchive) {
     $skillZip = Join-Path $OutputRoot "solidworks-skill-$cleanVersion.zip"
-    if (Test-Path -LiteralPath $skillZip) { Remove-Item -LiteralPath $skillZip -Force }
     Compress-Archive -Path (Join-Path $projectRoot 'skills\solidworks') -DestinationPath $skillZip -CompressionLevel Optimal
     $skillHash = Write-Sha256Sidecar $skillZip
     $artifacts.Add([ordered]@{

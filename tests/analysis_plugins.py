@@ -204,6 +204,17 @@ def main():
             and abs(sus_st0["surfaceAreaMm2"] - 8800.0) < 1.0,
             sus_st0,
         )
+        prior_material = sus_st0["material"]
+        original_bytes = eco_path.read_bytes()
+        existing = out_dir / "reserved.docx"
+        existing.write_bytes(b"unchanged")
+        for bad_output in (existing, eco_path, out_dir / "missing" / "bad.json", out_dir / "bad.xls"):
+            s.c.tool("sw_sustainability", document=p_base, action="analyze", reportPath=str(bad_output),
+                     materialName="1060 Alloy", requireAddIn=False, expect_error=True)
+        unchanged = s.c.tool("sw_sustainability", document=p_base, action="status")["material"]
+        s.check("无效报告目标在赋材前拒绝", existing.read_bytes() == b"unchanged" and not (out_dir / "missing").exists()
+                and eco_path.read_bytes() == original_bytes and all(unchanged.get(k) == prior_material.get(k)
+                for k in ("partMaterial", "library", "massKg")), unchanged)
         sus_res = None
         sus_err = None
         try:
@@ -229,15 +240,16 @@ def main():
             )
         else:
             sus_st1 = s.c.tool("sw_sustainability", document=p_base, action="status")
-            # 48,000 mm³ * 2700 kg/m³ (1060 Alloy) = 0.1296 kg
+            after_material = sus_st1["material"]
             s.check(
-                "Sustainability 材料赋入质量真值 (0.1296 kg) 与 Xpress API 许可诊断 (requireAddIn=true)",
+                "Sustainability 强制插件失败时保留原材料与质量",
                 "Sustainability" in (sus_err or {}).get("error", "")
-                and abs((sus_st1["material"]["massKg"] or 0.0) - 0.1296) < 1e-3,
+                and all(after_material.get(k) == prior_material.get(k) for k in ("partMaterial", "library"))
+                and abs(after_material["massKg"] - prior_material["massKg"]) < 1e-8,
                 {"analyzeDiagnostic": sus_err, "updatedStatus": sus_st1["material"]},
             )
 
-            sus_report = out_dir / "sustainability-lca.json"
+            sus_report = out_dir / "reserved.json"
             sus_native = s.c.tool(
                 "sw_sustainability",
                 document=p_base,
@@ -259,7 +271,7 @@ def main():
             water = sus_native["impacts"]["waterEutrophicationKgPo4e"]
             s.check(
                 "Sustainability 原生 LCA 引擎四项指标与报告输出 (requireAddIn=false)",
-                sus_native["engine"] == "lca_native"
+                existing.read_bytes() == b"unchanged" and sus_native["engine"] == "lca_native"
                 and sus_native["ready"] is True
                 and abs(sus_native["material"]["massKg"] - 0.1296) < 1e-3
                 and abs(sus_native["manufacturing"]["surfaceAreaMm2"] - 8800.0) < 1.0
@@ -625,6 +637,27 @@ def main():
             and adv_fat["minLoadFactorOfSafety"] > 0.0,
             adv_fat,
         )
+
+        for invalid in ({"events": []}, {"events": [{"sourceStudy": "Static_Bend", "loadingType": "zero_based", "loadRatio": -1}]},
+                        {"snCurve": {"source": "invalid"}}, {"snCurve": {"source": "elastic_modulus", "points": [[1, 2], [2, 1]]}},
+                        {"snCurve": {"source": "custom"}}, {"snCurve": {"source": "custom", "points": [[1, 100]]}},
+                        {"events": [{"sourceStudy": "Static_Bend"}, {"sourceStudy": "DoesNotExist"}]}):
+            s.c.tool("sw_simulation_advanced", action="configure", document=p_sim, mode="fatigue",
+                     studyName="Adv_Fatigue", options=invalid, expect_error=True)
+        observed = s.c.tool("sw_simulation", document=p_sim, studyName="Adv_Fatigue")
+        def fatigue_events(value):
+            if isinstance(value, dict):
+                if "eventCount" in value and "events" in value:
+                    yield from value["events"]
+                else:
+                    for child in value.values():
+                        yield from fatigue_events(child)
+            elif isinstance(value, list):
+                for child in value:
+                    yield from fatigue_events(child)
+        events = list(fatigue_events(observed))
+        s.check("疲劳非法曲线与无效引用不破坏原事件",
+                len(events) == 1 and events[0]["cycles"] == 100000 and events[0]["loadRatio"] == -1, events)
 
         # 6.2 压力容器线性组合设计（Pressure Vessel）
         res_pv = s.c.tool(

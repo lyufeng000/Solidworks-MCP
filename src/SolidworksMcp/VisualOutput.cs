@@ -164,47 +164,62 @@ public sealed partial class SwWorker
         var top = scene.BackgroundTopGradientColor;
         var bottom = scene.BackgroundBottomGradientColor;
         var original = scene.BackgroundImage ?? "";
-        string plate = Path.Combine(folder, "backplate.png");
-        using (var bitmap = new Bitmap(512, 1024))
-        using (var graphics = Graphics.FromImage(bitmap))
-        using (var brush = new LinearGradientBrush(new Point(0, 0), new Point(0, 1024),
-            ColorTranslator.FromWin32(top), ColorTranslator.FromWin32(bottom)))
-        {
-            graphics.FillRectangle(brush, 0, 0, bitmap.Width, bitmap.Height);
-            using var file = new FileStream(plate, FileMode.CreateNew, FileAccess.Write);
-            bitmap.Save(file, ImageFormat.Png);
-        }
-        Exception? primaryError = null;
+        string plate = Path.Combine(folder, "backplate-" + Guid.NewGuid().ToString("N") + ".png");
+        bool created = false, attached = false;
         try
         {
-            scene.BackgroundType = 3;
-            scene.BackgroundImage = plate;
-            Need(scene.Modify() && CurrentScene(model).BackgroundType == 3 &&
-                string.Equals(CurrentScene(model).BackgroundImage, plate, StringComparison.OrdinalIgnoreCase),
-                "未能临时设置渐变背景图片。");
-            return operation(true);
-        }
-        catch (Exception ex)
-        {
-            primaryError = ex;
-            throw;
+            using (var bitmap = new Bitmap(512, 1024))
+            using (var graphics = Graphics.FromImage(bitmap))
+            using (var brush = new LinearGradientBrush(new Point(0, 0), new Point(0, 1024),
+                ColorTranslator.FromWin32(top), ColorTranslator.FromWin32(bottom)))
+            {
+                graphics.FillRectangle(brush, 0, 0, bitmap.Width, bitmap.Height);
+                using var file = new FileStream(plate, FileMode.CreateNew, FileAccess.Write);
+                created = true;
+                bitmap.Save(file, ImageFormat.Png);
+            }
+            Exception? primaryError = null;
+            try
+            {
+                attached = true;
+                scene.BackgroundType = 3;
+                scene.BackgroundImage = plate;
+                Need(scene.Modify() && CurrentScene(model).BackgroundType == 3 &&
+                    string.Equals(CurrentScene(model).BackgroundImage, plate, StringComparison.OrdinalIgnoreCase),
+                    "未能临时设置渐变背景图片。");
+                return operation(true);
+            }
+            catch (Exception ex)
+            {
+                primaryError = ex;
+                throw;
+            }
+            finally
+            {
+                RunCleanup(primaryError, () =>
+                {
+                    scene = CurrentScene(model);
+                    scene.BackgroundImage = original;
+                    scene.BackgroundType = 2;
+                    if (!SceneColorMatches(scene.BackgroundTopGradientColor, top)) scene.BackgroundTopGradientColor = top;
+                    if (!SceneColorMatches(scene.BackgroundBottomGradientColor, bottom)) scene.BackgroundBottomGradientColor = bottom;
+                    bool ok = scene.Modify();
+                    var check = CurrentScene(model);
+                    Need(ok && check.BackgroundType == 2 && (check.BackgroundImage ?? "") == original &&
+                        SceneColorMatches(check.BackgroundTopGradientColor, top) &&
+                        SceneColorMatches(check.BackgroundBottomGradientColor, bottom),
+                        "未能恢复渐变背景。请检查当前配置。");
+                    attached = false;
+                }, "Visualize 渐变背景恢复失败");
+            }
         }
         finally
         {
-            RunCleanup(primaryError, () =>
+            if (created && !attached)
             {
-                scene = CurrentScene(model);
-                scene.BackgroundImage = original;
-                scene.BackgroundType = 2;
-                if (!SceneColorMatches(scene.BackgroundTopGradientColor, top)) scene.BackgroundTopGradientColor = top;
-                if (!SceneColorMatches(scene.BackgroundBottomGradientColor, bottom)) scene.BackgroundBottomGradientColor = bottom;
-                bool ok = scene.Modify();
-                var check = CurrentScene(model);
-                Need(ok && check.BackgroundType == 2 && (check.BackgroundImage ?? "") == original &&
-                    SceneColorMatches(check.BackgroundTopGradientColor, top) &&
-                    SceneColorMatches(check.BackgroundBottomGradientColor, bottom),
-                    "未能恢复渐变背景。请检查当前配置。");
-            }, "Visualize 渐变背景恢复失败");
+                try { File.Delete(plate); }
+                catch (Exception ex) { Console.Error.WriteLine($"背景临时图未清理 {plate} {ex.Message}"); }
+            }
         }
     }
 

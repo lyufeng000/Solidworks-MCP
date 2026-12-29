@@ -1,4 +1,5 @@
-﻿param(
+﻿#requires -Version 7.0
+param(
     [string]$SwInstallDir = $env:SW_INSTALL_DIR,
     [string]$TargetYear,
     [string]$PackageSource
@@ -50,10 +51,33 @@ foreach ($name in $interops) {
 $year = $major + 1992
 if ($TargetYear -and $year -ne [int]$TargetYear) { throw "指定目标 $TargetYear 与实际 Interop $year 不匹配。" }
 $sourceArgs = if ($PackageSource) { @('--source', $PackageSource) }
-dotnet restore $projectFile --locked-mode "-p:SwInstallDir=$SwInstallDir" @sourceArgs
+function Get-SwSourceDigests {
+    $result = [ordered]@{}
+    $sources = @('global.json','docs/production-readiness.md','docs/tool-schema.json','.antigravity-plugin/plugin.json','config/mcp.json','README.md','AGENT_DEPLOYMENT.md')
+    foreach ($folder in 'src','tests','scripts','deployment','skills/solidworks') {
+        $sources += @(Get-ChildItem -LiteralPath (Join-Path $projectRoot $folder) -File -Recurse |
+            Where-Object { $_.Extension -in '.cs','.c','.cmd','.csproj','.py','.ps1','.txt','.json','.md','.yaml','.rc','.manifest','.props','.targets' -and
+                $_.FullName -notmatch '[\\/](bin|obj|__pycache__)[\\/]' } |
+            ForEach-Object { [IO.Path]::GetRelativePath($projectRoot,$_.FullName).Replace('\','/') })
+    }
+    foreach ($path in $sources | Sort-Object -Unique) {
+        $result[$path] = (Get-FileHash -LiteralPath (Join-Path $projectRoot $path) -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    return $result
+}
+$inputs = Get-SwSourceDigests
+$gitCommit = $null
+$gitDirty = $null
+if ((Test-Path -LiteralPath (Join-Path $projectRoot '.git')) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+    $gitCommit = git -C $projectRoot rev-parse HEAD
+    if ($LASTEXITCODE) { throw '无法读取基线提交。' }
+    $gitDirty = [bool](git -C $projectRoot status --porcelain --untracked-files=normal)
+    if ($LASTEXITCODE) { throw '无法读取工作区状态。' }
+}
+dotnet restore $projectFile -warnaserror --locked-mode "-p:SwInstallDir=$SwInstallDir" @sourceArgs
 if ($LASTEXITCODE -ne 0) { throw 'NuGet 依赖恢复失败。' }
 # 发布 DLL 不写入开发机的绝对 PDB 路径。
-dotnet publish $projectFile -p:DebugType=None -p:UseSharedCompilation=false -c Release --no-restore --nologo -o $serverDir "-p:SwInstallDir=$SwInstallDir"
+dotnet publish $projectFile -warnaserror -p:DebugType=None -p:UseSharedCompilation=false -c Release --no-restore --nologo -o $serverDir "-p:SwInstallDir=$SwInstallDir"
 if ($LASTEXITCODE -ne 0) { throw '构建失败。' }
 # SOLIDWORKS hosts its managed add-ins in the desktop CLR. Build a small companion
 # against the installed type information, without copying vendor assemblies.
@@ -64,7 +88,7 @@ if ((Test-Path -LiteralPath $inspection) -and (Test-Path -LiteralPath $published
     ([Reflection.AssemblyName]::GetAssemblyName((Resolve-Path -LiteralPath $inspection).Path)).Version.Major -eq $major) {
     $frameworkCompiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $bridgeSource = Join-Path $projectRoot 'src\InspectionBridge\InspectionBridge.cs'
-    & $frameworkCompiler /nologo /target:library /platform:x64 /optimize+ "/out:$bridge" "/link:$published" "/link:$inspection" "/link:$SwInstallDir\api\redist\SolidWorks.Interop.sldworks.dll" $bridgeSource
+    & $frameworkCompiler /nologo /warnaserror+ /target:library /platform:x64 /optimize+ "/out:$bridge" "/link:$published" "/link:$inspection" "/link:$SwInstallDir\api\redist\SolidWorks.Interop.sldworks.dll" $bridgeSource
     if ($LASTEXITCODE -ne 0) { throw 'Inspection 桥接构建失败。' }
 } elseif (Test-Path -LiteralPath $bridge -PathType Leaf) {
     Remove-Item -LiteralPath $bridge
@@ -114,7 +138,26 @@ try {
 if ($LASTEXITCODE -ne 0 -or ([version]($stats | ConvertFrom-Json).assemblyVersion).Major -ne $major) {
     throw "构建后的目标版本验证失败：$year"
 }
-@{year=$year; interopVersion=($stats | ConvertFrom-Json).assemblyVersion} | ConvertTo-Json |
-    Set-Content -LiteralPath (Join-Path $serverDir 'sw-target.json') -Encoding utf8NoBOM
+$launcher = & (Join-Path $PSScriptRoot 'build-launcher.ps1') | ConvertFrom-Json
+if (!$launcher.sha256 -or $LASTEXITCODE) { throw '启动器构建失败。' }
+if (($inputs | ConvertTo-Json -Compress) -cne ((Get-SwSourceDigests) | ConvertTo-Json -Compress)) {
+    throw '构建期间源码输入已变化。'
+}
+function Get-SwBuiltHash([string]$File) {
+    if (Test-Path -LiteralPath $File -PathType Leaf) { (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLowerInvariant() }
+}
+$target = [ordered]@{
+    year=$year; interopVersion=($stats | ConvertFrom-Json).assemblyVersion
+    gitCommit=$gitCommit; gitDirty=$gitDirty
+    binarySha256=Get-SwBuiltHash (Join-Path $serverDir 'SolidworksMcp.dll')
+    launcherSha256=$launcher.sha256
+    bridgeAddinSha256=Get-SwBuiltHash $bridgeAddin
+    inspectionBridgeSha256=Get-SwBuiltHash $bridge
+    nativeBridgeSha256=Get-SwBuiltHash $nativeBridge
+    appHostSha256=Get-SwBuiltHash (Join-Path $serverDir 'SolidworksMcp.exe')
+}
+$target | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $serverDir 'sw-target.json') -Encoding utf8NoBOM
+@{ target=$target; sourceSha256=$inputs; sdk=(dotnet --version) } | ConvertTo-Json -Depth 5 |
+    Set-Content -LiteralPath (Join-Path $projectRoot 'artifacts\build-manifest.json') -Encoding utf8NoBOM
 Write-Output "SW $year 服务端已生成：$(Join-Path $serverDir 'SolidworksMcp.dll')"
 Write-Output '运行时的 SW_INSTALL_DIR 也应指向相同安装目录。'

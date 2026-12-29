@@ -72,6 +72,8 @@ public sealed partial class SwWorker : IDisposable
         }
         finally
         {
+            try { if (app != null) RestoreEventSounds(app); }
+            catch (Exception ex) { Console.Error.WriteLine($"退出时未能恢复事件声音。{ex.Message}"); }
             try { StopEvents(); }
             catch (Exception ex) { Console.Error.WriteLine($"[sw-worker] 退出时停止事件订阅异常: {ex.Message}"); }
 
@@ -102,13 +104,7 @@ public sealed partial class SwWorker : IDisposable
                 }
             }
 
-            bool appInObjects = false;
-            foreach (var obj in objects.Values.Distinct(ReferenceEqualityComparer.Instance))
-            {
-                if (app != null && ReferenceEquals(obj, app)) appInObjects = true;
-                SafeReleaseCom(obj);
-            }
-            if (app != null && !appInObjects) SafeReleaseCom(app);
+            // COM wrappers can also be held by live subscriptions and other consumers.
 
             objects.Clear();
             owners.Clear();
@@ -148,11 +144,19 @@ public sealed partial class SwWorker : IDisposable
 
     public void Dispose() { queue.CompleteAdding(); thread.Join(2000); }
 
+    void PrepareSessionSwitch(List<string> warnings)
+    {
+        RestoreEventSounds(App);
+        StopEvents();
+        UnloadTemporaryAddIns(warnings);
+        UnloadResidentBridgeOnExit(warnings);
+    }
+
     void ResetSessionState()
     {
         Volatile.Write(ref connectedRevision, null);
         StopEvents();
-        lock (eventLog) eventLog.Clear();
+        lock (eventLog) { eventLog.Clear(); eventSessionStart = eventSequence; }
         eventErrors.Clear();
         temporaryAddIns.Clear();
         companionStartup.Clear();
@@ -362,12 +366,15 @@ public sealed partial class SwWorker : IDisposable
 
     public object Connect(bool launch = false, bool visible = true, int? processId = null, string? targetDocument = null, bool closeEmptyInstances = false)
     {
+        var switchWarnings = new List<string>();
         int previousPid = Volatile.Read(ref connectedProcessId);
         if (app != null)
         {
             try { previousPid = app.GetProcessID(); }
-            catch (COMException)
+            catch (Exception ex) when (ex is COMException or InvalidComObjectException)
             {
+                if (Interlocked.Exchange(ref eventSoundsSuppressed, 0) != 0)
+                    switchWarnings.Add($"旧实例 PID={previousPid} 已失联，无法确认事件声音恢复。");
                 app = null;
                 previousPid = 0;
                 Volatile.Write(ref connectedProcessId, 0);
@@ -482,6 +489,8 @@ public sealed partial class SwWorker : IDisposable
             {
                 var warning = RestoreCamIfEmpty();
                 Need(!camPausedForOpen, warning ?? "请先关闭本会话打开的文档并恢复 CAM，再切换实例。");
+                if (launchedBySession) ExitEmptySessionLaunchedInstanceBeforeSwitch(previousPid, switchWarnings);
+                else PrepareSessionSwitch(switchWarnings);
                 ResetSessionState();
             }
             if (spawnedNew) launchedBySession = true;
@@ -533,6 +542,7 @@ public sealed partial class SwWorker : IDisposable
                 cleanupWarning = closeEmptyInstances ? "已保留其他实例。仅允许释放本会话创建且已清空的实例。" : null,
                 documents = docInfos,
                 switchedInstance,
+                addInWarnings = switchWarnings,
                 launchedBySession,
                 collaborationMode,
                 runningCommand = RunningCommandInfo(),
@@ -627,17 +637,27 @@ public sealed partial class SwWorker : IDisposable
         return doc;
     }
 
-    public string Ref(object obj, string? owner = null)
+    public string Ref(object obj, string? owner = null) => RegisterReference(obj, owner, false);
+
+    string RegisterReference(object obj, string? owner, bool sketchSegment)
     {
         if (Marshal.IsComObject(obj))
         {
             var ptr = Marshal.GetIUnknownForObject(obj);
             try
             {
-                if (identities.TryGetValue(ptr, out var previous)) return previous;
+                bool application = !sketchSegment && obj is ISldWorks;
+                bool model = !sketchSegment && !application && obj is IModelDoc2;
+                if (application) owner = null;
+                if (identities.TryGetValue(ptr, out var previous))
+                {
+                    if (application) owners[previous] = null;
+                    else if (model) owners[previous] = previous;
+                    return previous;
+                }
                 var id = NextHandle("sw");
                 identities[ptr] = id; objects[id] = obj; owners[id] = owner;
-                if (obj is IModelDoc2) owners[id] = id;
+                if (model) owners[id] = id;
                 return id;
             }
             finally { Marshal.Release(ptr); }
@@ -654,14 +674,15 @@ public sealed partial class SwWorker : IDisposable
         if (value is string || value is bool || value.GetType().IsPrimitive || value is decimal) return value;
         if (value is byte[] bytes) return new { encoding = "base64", value = Convert.ToBase64String(bytes) };
         if (value is Array array)
-        {
-            if (array.Length <= 200) return array.Cast<object?>().Select(v => Pack(v, owner)).ToArray();
-            return new { array = Ref(array, owner), count = array.Length, items = array.Cast<object?>().Take(200).Select(v => Pack(v, owner)), truncated = true };
-        }
+            return ComArrayPacking.Pack(array, item => Pack(item, owner), () => Ref(array, owner));
         if (Marshal.IsComObject(value))
         {
+            // Sketch segments have one public interface in the advertised set. Avoid
+            // querying every unrelated add-in interface per element across processes.
+            if (value is ISketchSegment)
+                return new { @ref = RegisterReference(value, owner, true), interfaces = new[] { nameof(ISketchSegment) } };
             var supported = new List<string>();
-            foreach (var name in new[] { "IModelDoc2", "IPartDoc", "IAssemblyDoc", "IDrawingDoc", "IView", "ISheet", "IAnnotation", "IInspectionProject", "IInspectionProjectData", "IFeature", "ISketch", "ISketchSegment", "ISketchPoint", "IBody2", "IFace2", "IEdge", "IVertex", "IEntity", "IComponent2", "IDimension", "IDisplayDimension", "ISldWorks", "IFeatureWorksApp", "IInspectionAddinMgr", "IRouteManager", "IToolboxConfiguratorAddin", "ISw3DPrinter", "ICwAddincallback", "ICosmosWorks", "ICWModelDoc", "ICWStudyManager", "ICWStudy", "ICWSolidManager", "ICWSolidComponent", "ICWSolidBody", "ICWMaterial", "ICWLoadsAndRestraintsManager", "ICWLoadsAndRestraints", "ICWRestraint", "ICWForce", "ICWPressure", "ICWGravity", "ICWTemperature", "ICWConvection", "ICWMesh", "ICWMeshControl", "ICWResults", "ICWPlot", "ICWContactManager", "ICWFrequencyStudyOptions", "ICWBucklingStudyOptions", "ICWThermalStudyOptions", "ICWTopologyStudyManager" })
+            foreach (var name in new[] { "IModelDoc2", "IPartDoc", "IAssemblyDoc", "IDrawingDoc", "IView", "ISheet", "IAnnotation", "IInspectionProject", "IInspectionProjectData", "IFeature", "ISketch", "ISketchPoint", "IBody2", "IFace2", "IEdge", "IVertex", "IEntity", "IComponent2", "IDimension", "IDisplayDimension", "ISldWorks", "IFeatureWorksApp", "IInspectionAddinMgr", "IRouteManager", "IToolboxConfiguratorAddin", "ISw3DPrinter", "ICwAddincallback", "ICosmosWorks", "ICWModelDoc", "ICWStudyManager", "ICWStudy", "ICWSolidManager", "ICWSolidComponent", "ICWSolidBody", "ICWMaterial", "ICWLoadsAndRestraintsManager", "ICWLoadsAndRestraints", "ICWRestraint", "ICWForce", "ICWPressure", "ICWGravity", "ICWTemperature", "ICWConvection", "ICWMesh", "ICWMeshControl", "ICWResults", "ICWPlot", "ICWContactManager", "ICWFrequencyStudyOptions", "ICWBucklingStudyOptions", "ICWThermalStudyOptions", "ICWTopologyStudyManager" })
                 if (catalog.Interfaces.TryGetValue(name, out var t) && t.IsInstanceOfType(value)) supported.Add(name);
             return new { @ref = Ref(value, owner), interfaces = supported };
         }
@@ -677,10 +698,21 @@ public sealed partial class SwWorker : IDisposable
 
     public static bool Same(object? a, object? b)
     {
-        if (a == null || b == null) return a == b;
-        if (!Marshal.IsComObject(a) || !Marshal.IsComObject(b)) return ReferenceEquals(a, b);
-        var x = Marshal.GetIUnknownForObject(a); var y = Marshal.GetIUnknownForObject(b);
-        try { return x == y; } finally { Marshal.Release(x); Marshal.Release(y); }
+        if (ReferenceEquals(a,b)) return true;
+        if (a == null || b == null || !Marshal.IsComObject(a) || !Marshal.IsComObject(b)) return false;
+        nint x = 0, y = 0;
+        try
+        {
+            x = Marshal.GetIUnknownForObject(a);
+            y = Marshal.GetIUnknownForObject(b);
+            return x == y;
+        }
+        catch (InvalidComObjectException) { return false; }
+        finally
+        {
+            if (x != 0) Marshal.Release(x);
+            if (y != 0) Marshal.Release(y);
+        }
     }
     public static object[] Items(object? value) => value is Array a ? a.Cast<object>().ToArray() : [];
 
@@ -703,8 +735,8 @@ public sealed partial class SwWorker : IDisposable
             && (member.StartsWith("OpenDoc", StringComparison.Ordinal) || member.StartsWith("NewDocument", StringComparison.Ordinal))
             && (camPausedForOpen || CamAttached()))
             throw new ArgumentException("请使用 sw_document_open 或 sw_document_new 以应用 CAM 保护。");
-        if (member.StartsWith("Save", StringComparison.Ordinal) || member is "CloseDoc" or "QuitDoc" or "CloseAllDocuments" or "ExitApp" or "RunMacro" or "RunMacro2" or "RunCommand")
-            throw new ArgumentException("文件保存、关闭和退出请使用专用工具；本服务不执行任意宏或 UI 命令。");
+        if (ApiInvocationPolicy.Blocked(interfaceName, member))
+            throw new ArgumentException("该成员涉及文件、插件、脚本、会话或界面控制，请使用专用工具。");
         var method = operation == "call" ? t.GetMethods().SingleOrDefault(m => m.Name == member && !m.IsSpecialName)
             : operation == "get" ? t.GetProperty(member)?.GetMethod : t.GetProperty(member)?.SetMethod;
         if (method == null) throw new ArgumentException("成员不存在或不可读写，请先 sw_api_describe。");

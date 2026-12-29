@@ -9,17 +9,49 @@ public sealed partial class SwWorker
 {
     readonly Dictionary<string, (int? Startup, bool Existed)> companionStartup = new(StringComparer.OrdinalIgnoreCase);
 
-    static void RestoreCompanionStartup(string id, int? value, bool existed)
+    Dictionary<string, (int? Startup, bool Existed)> CaptureStartupBeforeExit(List<string> warnings)
     {
-        string path = $@"Software\SolidWorks\AddInsStartup\{id}";
-        using (var key = Registry.CurrentUser.OpenSubKey(path, true))
+        var unchanged = new Dictionary<string, (int? Startup, bool Existed)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (id, entry) in companionStartup)
         {
-            if (key == null || key.GetValue("") is not (0 or 1 or null)) return;
-            if (value.HasValue) key.SetValue("", value.Value, RegistryValueKind.DWord);
-            else key.DeleteValue("", false);
-            if (existed || key.SubKeyCount != 0 || key.ValueCount != 0) return;
+            using var key = Registry.CurrentUser.OpenSubKey($@"Software\SolidWorks\AddInsStartup\{id}");
+            if (Equals(key?.GetValue(""), entry.Startup) && entry.Existed == (key != null))
+                unchanged.Add(id, entry);
+            else warnings.Add($"{id} 的启动项已被其他操作修改，保留现状。");
         }
-        Registry.CurrentUser.DeleteSubKey(path, false);
+        return unchanged;
+    }
+
+    static void RestoreStartupAfterExit(Dictionary<string, (int? Startup, bool Existed)> unchanged, List<string> warnings)
+    {
+        if (unchanged.Count == 0) return;
+        if (OtherSwProcesses(0))
+        {
+            warnings.Add("还有其他 SOLIDWORKS 实例，跳过进程退出后的共享启动项清理。");
+            return;
+        }
+        foreach (var (id, entry) in unchanged)
+        {
+            try
+            {
+                string path = $@"Software\SolidWorks\AddInsStartup\{id}";
+                using (var key = Registry.CurrentUser.OpenSubKey(path, true))
+                {
+                    if (key == null) continue;
+                    var current = key.GetValue("");
+                    if (!Equals(current, entry.Startup))
+                    {
+                        // Only the disabled value created when a temporary module is unloaded is ours.
+                        if (current is not 0) { warnings.Add($"{id} 启动状态已改变，保留现状。"); continue; }
+                        if (entry.Startup is int value) key.SetValue("", value, RegistryValueKind.DWord);
+                        else key.DeleteValue("", false);
+                    }
+                    if (entry.Existed || key.SubKeyCount != 0 || key.ValueCount != 0) continue;
+                }
+                Registry.CurrentUser.DeleteSubKey(path, false);
+            }
+            catch (Exception ex) { warnings.Add($"{id} 未恢复启动项。{ex.Message}"); }
+        }
     }
 
     // Only the versioned companion from this build may be loaded. Never accept
@@ -71,18 +103,22 @@ public sealed partial class SwWorker
         using (var previousProg = Registry.ClassesRoot.OpenSubKey(progId))
             hasPreviousProg = previousProg != null;
 
-        if (hasPreviousClass || hasPreviousProg)
+        // Only reclaim a stale HKCU companion entry proven to belong to this build when no other SW runs.
+        if ((hasPreviousClass || hasPreviousProg) && !OtherSwProcesses(pid))
         {
             bool hklmClear;
             using (var hklmClass = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Classes\CLSID\" + clsid))
             using (var hklmProg = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Classes\" + progId))
                 hklmClear = hklmClass == null && hklmProg == null;
-
-            string? existingCodeBase;
-            using (var hkcuInproc = Registry.CurrentUser.OpenSubKey(classPath + @"\InprocServer32"))
-                existingCodeBase = hkcuInproc?.GetValue("CodeBase") as string;
-
-            if (hklmClear && string.Equals(existingCodeBase, expectedCodeBase, StringComparison.OrdinalIgnoreCase))
+            bool ownedStale = false;
+            if (hklmClear)
+            {
+                using var hkcuClass = Registry.CurrentUser.OpenSubKey(classPath);
+                using var hkcuProg = Registry.CurrentUser.OpenSubKey(progPath);
+                ownedStale = BridgeRegistrationPolicy.MatchesLayout(hkcuClass, hkcuProg, clsid, progId,
+                    progId, "Both", assembly.FullName!, expectedCodeBase);
+            }
+            if (ownedStale)
             {
                 Registry.CurrentUser.DeleteSubKeyTree(progPath, false);
                 Registry.CurrentUser.DeleteSubKeyTree(classPath, false);
@@ -105,12 +141,21 @@ public sealed partial class SwWorker
         }
 
         bool classCreated = false, progCreated = false, loaded = false;
+        string owner = Guid.NewGuid().ToString("N");
+        bool unloaded = false;
+        void RemoveRegistration(string path)
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(path);
+            if (key?.GetValue("SolidworksMcpOwner") as string == owner)
+                Registry.CurrentUser.DeleteSubKeyTree(path, false);
+        }
         Exception? primaryError = null;
         try
         {
             using (var cls = Registry.CurrentUser.CreateSubKey(classPath)
                 ?? throw new InvalidOperationException($"无法创建注册表项 HKCU\\{classPath}。"))
             {
+                cls.SetValue("SolidworksMcpOwner", owner);
                 classCreated = true;
                 cls.SetValue("", progId);
                 using var server = cls.CreateSubKey("InprocServer32")
@@ -135,13 +180,14 @@ public sealed partial class SwWorker
             using (var prog = Registry.CurrentUser.CreateSubKey(progPath)
                 ?? throw new InvalidOperationException($"无法创建注册表项 HKCU\\{progPath}。"))
             {
+                prog.SetValue("SolidworksMcpOwner", owner);
                 progCreated = true;
                 prog.SetValue("", progId);
                 using var id = prog.CreateSubKey("CLSID")
                     ?? throw new InvalidOperationException($"无法创建注册表项 HKCU\\{progPath}\\CLSID。");
                 id.SetValue("", clsid);
             }
-            int status = App.LoadAddIn(file);
+            int status = LoadForSession(App, clsid, file);
             loaded = status == 0;
             Need(loaded, $"{role} 桥接加载失败，返回码 {status}。");
             stream.Position = 0;
@@ -160,7 +206,12 @@ public sealed partial class SwWorker
         {
             try
             {
-                if (loaded) Need(App.UnloadAddIn(file) == 0, $"请核对 {role} 操作结果。临时桥接组件未确认卸载。");
+                if (loaded)
+                {
+                    unloaded = WithStartupPreserved(clsid, () => App.UnloadAddIn(file), 0) == 0;
+                    Need(unloaded, $"请核对 {role} 操作结果。临时桥接组件未确认卸载。");
+                    if (launchedBySession) companionStartup.TryAdd(clsid, (originalStartup, startupExisted));
+                }
             }
             catch (Exception unloadEx) when (primaryError != null)
             {
@@ -168,30 +219,12 @@ public sealed partial class SwWorker
             }
             finally
             {
-                if (progCreated) Registry.CurrentUser.DeleteSubKeyTree(progPath, false);
-                if (classCreated) Registry.CurrentUser.DeleteSubKeyTree(classPath, false);
-                // SW can re-create a disabled startup entry on exit. A subsequent call accepts that value.
-                if (loaded)
+                if ((!loaded || unloaded) && !OtherSwProcesses(pid))
                 {
-                    bool deleteEmptyStartup = false;
-                    using (var pending = Registry.CurrentUser.OpenSubKey(startup, true))
-                    {
-                        if (pending != null)
-                        {
-                            if (originalStartup == null)
-                            {
-                                pending.DeleteValue("", false);
-                                deleteEmptyStartup = pending.SubKeyCount == 0 && pending.ValueCount == 0;
-                            }
-                            else
-                            {
-                                pending.SetValue("", 0, RegistryValueKind.DWord);
-                            }
-                        }
-                    }
-                    if (deleteEmptyStartup) Registry.CurrentUser.DeleteSubKey(startup, false);
-                    if (launchedBySession) companionStartup.TryAdd(clsid, (originalStartup, startupExisted && !deleteEmptyStartup));
+                    if (progCreated) RemoveRegistration(progPath);
+                    if (classCreated) RemoveRegistration(classPath);
                 }
+                else Console.Error.WriteLine($"保留 {role} 桥接注册，仍存在其他实例或卸载未确认。");
             }
         }
     }

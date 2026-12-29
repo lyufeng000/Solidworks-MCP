@@ -201,171 +201,236 @@ public sealed partial class SwWorker
             "Sustainability 仅支持零件（part）和装配体（assembly），不支持工程图。");
         bool isPart = docType == (int)swDocumentTypes_e.swDocPART;
 
-        SustainabilityUtil.ResolvedSldMaterial? resolvedMat = null;
-        if (!string.IsNullOrWhiteSpace(materialName))
+        bool supportsNativeOutput = parsedOpts.AbsoluteReportPath is not string target || ReportOutput.SupportsAddIn(target);
+        if (parsedOpts.AbsoluteReportPath is string output &&
+            string.Equals(output, doc.GetPathName(), StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("报告路径不能指向源模型。");
+        if (act == "analyze" && requireAddIn)
         {
-            string? explicitLib = string.IsNullOrWhiteSpace(materialLibrary) ? null : Absolute(materialLibrary!);
-            resolvedMat = SustainabilityUtil.ResolveMaterial(swDir, currentLang, explicitLib, materialName!, materialClass);
-            if (act == "analyze" && isPart && doc is IPartDoc partDocForSet)
-            {
-                SustainabilityUtil.ApplyPartMaterialOnModel(partDocForSet, doc, resolvedMat);
-            }
+            EnsureSustainabilityInterop();
+            Need(supportsNativeOutput, "Sustainability 完整插件仅支持 docx、gabi、xlsx 报告。");
+            Need(envProbe.SldGreenInstalled && ProbeFullSession(doc, document, swDir, swMajor, swYear, isPart),
+                "Sustainability 完整插件无法绑定环境评估接口，未修改材质。");
         }
 
-        double? massKg = null;
-        double? volumeMm3 = null;
-        double? surfaceAreaMm2 = null;
+        static double ReadMass(IModelDoc2 part)
+        {
+            var mp = part.Extension.CreateMassProperty2() as IMassProperty2
+                ?? throw new InvalidOperationException("Sustainability 无法读取零件质量。");
+            mp.Recalculate();
+            double mass = mp.Mass;
+            Need(double.IsFinite(mass) && mass >= 0, "Sustainability 零件质量无效。");
+            return mass;
+        }
+        IPartDoc? changed = null;
+        double originalMass = 0;
+        bool wasDirty = false;
+        string originalName = "", originalLibrary = "", config = "";
         try
         {
-            if (doc.Extension.CreateMassProperty2() is IMassProperty2 mp)
+            SustainabilityUtil.ResolvedSldMaterial? resolvedMat = null;
+            if (!string.IsNullOrWhiteSpace(materialName))
             {
-                massKg = mp.Mass;
-                volumeMm3 = mp.Volume * 1e9;
-                surfaceAreaMm2 = mp.SurfaceArea * 1e6;
+                string? explicitLib = string.IsNullOrWhiteSpace(materialLibrary) ? null : Absolute(materialLibrary!);
+                resolvedMat = SustainabilityUtil.ResolveMaterial(swDir, currentLang, explicitLib, materialName!, materialClass);
+                if (act == "analyze" && isPart && doc is IPartDoc partDocForSet)
+                {
+                    config = ActiveConfig(doc) ?? throw new InvalidOperationException("未能读取活动配置。");
+                    originalName = partDocForSet.GetMaterialPropertyName2(config, out originalLibrary) ?? "";
+                    Need(string.IsNullOrEmpty(originalName) || !string.IsNullOrWhiteSpace(originalLibrary),
+                        "Sustainability 无法确认原材料库，取消写入。");
+                    originalMass = ReadMass(doc);
+                    wasDirty = doc.GetSaveFlag();
+                    Need(!doc.IsOpenedReadOnly() && ActiveConfig(doc) == config, "零件只读或活动配置已变化，取消赋材。");
+                    changed = partDocForSet;
+                    SustainabilityUtil.ApplyPartMaterialOnModel(partDocForSet, doc, config, resolvedMat);
+                    Need(ActiveConfig(doc) == config, "赋材期间活动配置已变化。");
+                }
             }
-        }
-        catch { }
 
-        string partAppliedMaterial = "";
-        string partAppliedLibrary = "";
-        if (isPart && doc is IPartDoc partDocInitialRead)
-        {
-            try { partAppliedMaterial = partDocInitialRead.GetMaterialPropertyName2("", out partAppliedLibrary) ?? ""; }
+            double? massKg = null;
+            double? volumeMm3 = null;
+            double? surfaceAreaMm2 = null;
+            try
+            {
+                if (doc.Extension.CreateMassProperty2() is IMassProperty2 mp)
+                {
+                    massKg = mp.Mass;
+                    volumeMm3 = mp.Volume * 1e9;
+                    surfaceAreaMm2 = mp.SurfaceArea * 1e6;
+                }
+            }
             catch { }
-        }
 
-        if (requireAddIn && !interopLoaded)
-            EnsureSustainabilityInterop();
+            string partAppliedMaterial = "";
+            string partAppliedLibrary = "";
+            if (isPart && doc is IPartDoc partDocInitialRead)
+            {
+                try { partAppliedMaterial = partDocInitialRead.GetMaterialPropertyName2("", out partAppliedLibrary) ?? ""; }
+                catch { }
+            }
 
-        bool tryFullAddIn = interopLoaded && envProbe.SldGreenInstalled;
+            if (requireAddIn && !interopLoaded)
+                EnsureSustainabilityInterop();
 
-        if (act == "status")
-        {
-            object? existingSwg = envProbe.SldGreenInstalled ? GetSwgAppObject(swMajor) : null;
+            bool tryFullAddIn = supportsNativeOutput && interopLoaded && envProbe.SldGreenInstalled;
+
+            if (act == "status")
+            {
+                object? existingSwg = envProbe.SldGreenInstalled ? GetSwgAppObject(swMajor) : null;
+                if (tryFullAddIn)
+                {
+                    var statusAddInResult = TryReadSustainabilityStatusReadOnly(
+                        doc,
+                        document,
+                        act,
+                        existingSwg,
+                        isPart,
+                        envProbe,
+                        interopLoaded,
+                        resolvedMat,
+                        massKg,
+                        surfaceAreaMm2,
+                        partAppliedMaterial,
+                        partAppliedLibrary);
+                    if (statusAddInResult != null)
+                        return statusAddInResult;
+                }
+
+                string statusDiag = !interopLoaded
+                    ? "未加载 SolidWorks.Interop.sustainability.dll 接口库。"
+                    : !envProbe.EnvironmentReady
+                        ? envProbe.Diagnostic
+                        : existingSwg == null
+                            ? "SOLIDWORKS Sustainability 插件尚未加载（status 严格只读，不自动加载插件、不写入注册表、不修改零件材料）。"
+                            : "Sustainability 插件已加载，但当前文档尚未绑定活动环境评估接口（status 严格只读，未触发 UI 唤醒）。";
+
+                return new
+                {
+                    engine = "lca_native",
+                    document,
+                    title = doc.GetTitle() ?? "",
+                    documentType = isPart ? "part" : "assembly",
+                    action = act,
+                    interopLoaded,
+                    ready = false,
+                    nativeEngineReady = true,
+                    sustainabilityAppAvailable = false,
+                    environmentalImpactAvailable = false,
+                    swgAppAvailable = existingSwg != null,
+                    environment = SustainabilityUtil.FormatProbePayload(envProbe, interopLoaded),
+                    wakeTrace = new[] { "ReadOnlyStatus" },
+                    material = new
+                    {
+                        partMaterial = partAppliedMaterial,
+                        library = partAppliedLibrary,
+                        hasEnvironmentalData = resolvedMat?.HasEnvironmentalData,
+                        massKg
+                    },
+                    surfaceAreaMm2,
+                    diagnostic = statusDiag
+                };
+            }
+
+            object? swgAppFallback = null;
+            var wakeTrace = new List<string>();
+            string? addInDiagReason = null;
+
             if (tryFullAddIn)
             {
-                var statusAddInResult = TryReadSustainabilityStatusReadOnly(
+                var addInResult = TryRunSustainabilityAddIn(
                     doc,
                     document,
                     act,
-                    existingSwg,
+                    swDir,
+                    swMajor,
+                    swYear,
+                    currentLang,
                     isPart,
                     envProbe,
                     interopLoaded,
                     resolvedMat,
+                    materialClass,
+                    materialName,
+                    components,
+                    parsedOpts,
                     massKg,
                     surfaceAreaMm2,
                     partAppliedMaterial,
-                    partAppliedLibrary);
-                if (statusAddInResult != null)
-                    return statusAddInResult;
+                    partAppliedLibrary,
+                    wakeTrace,
+                    out swgAppFallback,
+                    out addInDiagReason);
+
+                if (addInResult != null)
+                    return addInResult;
+            }
+            else
+            {
+                if (app != null && envProbe.SldGreenInstalled)
+                    swgAppFallback = GetSwgAppObject(swMajor);
+                addInDiagReason = !interopLoaded
+                    ? "未加载 SolidWorks.Interop.sustainability.dll 接口库。"
+                    : envProbe.Diagnostic;
             }
 
-            string statusDiag = !interopLoaded
-                ? "未加载 SolidWorks.Interop.sustainability.dll 接口库。"
-                : !envProbe.EnvironmentReady
-                    ? envProbe.Diagnostic
-                    : existingSwg == null
-                        ? "SOLIDWORKS Sustainability 插件尚未加载（status 严格只读，不自动加载插件、不写入注册表、不修改零件材料）。"
-                        : "Sustainability 插件已加载，但当前文档尚未绑定活动环境评估接口（status 严格只读，未触发 UI 唤醒）。";
+            string diagReason = !supportsNativeOutput ? "使用内置 LCA 输出请求的格式。" : addInDiagReason ?? envProbe.Diagnostic;
 
-            return new
-            {
-                engine = "lca_native",
+            if (requireAddIn)
+                throw new InvalidOperationException(diagReason);
+
+            return SustainabilityNativeLcaEngine.Analyze(
                 document,
-                title = doc.GetTitle() ?? "",
-                documentType = isPart ? "part" : "assembly",
-                action = act,
-                interopLoaded,
-                ready = false,
-                nativeEngineReady = true,
-                sustainabilityAppAvailable = false,
-                environmentalImpactAvailable = false,
-                swgAppAvailable = existingSwg != null,
-                environment = SustainabilityUtil.FormatProbePayload(envProbe, interopLoaded),
-                wakeTrace = new[] { "ReadOnlyStatus" },
-                material = new
-                {
-                    partMaterial = partAppliedMaterial,
-                    library = partAppliedLibrary,
-                    hasEnvironmentalData = resolvedMat?.HasEnvironmentalData,
-                    massKg
-                },
-                surfaceAreaMm2,
-                diagnostic = statusDiag
-            };
-        }
-
-        object? swgAppFallback = null;
-        var wakeTrace = new List<string>();
-        string? addInDiagReason = null;
-
-        if (tryFullAddIn)
-        {
-            var addInResult = TryRunSustainabilityAddIn(
                 doc,
-                document,
                 act,
                 swDir,
-                swMajor,
-                swYear,
                 currentLang,
                 isPart,
                 envProbe,
                 interopLoaded,
+                swgAppFallback != null,
                 resolvedMat,
                 materialClass,
                 materialName,
+                materialLibrary,
                 components,
                 parsedOpts,
                 massKg,
+                volumeMm3,
                 surfaceAreaMm2,
                 partAppliedMaterial,
                 partAppliedLibrary,
-                wakeTrace,
-                out swgAppFallback,
-                out addInDiagReason);
-
-            if (addInResult != null)
-                return addInResult;
+                diagReason,
+                Absolute);
         }
-        else
+        catch (Exception failure) when (changed != null)
         {
-            if (app != null && envProbe.SldGreenInstalled)
-                swgAppFallback = GetSwgAppObject(swMajor);
-            addInDiagReason = !interopLoaded
-                ? "未加载 SolidWorks.Interop.sustainability.dll 接口库。"
-                : envProbe.Diagnostic;
+            try
+            {
+                string restoreLibrary = string.IsNullOrEmpty(originalName) ? "" : (originalLibrary ?? "");
+                changed.SetMaterialPropertyName2(config, restoreLibrary, originalName);
+                Need(doc.EditRebuild3(), "材质恢复后重建失败。");
+                string restored = changed.GetMaterialPropertyName2(config, out var library) ?? "";
+                Need(SustainabilityUtil.MaterialMatches(originalLibrary, originalName, library, restored),
+                    "原配置材质回读不匹配。");
+                Need(ActiveConfig(doc) == config && Math.Abs(ReadMass(doc) - originalMass) <= Math.Max(1e-8, 1e-8 * originalMass),
+                    "恢复后活动配置或质量与修改前不同。");
+            }
+            catch (Exception restore)
+            {
+                throw new AggregateException("Sustainability 分析和材质恢复均失败，请检查原配置。", failure, restore);
+            }
+            throw new InvalidOperationException(
+                $"Sustainability 操作失败，已恢复原材质并核对质量。修改标记 {wasDirty} → {doc.GetSaveFlag()}。{failure.Message}", failure);
         }
+    }
 
-        string diagReason = addInDiagReason ?? envProbe.Diagnostic;
-
-        if (requireAddIn)
-            throw new InvalidOperationException(diagReason);
-
-        return SustainabilityNativeLcaEngine.Analyze(
-            document,
-            doc,
-            act,
-            swDir,
-            currentLang,
-            isPart,
-            envProbe,
-            interopLoaded,
-            swgAppFallback != null,
-            resolvedMat,
-            materialClass,
-            materialName,
-            materialLibrary,
-            components,
-            parsedOpts,
-            massKg,
-            volumeMm3,
-            surfaceAreaMm2,
-            partAppliedMaterial,
-            partAppliedLibrary,
-            diagReason,
-            Absolute);
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    bool ProbeFullSession(IModelDoc2 model, string id, string directory, int major, int year, bool part)
+    {
+        var session = TryAcquireSustainabilitySession(model, id, directory, major, year, part,
+            null, null, null, null, new List<string>());
+        return session.sustain != null && session.envImpact != null;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

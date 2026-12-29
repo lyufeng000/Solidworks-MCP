@@ -143,6 +143,7 @@ public sealed partial class SwWorker
     readonly SwEventPolicy.EventThrottle idleThrottle = new(SwEventPolicy.IdleThrottleMs);
     readonly ConcurrentDictionary<string, SwEventPolicy.EventThrottle> viewThrottles = new(StringComparer.Ordinal);
     long eventSequence;
+    long eventSessionStart;
     Dictionary<string, bool?>? watchedAddIns;
     readonly List<string> eventErrors = [];
 
@@ -163,6 +164,7 @@ public sealed partial class SwWorker
             viewThrottles.TryRemove(destroyedDoc, out _);
             foreach (var s in subscriptions.Where(x => x.Document == destroyedDoc).ToArray())
                 RemoveSubscription(s);
+            ForgetDocumentHandles(destroyedDoc);
         }
         while (pendingDestroyedViews.TryDequeue(out var destroyedViewDoc))
         {
@@ -355,7 +357,7 @@ public sealed partial class SwWorker
                 warnings = eventErrors.ToArray(),
                 subscriptions = subscriptions.Select(s => new { s.Document, s.Source, s.Name }).ToArray(),
                 latest = eventSequence,
-                dropped = eventLog.TryPeek(out var first) ? Math.Max(0, first.Sequence - after - 1) : 0,
+                dropped = eventLog.TryPeek(out var first) ? Math.Max(0, first.Sequence - Math.Max(after, eventSessionStart) - 1) : 0,
                 items = eventLog.Where(x => x.Sequence > after).Take(limit).ToArray()
             };
     }

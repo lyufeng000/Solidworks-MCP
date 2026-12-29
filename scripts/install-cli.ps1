@@ -10,6 +10,7 @@
     [switch]$SkipBuild,
     [string]$ServerDirectory,
     [switch]$SkipSkillSync,
+    [switch]$SkipPathUpdate,
     [switch]$SkipDoctor
 )
 
@@ -44,10 +45,28 @@ if (Test-Path -LiteralPath $SwInstallDir) {
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $buildScript = Join-Path $PSScriptRoot 'build.ps1'
-$launcherScript = Join-Path $PSScriptRoot 'build-launcher.ps1'
 if ($ServerDirectory -and !$SkipBuild) { throw '-ServerDirectory requires -SkipBuild.' }
 $serverDir = if ($ServerDirectory) { (Resolve-Path -LiteralPath $ServerDirectory).ProviderPath } else { Join-Path $projectRoot 'artifacts\server' }
+. (Join-Path $projectRoot 'deployment\managed-install.ps1')
+$AppDir = Get-SwFullPath $AppDir
+$BinDir = Get-SwFullPath $BinDir
+Assert-SwEntries $AppDir $BinDir
+foreach ($location in @($AppDir,$BinDir)) {
+    Assert-SwSeparate $location $serverDir
+    Assert-SwSeparate $location (Join-Path $projectRoot 'skills\solidworks')
+}
+function Assert-SwServerInput {
+    $dll = Join-Path $serverDir 'SolidworksMcp.dll'
+    $target = Get-Content -LiteralPath (Join-Path $serverDir 'sw-target.json') -Raw | ConvertFrom-Json
+    if ($target.year -ne 2026 -or ([version]$target.interopVersion).Major -ne 34 -or
+        !(Test-Path -LiteralPath $dll -PathType Leaf) -or [Reflection.AssemblyName]::GetAssemblyName($dll).Name -ne 'SolidworksMcp' -or
+        ($target.binarySha256 -and (Get-SwDigest $dll) -ne $target.binarySha256)) { throw 'SOLIDWORKS 2026 构建目录无效。' }
+    foreach ($name in 'SolidworksMcp.runtimeconfig.json','SolidworksMcp.deps.json','SolidworksMcp.BridgeAddin.dll','SolidworksMcp.NativeBridge.dll','SolidworksMcp.InspectionBridge.dll') {
+        if (!(Test-Path -LiteralPath (Join-Path $serverDir $name) -PathType Leaf)) { throw "缺少部署文件 $name" }
+    }
+}
 if ($SkipBuild) {
+    Assert-SwServerInput
     $built = Get-Content -Raw -LiteralPath (Join-Path $serverDir 'sw-target.json') | ConvertFrom-Json
     $interop = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $SwInstallDir 'api\redist\SolidWorks.Interop.sldworks.dll'))
     if ($built.year -eq 2025 -or $interop.Version.Major -eq 33) { throw $sw2025Message }
@@ -85,26 +104,7 @@ function Resolve-DotnetRoot {
     throw '未找到 .NET 10 Desktop Runtime，请安装 .NET 10 或通过 -DotnetRoot 指定运行时目录。'
 }
 
-function Stop-RunningCliProcesses {
-    param([string]$TargetDir)
-    $existingSw = Get-Command sw -ErrorAction SilentlyContinue
-    if ($existingSw) {
-        try {
-            & $existingSw.Source daemon stop *> $null
-            Start-Sleep -Milliseconds 300
-        } catch {}
-    }
-    $escaped = [Regex]::Escape($TargetDir)
-    $procs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-        ($_.Name -in @('dotnet.exe', 'SolidworksMcp.exe', 'sw.exe')) -and
-        (($_.CommandLine -and $_.CommandLine -match $escaped) -or ($_.ExecutablePath -and $_.ExecutablePath -match $escaped))
-    }
-    foreach ($p in $procs) {
-        Write-Output "停止占用编译产物的后台进程 PID=$($p.ProcessId) ($($p.Name))"
-        Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
-    }
-    if ($procs) { Start-Sleep -Milliseconds 400 }
-}
+
 
 function Ensure-UserPathContains {
     param([string]$Directory)
@@ -112,7 +112,7 @@ function Ensure-UserPathContains {
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     $entries = @()
     if ($userPath) {
-        $entries = $userPath -split ';' | Where-Object { $_ -and $_.Trim() -ne '' }
+        $entries = @($userPath -split ';' | Where-Object { $_ -and $_.Trim() -ne '' })
     }
     $exists = $entries | Where-Object { $_.TrimEnd('\') -ieq $normalized }
     if (-not $exists) {
@@ -131,8 +131,7 @@ Write-Output "检测到 .NET 10 运行时：$($runtimeInfo.Path)（私有运行�
 
 # 2. 编译构建服务端与原生 sw.exe 启动器
 if (-not $SkipBuild) {
-    Stop-RunningCliProcesses -TargetDir $serverDir
-    Stop-RunningCliProcesses -TargetDir $AppDir
+
     Write-Output '开始构建 Solidworks CLI / Daemon...'
     $buildArgs = @{ SwInstallDir = $SwInstallDir }
     if ($TargetYear) { $buildArgs['TargetYear'] = $TargetYear }
@@ -141,14 +140,10 @@ if (-not $SkipBuild) {
     if ($LASTEXITCODE -ne 0) {
         throw 'scripts\build.ps1 构建失败。'
     }
-} else {
-    Stop-RunningCliProcesses -TargetDir $AppDir
 }
+Assert-SwServerInput
 
-$launcherInfo = (& $launcherScript -OutputPath $launcherExe | ConvertFrom-Json)
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $launcherExe -PathType Leaf)) {
-    throw '构建原生 sw.exe 启动器失败。'
-}
+Assert-SwCandidateHashes $serverDir $launcherExe
 
 # 3. 部署统一应用目录结构（server/ + skills/solidworks/ + bin/sw.exe）
 if (-not (Test-Path -LiteralPath $serverDir)) {
@@ -157,71 +152,36 @@ if (-not (Test-Path -LiteralPath $serverDir)) {
 $appServerDir = Join-Path $AppDir 'server'
 $appSkillDir = Join-Path $AppDir 'skills\solidworks'
 $appBinDir = Join-Path $AppDir 'bin'
-foreach ($d in @($AppDir, $appServerDir, $appSkillDir, $appBinDir)) {
-    New-Item -ItemType Directory -Path $d -Force | Out-Null
-}
-
-# 清理早期平铺在 AppDir 根目录的旧 DLL/EXE（升级到 server/ 子目录结构）
-Get-ChildItem -LiteralPath $AppDir -File -ErrorAction SilentlyContinue |
-    Where-Object { $_.Extension -in @('.dll', '.exe', '.json', '.pdb') -and $_.Name -ne 'distribution-manifest.json' } |
-    Remove-Item -Force -ErrorAction SilentlyContinue
-
-& robocopy $serverDir $appServerDir /MIR /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
-if ($LASTEXITCODE -ge 8) {
-    throw "部署运行本体到 $appServerDir 失败（robocopy exit=$LASTEXITCODE）。"
-}
-if (Test-Path -LiteralPath (Join-Path $sourceSkillDir 'SKILL.md') -PathType Leaf) {
-    & robocopy $sourceSkillDir $appSkillDir /MIR /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
-    if ($LASTEXITCODE -ge 8) {
-        throw "部署内置 Skill 到 $appSkillDir 失败（robocopy exit=$LASTEXITCODE）。"
+$files = @{}
+foreach ($tree in @(@($serverDir,'server'),@($sourceSkillDir,'skills/solidworks'))) {
+    foreach ($file in Get-ChildItem -LiteralPath $tree[0] -File -Recurse -Force) {
+        $key = $tree[1] + '/' + [IO.Path]::GetRelativePath($tree[0],$file.FullName).Replace('\','/')
+        $files[$key] = $file.FullName
     }
 }
-Copy-Item -LiteralPath $launcherExe -Destination (Join-Path $appBinDir 'sw.exe') -Force
-foreach ($pair in @(
-    @('bundle-uninstall.ps1', 'uninstall.ps1'),
-    @('bundle-uninstall.cmd', 'uninstall.cmd')
-)) {
-    $tpl = Join-Path $projectRoot ("deployment\" + $pair[0])
-    if (Test-Path -LiteralPath $tpl -PathType Leaf) {
-        Copy-Item -LiteralPath $tpl -Destination (Join-Path $AppDir $pair[1]) -Force
-    }
-}
-Write-Output "已部署统一运行目录：$AppDir"
-
+$files['bin/sw.exe'] = $launcherExe
+$files['uninstall.ps1'] = Join-Path $projectRoot 'deployment\bundle-uninstall.ps1'
+$files['uninstall.cmd'] = Join-Path $projectRoot 'deployment\bundle-uninstall.cmd'
+$files['deployment/managed-install.ps1'] = Join-Path $projectRoot 'deployment\managed-install.ps1'
 $targetExe = Join-Path $appServerDir 'SolidworksMcp.exe'
 $targetDll = Join-Path $appServerDir 'SolidworksMcp.dll'
-if (-not (Test-Path -LiteralPath $targetDll -PathType Leaf)) {
-    throw "未找到部署后的运行本体：$targetDll"
-}
-
-# 4. 安装全局 sw.exe + sw.cfg 到 PATH 目录
-New-Item -ItemType Directory -Path $BinDir -Force | Out-Null
-foreach ($legacy in @('sw.cmd', 'sw.bat', 'sw.ps1')) {
-    $legacyPath = Join-Path $BinDir $legacy
-    if (Test-Path -LiteralPath $legacyPath) { Remove-Item -LiteralPath $legacyPath -Force }
-}
-$oldDotnetSw = Join-Path $env:USERPROFILE '.dotnet\tools\sw.exe'
-if (($BinDir.TrimEnd('\') -ine (Split-Path -Parent $oldDotnetSw).TrimEnd('\')) -and (Test-Path -LiteralPath $oldDotnetSw)) {
-    Remove-Item -LiteralPath $oldDotnetSw -Force
-    Write-Output "已清理旧入口：$oldDotnetSw"
-}
-
 $shimPath = Join-Path $BinDir 'sw.exe'
-Copy-Item -LiteralPath $launcherExe -Destination $shimPath -Force
 $cfgLines = @(
     '# Auto-generated by scripts/install-cli.ps1',
     "APP_DIR=$AppDir",
     "SERVER_DIR=$appServerDir",
     "TARGET_DLL=$targetDll",
-    "TARGET_EXE=$targetExe",
+
     "DOTNET_ROOT=$($runtimeInfo.Path)",
     "USE_PRIVATE_RUNTIME=$(if ($runtimeInfo.IsPrivate) { '1' } else { '0' })",
     "SW_INSTALL_DIR=$SwInstallDir"
 )
-[IO.File]::WriteAllText((Join-Path $BinDir 'sw.cfg'), ($cfgLines -join "`r`n") + "`r`n", [Text.UTF8Encoding]::new($false))
+if ($files.ContainsKey('server/SolidworksMcp.exe')) { $cfgLines += "TARGET_EXE=$targetExe" }
+Install-SwFiles $AppDir $BinDir $files $cfgLines
+Write-Output "已部署统一运行目录 $AppDir"
 
-Ensure-UserPathContains -Directory $BinDir
-Write-Output "已安装全局 CLI 入口：$shimPath（启动器：$($launcherInfo.kind)，配置：sw.cfg）"
+if (!$SkipPathUpdate) { Ensure-UserPathContains -Directory $BinDir }
+Write-Output "已安装全局 CLI 入口：$shimPath（启动器与构建清单一致，配置文件 sw.cfg）"
 
 # 5. 同步全局 Skill（复用 sw skill sync，自动识别多宿主并处理软链去重）
 if (-not $SkipSkillSync) {
@@ -252,4 +212,5 @@ if (-not $SkipDoctor) {
     Write-Output ("环境自检通过：CLI {0} / SW {1}（Interop {2}） / 已安装宿主 {3} 个" -f $doc.data.cli.version, $doc.data.cli.targetYear, $doc.data.solidworks.fileVersion, $doc.data.skill.installedHostCount)
 }
 
-Write-Output '安装与同步完成。可在任意目录运行 sw --help 或 sw doctor 验证。'
+if ($SkipPathUpdate) { Write-Output "安装完成。PATH 未变，请通过 $shimPath 调用。" }
+else { Write-Output '安装与同步完成。可在任意目录运行 sw --help 或 sw doctor 验证。' }

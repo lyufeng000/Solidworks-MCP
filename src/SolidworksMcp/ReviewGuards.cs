@@ -1,0 +1,245 @@
+using Microsoft.Win32;
+using System.Reflection;
+using System.Runtime.Versioning;
+
+namespace SolidworksMcp;
+
+internal static class ReportOutput
+{
+    internal static bool SupportsAddIn(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is ".docx" or ".gabi" or ".xlsx";
+
+    internal static void Validate(string path)
+    {
+        string name = Path.GetFileName(path);
+        if (!Path.IsPathFullyQualified(path) || !Directory.Exists(Path.GetDirectoryName(path)) ||
+            string.IsNullOrWhiteSpace(Path.GetFileNameWithoutExtension(name)) ||
+            name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+            Path.GetExtension(name).ToLowerInvariant() is not (".json" or ".csv" or ".xlsx" or ".xml" or ".gabi" or ".docx" or ".md"))
+            throw new ArgumentException("reportPath 需要已有父目录及有效报告扩展名（json/csv/xlsx/xml/gabi/docx/md）。");
+        if (Path.Exists(path)) throw new ArgumentException($"报告目标已存在，拒绝覆盖 {path}");
+    }
+
+    internal static void Publish(string target, Action<string> generate)
+    {
+        Validate(target);
+        string folder = Path.Combine(Path.GetDirectoryName(target)!, ".sw-report-" + Guid.NewGuid().ToString("N"));
+        string temp = Path.Combine(folder, "report" + Path.GetExtension(target).ToLowerInvariant());
+        Directory.CreateDirectory(folder);
+        try
+        {
+            generate(temp);
+            if (!File.Exists(temp) || new FileInfo(temp).Length == 0 || Directory.GetFileSystemEntries(folder).Length != 1)
+                throw new IOException("引擎生成的报告数量、文件名或格式与请求不符。");
+            if (Path.GetExtension(temp) is ".docx" or ".xlsx")
+            {
+                using var zip = System.IO.Compression.ZipFile.OpenRead(temp);
+                if (zip.GetEntry(temp.EndsWith(".docx", StringComparison.Ordinal) ? "word/document.xml" : "xl/workbook.xml") == null)
+                    throw new InvalidDataException("报告缺少必需的 Office XML 部件。");
+            }
+            File.Move(temp, target, overwrite: false);
+        }
+        finally
+        {
+            try { Directory.Delete(folder, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+}
+
+internal static class ComArrayPacking
+{
+    internal static object Pack(Array array, Func<object?, object?> pack, Func<string> register)
+    {
+        var items = array.Cast<object?>().Take(200).Select(pack).ToArray();
+        if (array.Length <= 200) return items;
+        return new { array = register(), count = array.Length, items, truncated = true };
+    }
+}
+
+internal static class ApiInvocationPolicy
+{
+    internal static bool Blocked(string interfaceName, string member) =>
+        member.StartsWith("Save", StringComparison.Ordinal) ||
+        member is "CloseDoc" or "QuitDoc" or "CloseAllDocuments" or "ExitApp" or "RunMacro" or "RunMacro2" or "RunCommand" ||
+        member is "LoadAddIn" or "UnloadAddIn" or "CopyDocument" or "MoveDocument" or "ReplaceReferencedDocument"
+            or "CloseAndReopen" or "CloseAndReopen2" or "SendMsgToUser" or "SendMsgToUser2"
+            or "CallBack" or "RecordLine" or "RecordLineCSharp" or "RecordLineVBnet";
+}
+
+internal enum BridgeRegistrationAction
+{
+    CreateNew,
+    ReuseExisting,
+    MigrateOwnedShadow,
+    Reject
+}
+
+internal static class BridgeRegistrationPolicy
+{
+    const string UnifiedBridgeClsid = "{9F4E2C81-6A73-4D15-B8E4-3C9A1F7D5E26}";
+    const string UnifiedBridgeClass = "SolidworksMcp.Bridge.BridgeAddin";
+
+    internal static bool TryCodeBaseLocalPath(string? codeBase, out string fullPath)
+    {
+        fullPath = "";
+        if (string.IsNullOrWhiteSpace(codeBase)) return false;
+        if (!Uri.TryCreate(codeBase, UriKind.Absolute, out var uri) || !uri.IsFile) return false;
+        try
+        {
+            string local = uri.LocalPath;
+            if (!Path.IsPathFullyQualified(local)) return false;
+            fullPath = Path.GetFullPath(local);
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool SameCodeBase(string? left, string? right) =>
+        TryCodeBaseLocalPath(left, out var leftPath) &&
+        TryCodeBaseLocalPath(right, out var rightPath) &&
+        string.Equals(leftPath, rightPath, StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsOwnedShadowCodeBase(string? codeBase, string shadowRoot)
+    {
+        if (string.IsNullOrWhiteSpace(shadowRoot) || !TryCodeBaseLocalPath(codeBase, out var fullPath))
+            return false;
+        string root = Path.GetFullPath(shadowRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string? shaDir = Path.GetDirectoryName(fullPath);
+        if (string.IsNullOrWhiteSpace(shaDir)) return false;
+        string? parent = Path.GetDirectoryName(shaDir);
+        if (!string.Equals(parent?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), root, StringComparison.OrdinalIgnoreCase))
+            return false;
+        string sha8 = Path.GetFileName(shaDir);
+        if (sha8.Length != 8 || !sha8.All(c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
+            return false;
+        string expectedName = $"SolidworksMcp.BridgeAddin.{sha8}.dll";
+        return string.Equals(Path.GetFileName(fullPath), expectedName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool IsOwnedCompanionCodeBase(string? codeBase, string expectedDllPath) =>
+        !string.IsNullOrWhiteSpace(expectedDllPath) &&
+        TryCodeBaseLocalPath(codeBase, out var actual) &&
+        string.Equals(actual, Path.GetFullPath(expectedDllPath), StringComparison.OrdinalIgnoreCase);
+
+    internal static bool VerifiedShadow(string? codeBase, string root, string expectedAssembly)
+    {
+        if (!IsOwnedShadowCodeBase(codeBase, root) || !TryCodeBaseLocalPath(codeBase, out var file)) return false;
+        try
+        {
+            var folder = Path.GetDirectoryName(file)!;
+            if (!File.Exists(file) || new[] { root, folder, file }.Any(p => File.GetAttributes(p).HasFlag(FileAttributes.ReparsePoint)))
+                return false;
+            return BridgeAddinHost.ComputeFileSha256Hex(file).StartsWith(Path.GetFileName(folder), StringComparison.OrdinalIgnoreCase)
+                && AssemblyName.GetAssemblyName(file).FullName == expectedAssembly;
+        }
+        catch (Exception ex) when (ex is IOException or BadImageFormatException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    // Legacy registrations have no ownership stamp. A matching location alone is
+    // insufficient. Refuse additional values, categories or side-by-side versions.
+    [SupportedOSPlatform("windows")]
+    internal static bool MatchesLayout(RegistryKey? cls, RegistryKey? prog, string id, string progId,
+        string className, string threading, string assembly, string codeBase)
+    {
+        if (cls == null || prog == null) return false;
+        var owner = cls.GetValue("SolidworksMcpOwner");
+        if (owner != null && !Guid.TryParseExact(owner as string, "N", out _)) return false;
+        var source = cls.GetValue("SolidworksMcpSource");
+        if (source != null && (owner == null || source is not string path || !Path.IsPathFullyQualified(path)))
+            return false;
+        if (!Equals(source, prog.GetValue("SolidworksMcpSource"))) return false;
+        int count = 1 + (owner == null ? 0 : 1) + (source == null ? 0 : 1);
+        if (!Equals(owner, prog.GetValue("SolidworksMcpOwner")) ||
+            cls.ValueCount != count || prog.ValueCount != count || cls.SubKeyCount != 3 || prog.SubKeyCount != 1 ||
+            cls.GetValue("") as string != progId || prog.GetValue("") as string != progId) return false;
+        using var progClass = prog.OpenSubKey("CLSID");
+        using var clsProg = cls.OpenSubKey("ProgId");
+        using var categories = cls.OpenSubKey("Implemented Categories");
+        using var category = categories?.OpenSubKey("{62C8FE65-4EBB-45E7-B440-6E39B2CDBF29}");
+        using var server = cls.OpenSubKey("InprocServer32");
+        using var version = server?.OpenSubKey("1.0.0.0");
+        if (progClass is not { SubKeyCount: 0, ValueCount: 1 } || clsProg is not { SubKeyCount: 0, ValueCount: 1 } ||
+            !string.Equals(progClass.GetValue("") as string, id, StringComparison.OrdinalIgnoreCase) ||
+            clsProg.GetValue("") as string != progId || categories is not { SubKeyCount: 1, ValueCount: 0 } ||
+            category is not { SubKeyCount: 0, ValueCount: 0 } || server is not { SubKeyCount: 1, ValueCount: 6 } ||
+            version is not { SubKeyCount: 0, ValueCount: 4 } || server.GetValue("") as string != "mscoree.dll" ||
+            server.GetValue("ThreadingModel") as string != threading) return false;
+        return new[] { server, version }.All(k => k.GetValue("Class") as string == className &&
+            k.GetValue("Assembly") as string == assembly && k.GetValue("RuntimeVersion") as string == "v4.0.30319" &&
+            SameCodeBase(k.GetValue("CodeBase") as string, codeBase));
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal static void Migrate(RegistryKey cls, RegistryKey prog, string oldCode, string newCode,
+        string expectedAssembly, string shadowRoot, string owner, string source)
+    {
+        if (!MatchesLayout(cls, prog, UnifiedBridgeClsid, BridgeAddinHost.BridgeProgId, UnifiedBridgeClass,
+                "Apartment", expectedAssembly, oldCode) || !VerifiedShadow(oldCode, shadowRoot, expectedAssembly) ||
+            !VerifiedShadow(newCode, shadowRoot, expectedAssembly))
+            throw new InvalidOperationException("无法核实旧桥接注册、程序集或影子文件摘要，已保留现有配置。");
+
+        // Open all writable keys before the first change. Never delete either tree during migration.
+        using var server = cls.OpenSubKey("InprocServer32", true) ?? throw new IOException("无法打开桥接注册。");
+        using var version = server.OpenSubKey("1.0.0.0", true) ?? throw new IOException("无法打开桥接版本注册。");
+        var updates = new[] { (server, "CodeBase", newCode), (version, "CodeBase", newCode),
+            (cls, "SolidworksMcpOwner", owner), (prog, "SolidworksMcpOwner", owner),
+            (cls, "SolidworksMcpSource", source), (prog, "SolidworksMcpSource", source) };
+        var previous = updates.Select(u => u.Item1.GetValue(u.Item2) as string).ToArray();
+        int written = 0;
+        try
+        {
+            foreach (var (key, name, value) in updates)
+            {
+                key.SetValue(name, value);
+                written++;
+            }
+        }
+        catch (Exception failure)
+        {
+            var errors = new List<Exception> { failure };
+            while (written > 0)
+            {
+                var (key, name, value) = updates[--written];
+                try
+                {
+                    if (key.GetValue(name) as string != value) continue;
+                    if (previous[written] is string original) key.SetValue(name, original);
+                    else key.DeleteValue(name, false);
+                }
+                catch (Exception rollback) { errors.Add(rollback); }
+            }
+            if (errors.Count > 1) throw new AggregateException("桥接迁移失败，部分注册项无法恢复。", errors);
+            throw;
+        }
+    }
+
+    internal static BridgeRegistrationAction DecideUnifiedRegistration(
+        bool classExists,
+        bool progExists,
+        string? existingClassName,
+        string? existingProgClsid,
+        string? existingCodeBase,
+        string targetCodeBase,
+        string shadowRoot,
+        bool otherSwRunning)
+    {
+        if (!classExists && !progExists) return BridgeRegistrationAction.CreateNew;
+        if (!classExists || !progExists) return BridgeRegistrationAction.Reject;
+        if (!string.Equals(existingClassName, UnifiedBridgeClass, StringComparison.Ordinal) ||
+            !string.Equals(existingProgClsid, UnifiedBridgeClsid, StringComparison.OrdinalIgnoreCase))
+            return BridgeRegistrationAction.Reject;
+        if (SameCodeBase(existingCodeBase, targetCodeBase))
+            return BridgeRegistrationAction.ReuseExisting;
+        if (!otherSwRunning && IsOwnedShadowCodeBase(existingCodeBase, shadowRoot))
+            return BridgeRegistrationAction.MigrateOwnedShadow;
+        return BridgeRegistrationAction.Reject;
+    }
+}

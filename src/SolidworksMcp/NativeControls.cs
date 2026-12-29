@@ -12,7 +12,7 @@ public sealed partial class SwWorker
     [DllImport("user32.dll")] static extern nint GetDlgItem(nint dialog, int id);
     [DllImport("user32.dll")] static extern int GetDlgCtrlID(nint item);
     [DllImport("user32.dll")] static extern nint GetParent(nint item);
-    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", SetLastError = true)]
     static extern nint SendControlMessage(nint handle, uint message, nint wParam, nint lParam,
         uint flags, uint timeout, out nint result);
     [DllImport("oleacc.dll")]
@@ -72,8 +72,16 @@ public sealed partial class SwWorker
 
     static nint ControlMessage(nint control, uint message, nint param = 0, nint argument = 0, uint timeout = 2000)
     {
+        long start = System.Environment.TickCount64;
         if (SendControlMessage(control, message, param, argument, 2 | 32, timeout, out nint result) == 0)
-            throw new InvalidOperationException("插件窗口无响应或已改变。操作的完成状态未知，请先检查窗口。");
+        {
+            int error = Marshal.GetLastPInvokeError();
+            long elapsed = System.Environment.TickCount64 - start;
+            GetWindowThreadProcessId(control, out uint owner);
+            throw new InvalidOperationException($"控件消息失败，完成状态未知。pid={owner} hwnd=0x{control:X} " +
+                $"id={GetDlgCtrlID(control)} class={ControlClass(control)} msg=0x{message:X} " +
+                $"win32={(error == 0 ? "unknown" : error.ToString())} elapsedMs={elapsed} timeoutMs={timeout}");
+        }
         return result;
     }
 
@@ -92,7 +100,8 @@ public sealed partial class SwWorker
     static void PanelClick(nint root, nint item, int pid, uint timeout = 5000)
     {
         Need(WindowOf(root, pid) && WindowOf(item, pid) && IsChild(root, item) && IsWindowVisible(item) &&
-            IsWindowEnabled(root) && IsWindowEnabled(item) && ControlClass(item) == "Button", "插件按钮不可操作。");
+            IsWindowEnabled(root) && IsWindowEnabled(item) && ControlClass(item) == "Button",
+            $"插件按钮不可操作。pid={pid} root=0x{root:X} hwnd=0x{item:X} id={GetDlgCtrlID(item)} expected=Button actual={ControlClass(item)}");
         ControlMessage(item, 0xF5, timeout: timeout);  // BM_CLICK
     }
 

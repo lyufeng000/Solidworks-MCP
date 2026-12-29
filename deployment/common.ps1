@@ -106,7 +106,7 @@ function Test-BundleIntegrity([string]$Root) {
         if (-not $path.StartsWith($Root.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)) { throw '清单包含越界路径。' }
         if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Sha256 $path) -ne $entry.Value) { throw "分发文件缺失或校验不一致：$($entry.Key)" }
     }
-    foreach ($sub in @('server','runtime')) {
+    foreach ($sub in @('server','bin','runtime')) {
         $directory=Join-Path $Root $sub
         if (Test-Path -LiteralPath $directory) {
             foreach ($file in Get-ChildItem -LiteralPath $directory -File -Recurse) {

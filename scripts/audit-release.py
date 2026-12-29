@@ -1,5 +1,5 @@
 """发布审计：绑定当前二进制、启动器、源码、实机证据、历史文件和文档链接（含页内与跨文件 #anchor）。"""
-import argparse,hashlib,json,re,xml.etree.ElementTree as ET
+import argparse,hashlib,json,re,runpy,sys,xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -145,6 +145,21 @@ def main():
         if not passed:
             raise AssertionError(name)
 
+    sys.path.insert(0, str(root / 'scripts'))
+    from verification_evidence import check_build, load
+    build = check_build(root)
+    check('候选产物为 SW 2026', build['target']['year'] == 2026)
+    plugin = load(root / '.antigravity-plugin/plugin.json')
+    check('插件清单名称与版本匹配', plugin.get('name') == 'solidworks' and
+          plugin.get('version') == ET.parse(root / 'src/SolidworksMcp/SolidworksMcp.csproj').findtext('PropertyGroup/Version'))
+    config = load(root / 'config/mcp.json')
+    check('stdio 示例使用可移植路径和显式 mcp 子命令',
+          config == {'mcpServers': {'solidworks': {'command': 'dotnet',
+                     'args': [r'<PATH_TO_REPO>\artifacts\server\SolidworksMcp.dll', 'mcp']}}})
+    for name in ('README.md', 'AGENT_DEPLOYMENT.md', 'deployment/README.md', 'docs/production-readiness.md'):
+        current = (root / name).read_text(encoding='utf-8-sig').split('## 历史', 1)[0]
+        check('当前基线 ' + name, 'SOLIDWORKS 2026' in current and '91 项工具' in current
+              and not re.search(r'(?:当前|本次仅分发|本目录为)[^\n]{0,80}(?:70 (?:项|个)|仅分发 SOLIDWORKS 2025)', current))
     if args.results is None:
         # 独立离线审计模式：校验构建产物（含 sw.exe 启动器与三桥接 DLL）、版本与脚本哈希绑定、Schema 唯一性及全部 Markdown 链接与 #anchor
         check('发布服务端产物存在', server_dll.is_file() and server_dll.stat().st_size > 0)
@@ -154,7 +169,7 @@ def main():
         check('ScanTo3D/Motion 桥接产物 SolidworksMcp.NativeBridge.dll 存在', native_bridge_dll.is_file() and native_bridge_dll.stat().st_size > 0)
         schema = json.loads((root / 'docs/tool-schema.json').read_text(encoding='utf8'))['tools']
         tools = {t['name'] for t in schema}
-        check('工具 Schema 完整且唯一', len(tools) == len(schema) and len(tools) > 0)
+        check('工具 Schema 完整且唯一', len(tools) == len(schema) == 91)
         version_match = re.search(r'^  version: "([0-9]+\.[0-9]+\.[0-9]+)"$', (skill / 'SKILL.md').read_text(encoding='utf8'), re.M)
         csproj_ver = ET.parse(root / 'src/SolidworksMcp/SolidworksMcp.csproj').findtext('PropertyGroup/Version')
         deps = json.loads((root / 'artifacts/server/SolidworksMcp.deps.json').read_text(encoding='utf8'))
@@ -179,18 +194,23 @@ def main():
         return
 
     results = args.results.resolve()
-    s = json.loads((results / 'summary.json').read_text(encoding='utf8'))
     report = None
     try:
-        check('全部准入条件满足', s['fullAcceptancePassed'])
+        s = load(results / 'summary.json')
+        collect = runpy.run_path(str(root / 'scripts/collect-verification.py'))['collect']
+        rebuilt = collect(results)
+        check('原始验收记录复算通过', rebuilt['fullAcceptancePassed'] is True)
+        def comparable(value):
+            return json.dumps({k: v for k,v in value.items() if k != 'generatedAt'}, sort_keys=True, allow_nan=False)
+        check('汇总完整匹配原始记录、输入和产物', comparable(s) == comparable(rebuilt))
+        check('全部准入条件满足', s['fullAcceptancePassed'] is True)
         schema = json.loads((root / 'docs/tool-schema.json').read_text(encoding='utf8'))['tools']
         tools = {t['name'] for t in schema}
         suites = json.loads((root / 'scripts/suites.json').read_text(encoding='utf8'))
         native = json.loads((root / 'scripts/native-suites.json').read_text(encoding='utf8'))
-        if any((results / ('native-' + case)).exists() for case in native):
-            suites.extend('native-' + case for case in native)
-            check('ScanTo3D/Motion 桥接组件匹配', s.get('nativeBridgeSha256') == sha(root / 'artifacts/server/SolidworksMcp.NativeBridge.dll'))
-            check('Inspection 桥接组件匹配', s.get('inspectionBridgeSha256') == sha(root / 'artifacts/server/SolidworksMcp.InspectionBridge.dll'))
+        suites.extend('native-' + case for case in native)
+        check('ScanTo3D/Motion 桥接组件匹配', s.get('nativeBridgeSha256') == sha(root / 'artifacts/server/SolidworksMcp.NativeBridge.dll'))
+        check('Inspection 桥接组件匹配', s.get('inspectionBridgeSha256') == sha(root / 'artifacts/server/SolidworksMcp.InspectionBridge.dll'))
         check('工具完整且唯一', len(tools) == len(schema) == s['directSuccessfulToolCount'] == s['discoveredToolCount']
               and sorted(tools) == sorted(s['directSuccessfulTools']))
         check('全部套件与版本清单一致', sorted(x['suite'] for x in s['suites']) == sorted(suites) and len(set(suites)) == len(suites))
@@ -224,6 +244,8 @@ def main():
         report = dict(
             passed=True,
             historyChecked=bool(args.history_root),
+            cleanCommit=bool(s['target'].get('gitCommit') and s['target'].get('gitDirty') is False),
+            pluginCoverage=s['pluginCoverage'],
             binarySha256=s['binarySha256'],
             launcherSha256=s['launcherSha256'],
             bridgeAddinSha256=s['bridgeAddinSha256'],

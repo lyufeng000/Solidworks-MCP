@@ -11,17 +11,36 @@ public sealed partial class SwWorker
     // =========================================================================
     // 4. 疲劳分析 (Fatigue)
     // =========================================================================
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    object ConfigureFatigueStudy(IModelDoc2 doc, string documentId, ICWStudyManager sm, ICWStudy study, JsonElement options)
-    {
-        var fOpts = study.FatigueStudyOptions
-            ?? throw new InvalidOperationException("当前算例不支持 FatigueStudyOptions。");
+    sealed record FatigueInput(string Source, double Scale, int Step, double Cycles, int Loading, double Ratio);
+    sealed record FatiguePlan(List<FatigueInput> Events, FatigueConfigRecord Curve, bool Replace,
+        bool Solve, int? Alt, int? Correction, double? Factor, double? Infinite);
 
+    static FatiguePlan PlanFatigue(ICWStudyManager sm, string studyName, JsonElement options)
+    {
+        static string? Text(JsonElement obj, string key)
+        {
+            if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty(key, out var value)) return null;
+            if (value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(value.GetString()))
+                throw new ArgumentException($"{key} 必须是非空字符串。");
+            return value.GetString();
+        }
+        static bool Flag(JsonElement obj, string key)
+        {
+            if (!obj.TryGetProperty(key, out var value)) return true;
+            if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                throw new ArgumentException($"{key} 必须是布尔值。");
+            return value.GetBoolean();
+        }
+        int? alt = null, correction = null;
+        double? factor = null, infinite = null;
+        var events = new List<FatigueInput>();
+        bool autoSolveRef = true;
+        Need(options.ValueKind is JsonValueKind.Object or JsonValueKind.Undefined or JsonValueKind.Null, "options 必须为对象。");
         if (options.ValueKind == JsonValueKind.Object)
         {
-            if (OptString(options, "alternatingStress") is string altStr)
+            if (Text(options, "alternatingStress") is string altStr)
             {
-                fOpts.ComputingAlternatingStressOption = altStr.Trim().ToLowerInvariant() switch
+                alt = altStr.Trim().ToLowerInvariant() switch
                 {
                     "stress_intensity" or "intensity" or "tresca" => (int)swsFatigueAlternatingStressOption_e.swsFatigueAlternatingStressOption_StressIntensity,
                     "von_mises" or "equivalent" => (int)swsFatigueAlternatingStressOption_e.swsFatigueAlternatingStressOption_EquivalentStress,
@@ -30,9 +49,9 @@ public sealed partial class SwWorker
                 };
             }
 
-            if (OptString(options, "meanStressCorrection") is string msc)
+            if (Text(options, "meanStressCorrection") is string msc)
             {
-                fOpts.MeanStressCorrectionOption = msc.Trim().ToLowerInvariant() switch
+                correction = msc.Trim().ToLowerInvariant() switch
                 {
                     "none" => (int)swsFatigueMeanStressCorrectionType_e.swsFatigueMeanStressCorrectionType_None,
                     "goodman" => (int)swsFatigueMeanStressCorrectionType_e.swsFatigueMeanStressCorrectionType_Goodman,
@@ -45,63 +64,47 @@ public sealed partial class SwWorker
             if (OptionalDouble(options, "strengthReductionFactor") is double kf)
             {
                 Need(kf is > 0.0 and <= 1.0, "strengthReductionFactor (Kf) 必须在 (0, 1] 范围内。");
-                fOpts.FatigueStrengthReductionFactor = kf;
+                factor = kf;
             }
 
-            if (OptionalDouble(options, "infiniteLifeCycles") is double infCycles && infCycles > 0)
-                fOpts.SetInfiniteLifeSettings2(true, infCycles);
-        }
-
-        bool clearExistingEvents = options.ValueKind == JsonValueKind.Object && OptBool(options, "replaceEvents", true);
-        if (clearExistingEvents && options.ValueKind == JsonValueKind.Object && (options.TryGetProperty("events", out _) || options.TryGetProperty("sourceStudy", out _) || options.TryGetProperty("associatedStudy", out _)))
-        {
-            for (int i = fOpts.LoadingEventCount - 1; i >= 0; i--)
+            if (OptionalDouble(options, "infiniteLifeCycles") is double infCycles )
             {
-                var oldEv = fOpts.GetFatigueEvent(i, out _);
-                if (oldEv != null)
-                {
-                    try { fOpts.DeleteFatigueEvent(oldEv.Name); } catch { }
-                }
+                Need(infCycles > 0 && double.IsFinite(infCycles), "infiniteLifeCycles 必须为正数。");
+                infinite = infCycles;
             }
         }
-
-        var assocStudies = new List<string>();
-        var addedEvents = new List<object>();
-
         if (options.ValueKind == JsonValueKind.Object)
         {
             var eventElements = new List<JsonElement>();
-            if (options.TryGetProperty("events", out var evArr) && evArr.ValueKind == JsonValueKind.Array)
+            if (options.TryGetProperty("events", out var evArr))
             {
-                foreach (var el in evArr.EnumerateArray()) eventElements.Add(el);
+                Need(evArr.ValueKind == JsonValueKind.Array && evArr.GetArrayLength() > 0, "events 必须是非空数组。");
+                eventElements.AddRange(evArr.EnumerateArray());
             }
-            else if (OptString(options, "sourceStudy") != null || OptString(options, "associatedStudy") != null)
+            else if (Text(options, "sourceStudy") != null || Text(options, "associatedStudy") != null)
             {
                 eventElements.Add(options);
             }
 
-            bool autoSolveRef = OptBool(options, "autoSolveReferencedStudies", true);
+            autoSolveRef = Flag(options, "autoSolveReferencedStudies");
             foreach (var evItem in eventElements)
             {
-                string srcName = OptString(evItem, "sourceStudy") ?? OptString(evItem, "associatedStudy") ?? OptString(evItem, "studyName") ?? "";
+                Need(evItem.ValueKind == JsonValueKind.Object, "事件必须为对象。");
+                string srcName = Text(evItem, "sourceStudy") ?? Text(evItem, "associatedStudy") ?? Text(evItem, "studyName") ?? "";
                 Need(!string.IsNullOrWhiteSpace(srcName), "疲劳事件必须指定已求解参考算例名称 sourceStudy。");
-                var (srcIdx, srcStudy) = FindStudy(sm, srcName);
-
-                if (autoSolveRef && SafeSteps(srcStudy.Results) <= 0)
-                {
-                    EnsureStudyMeshedAndSolved(sm, srcIdx, srcStudy);
-                    var (fIdx, _) = FindStudy(sm, study.Name);
-                    sm.ActiveStudy = fIdx;
-                }
-
+                var (_, srcStudy) = FindStudy(sm, srcName);
+                Need(!srcName.Equals(studyName, StringComparison.OrdinalIgnoreCase), "疲劳事件不能引用自身。");
                 double cycles = OptionalDouble(evItem, "cycles") ?? 100000.0;
                 Need(cycles >= 1.0, "疲劳事件 cycles 必须 >= 1。");
                 double scaleFactor = OptionalDouble(evItem, "scaleFactor") ?? OptionalDouble(evItem, "scale") ?? 1.0;
                 Need(scaleFactor != 0.0, "疲劳事件 scaleFactor 不能为 0。");
                 int assocStep = OptionalInt(evItem, "step") ?? 1;
+                int solvedSteps = SafeSteps(srcStudy.Results);
+                Need(autoSolveRef || solvedSteps > 0, "参考算例未求解，且已禁用自动求解。");
+                Need(solvedSteps <= 0 || assocStep <= solvedSteps, "关联步号超过参考算例的结果范围。");
 
                 double? loadRatio = OptionalDouble(evItem, "loadRatio") ?? OptionalDouble(evItem, "stressRatio");
-                string? loadingTypeStr = OptString(evItem, "loadingType");
+                string? loadingTypeStr = Text(evItem, "loadingType");
                 int loadingTypeCode;
                 double ratioToApply = -1.0;
 
@@ -142,11 +145,91 @@ public sealed partial class SwWorker
                     loadingTypeCode = (int)swsFatigueLoadingType_e.swsFatigueLoadingType_FullyReversed;
                     ratioToApply = -1.0;
                 }
+                Need(assocStep > 0 && double.IsFinite(scaleFactor) && double.IsFinite(cycles) && double.IsFinite(ratioToApply), "疲劳事件参数无效。");
+                if (loadRatio.HasValue) Need(Math.Abs(ratioToApply - loadRatio.Value) < 1e-9, "loadingType 与 loadRatio 冲突。");
+                events.Add(new(srcStudy.Name, scaleFactor, assocStep, cycles, loadingTypeCode, ratioToApply));
+            }
+        }
 
-                var cwEv = fOpts.AddFatigueEventForConstantAmplitude(srcStudy.Name, scaleFactor, assocStep, out int addEvErr);
+        string snSource = "elastic_modulus_asme_carbon";
+        double snRatio = -1.0;
+        FatigueSnPoint[]? customPoints = null;
+        if (options.ValueKind == JsonValueKind.Object && options.TryGetProperty("snCurve", out var snEl))
+        {
+            Need(snEl.ValueKind == JsonValueKind.Object, "snCurve 必须是对象。");
+            bool points = snEl.TryGetProperty("points", out var pts);
+            snSource = (Text(snEl, "source") ?? Text(snEl, "mode") ??
+                (points ? "custom" : "elastic_modulus")).Trim().ToLowerInvariant();
+            if (snSource is not ("custom" or "elastic_modulus" or "elastic_modulus_asme_carbon" or
+                "elastic_modulus_asme_austenitic" or "asme_carbon" or "asme_austenitic"))
+                throw new ArgumentException("不支持的 snCurve.source。");
+            snRatio = OptionalDouble(snEl, "stressRatio") ?? -1;
+            Need(double.IsFinite(snRatio), "stressRatio 必须为有限值。");
+            if (snSource == "custom")
+            {
+                if (!points || pts.ValueKind != JsonValueKind.Array || pts.GetArrayLength() < 2)
+                    throw new ArgumentException("custom S-N 曲线至少需要两个有效数据点。");
+                customPoints = ParseFatigueSnPoints(pts);
+            }
+            else if (points) throw new ArgumentException("非 custom 曲线不能提供 points。");
+        }
+        var curve = new FatigueConfigRecord(events.Select(x => x.Source).Distinct().ToArray(), snSource, snRatio, customPoints);
+        bool replace = events.Count != 0 && Flag(options, "replaceEvents");
+        if (replace && TryFindStudy(sm, studyName, out _, out var prior) && prior != null &&
+            prior.FatigueStudyOptions?.LoadingEventCount > 1)
+            throw new InvalidOperationException("多事件覆盖无法保证逐项删除失败后的完整恢复，请使用独立算例或显式追加。");
+        return new(events, curve, replace, autoSolveRef, alt, correction, factor, infinite);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    object ConfigureFatigueStudy(string documentId, ICWStudyManager sm, ICWStudy study, FatiguePlan plan)
+    {
+        var fOpts = study.FatigueStudyOptions ?? throw new InvalidOperationException("算例不支持疲劳选项。");
+        string[] Names() => Enumerable.Range(0, fOpts.LoadingEventCount)
+            .Select(i => fOpts.GetFatigueEvent(i, out _)?.Name ?? throw new InvalidOperationException("无法确认疲劳事件名称。")).ToArray();
+        void Delete(string name)
+        {
+            fOpts.DeleteFatigueEvent(name);
+            Need(!Names().Contains(name), $"删除疲劳事件 {name} 后仍可回读。");
+        }
+        string[] original = Names();
+        Need(original.Distinct().Count() == original.Length && original.All(x => !string.IsNullOrWhiteSpace(x)),
+            "原事件名称缺失或不唯一。");
+        Need(!plan.Replace || original.Length <= 1, "无法保证多事件替换的完整性。");
+        var addedEvents = new List<object>();
+        var staged = new List<string>();
+        var (fIdx, _) = FindStudy(sm, study.Name);
+        if (plan.Solve)
+        {
+            try
+            {
+                foreach (string name in plan.Curve.AssociatedStudies)
+                {
+                    var (index, source) = FindStudy(sm, name);
+                    if (SafeSteps(source.Results) <= 0) EnsureStudyMeshedAndSolved(sm, index, source);
+                    int steps = SafeSteps(source.Results);
+                    Need(steps > 0 && plan.Events.Where(x => x.Source == name).All(x => x.Step <= steps),
+                        "求解后无法确认疲劳关联步号。");
+                }
+            }
+            finally { sm.ActiveStudy = fIdx; }
+        }
+        var previousAlt = fOpts.ComputingAlternatingStressOption;
+        var previousMean = fOpts.MeanStressCorrectionOption;
+        var previousFactor = fOpts.FatigueStrengthReductionFactor;
+        fOpts.GetInfiniteLifeSettings2(out bool wasInfinite, out double previousLimit);
+        bool updatingMaterials = false;
+        bool removingOriginal = false;
+        try
+        {
+            foreach (var (source, scaleFactor, assocStep, cycles, loadingTypeCode, ratioToApply) in plan.Events)
+            {
+                var cwEv = fOpts.AddFatigueEventForConstantAmplitude(source, scaleFactor, assocStep, out int addEvErr);
                 if (addEvErr != 0 || cwEv == null)
-                    throw new InvalidOperationException($"添加恒幅疲劳事件（关联算例 \"{srcStudy.Name}\"）失败：{EnumLabel<swsFatigueEventEndEditError_e>(addEvErr)}。");
-
+                    throw new InvalidOperationException($"添加恒幅疲劳事件（关联算例 \"{source}\"）失败：{EnumLabel<swsFatigueEventEndEditError_e>(addEvErr)}。");
+                string name = cwEv.Name;
+                Need(!string.IsNullOrWhiteSpace(name) && !original.Contains(name) && !staged.Contains(name), "新疲劳事件身份不明确。");
+                staged.Add(name);
                 cwEv.FatigueEventBeginEdit();
                 cwEv.Cycles2 = cycles;
                 if (cycles <= int.MaxValue) cwEv.Cycles = (int)Math.Round(cycles);
@@ -156,51 +239,62 @@ public sealed partial class SwWorker
                 int evEndErr = cwEv.FatigueEventEndEdit();
                 if (evEndErr != 0)
                     throw new InvalidOperationException($"保存疲劳事件 \"{cwEv.Name}\" 失败：{EnumLabel<swsFatigueEventEndEditError_e>(evEndErr)}。");
-
-                if (!assocStudies.Contains(srcStudy.Name, StringComparer.Ordinal))
-                    assocStudies.Add(srcStudy.Name);
-
-                addedEvents.Add(new
-                {
-                    name = cwEv.Name,
-                    sourceStudy = srcStudy.Name,
-                    cycles,
-                    scaleFactor,
-                    step = assocStep,
-                    loadingType = EnumLabel<swsFatigueLoadingType_e>(loadingTypeCode),
-                    loadRatio = ratioToApply
-                });
+                double readCycles = cwEv.Cycles2 > 0 ? cwEv.Cycles2 : cwEv.Cycles;
+                Need(Math.Abs(readCycles - cycles) <= Math.Max(1e-6, 1e-9 * cycles), "新疲劳事件循环次数回读不一致。");
+                Need(cwEv.LoadingType == loadingTypeCode && (loadingTypeCode != (int)swsFatigueLoadingType_e.swsFatigueLoadingType_LoadingRatio ||
+                    Math.Abs(cwEv.LoadingRatio - ratioToApply) < 1e-8), "新疲劳事件载荷比回读不一致。");
+                addedEvents.Add(new { name, sourceStudy = source, cycles, scaleFactor, step = assocStep,
+                    loadingType = EnumLabel<swsFatigueLoadingType_e>(loadingTypeCode), loadRatio = ratioToApply });
             }
-        }
-
-        // 配置或自动推导 S-N 曲线
-        string snSource = "elastic_modulus_asme_carbon";
-        double snRatio = -1.0;
-        FatigueSnPoint[]? customPoints = null;
-
-        if (options.ValueKind == JsonValueKind.Object && options.TryGetProperty("snCurve", out var snEl) && snEl.ValueKind == JsonValueKind.Object)
-        {
-            snSource = (OptString(snEl, "source") ?? OptString(snEl, "mode") ?? "elastic_modulus").Trim().ToLowerInvariant();
-            snRatio = OptionalDouble(snEl, "stressRatio") ?? -1.0;
-            if (snEl.TryGetProperty("points", out var ptsEl) && ptsEl.ValueKind == JsonValueKind.Array && ptsEl.GetArrayLength() >= 2)
+            Need(Names().Order().SequenceEqual(original.Concat(staged).Order()), "疲劳事件列表已变化，取消替换。");
+            if (plan.Alt is int alt) fOpts.ComputingAlternatingStressOption = alt;
+            if (plan.Correction is int correction) fOpts.MeanStressCorrectionOption = correction;
+            if (plan.Factor is double factor) fOpts.FatigueStrengthReductionFactor = factor;
+            if (plan.Infinite is double limit) fOpts.SetInfiniteLifeSettings2(true, limit);
+            var cfg = plan.Curve;
+            if (!plan.Replace)
             {
-                customPoints = ParseFatigueSnPoints(ptsEl);
-                snSource = "custom";
+                fatigueConfigs.TryGetValue((documentId, study.Name), out var existing);
+                cfg = cfg with { AssociatedStudies = cfg.AssociatedStudies.Concat(existing?.AssociatedStudies ?? [])
+                    .Concat(DiscoverFatigueAssociatedStudies(study)).Distinct().ToArray() };
             }
+            updatingMaterials = true;
+            var snApplied = ApplyFatigueSnCurveToStudyBodies(sm, study, cfg);
+            if (plan.Replace && original.Length == 1)
+            {
+                removingOriginal = true;
+                Delete(original[0]);
+            }
+            fatigueConfigs[(documentId, study.Name)] = cfg;
+            return new { options = DescribeFatigueOptions(study, documentId), addedEvents, snCurve = snApplied };
         }
-
-        var fatigueRecord = new FatigueConfigRecord(assocStudies.ToArray(), snSource, snRatio, customPoints);
-        fatigueConfigs[(documentId, study.Name)] = fatigueRecord;
-
-        object? snApplied = ApplyFatigueSnCurveToStudyBodies(sm, study, fatigueRecord);
-
-        return new
+        catch (Exception failure)
         {
-            options = DescribeFatigueOptions(study, documentId),
-            addedEvents,
-            snCurve = snApplied
-        };
+            try
+            {
+                if (removingOriginal && !Names().Contains(original[0]))
+                    throw new InvalidOperationException("旧事件已移除，保留已写入的新事件，请回读确认。");
+                foreach (var name in staged.AsEnumerable().Reverse()) Delete(name);
+                if (plan.Alt.HasValue) fOpts.ComputingAlternatingStressOption = previousAlt;
+                if (plan.Correction.HasValue) fOpts.MeanStressCorrectionOption = previousMean;
+                if (plan.Factor.HasValue) fOpts.FatigueStrengthReductionFactor = previousFactor;
+                if (plan.Infinite.HasValue) fOpts.SetInfiniteLifeSettings2(wasInfinite, previousLimit);
+                Need(Names().Order().SequenceEqual(original.Order()), "事件回滚后列表不匹配。");
+            }
+            catch (Exception rollback) { throw new AggregateException("疲劳配置失败且事件恢复无法确认。", failure, rollback); }
+            if (updatingMaterials)
+                throw new InvalidOperationException($"疲劳事件已恢复，实体材料可能部分写入，请核对。{failure.Message}", failure);
+            throw;
+        }
     }
+
+    static string EffectiveSnSource(int code) => (swsMaterialSNCurveSource_e)code switch
+    {
+        swsMaterialSNCurveSource_e.swsMaterialSNCurveSourceUserDefined => "custom",
+        swsMaterialSNCurveSource_e.swsMaterialSNCurveSourceASMEAustenticSteel => "asme_austenitic",
+        swsMaterialSNCurveSource_e.swsMaterialSNCurveSourceASMECarbonSteel => "asme_carbon",
+        _ => "unknown"
+    };
 
     static FatigueSnPoint[] ParseFatigueSnPoints(JsonElement ptsEl)
     {
@@ -228,7 +322,7 @@ public sealed partial class SwWorker
         list.Sort((a, b) => a.Cycles.CompareTo(b.Cycles));
         for (int i = 1; i < list.Count; i++)
             Need(list[i].Cycles > list[i - 1].Cycles, "S-N 曲线 cycles 必须严格递增。");
-        Need(list.All(x => x.Cycles > 0 && x.AlternatingStressMpa > 0), "S-N 曲线 cycles 与 stressMpa 必须大于 0。");
+        Need(list.All(x => double.IsFinite(x.Cycles) && double.IsFinite(x.AlternatingStressMpa * 1e6) && x.Cycles > 0 && x.AlternatingStressMpa > 0), "S-N 曲线 cycles 与 stressMpa 必须大于 0。");
         return list.ToArray();
     }
 
@@ -241,6 +335,8 @@ public sealed partial class SwWorker
             fallbackAssoc = found;
         var assocBodies = fallbackAssoc != null ? CollectTargetBodies(fallbackAssoc, null) : [];
 
+        Need(bodies.Count > 0, "没有可写入 S-N 曲线的实体。");
+        var sources = new HashSet<string>();
         var updated = new List<object>();
         for (int i = 0; i < bodies.Count; i++)
         {
@@ -252,10 +348,15 @@ public sealed partial class SwWorker
                 try { mat = assocBodies[i].body.GetSolidBodyMaterial(); } catch { }
             }
             mat ??= cwBody.GetDefaultMaterial();
-            if (mat == null) continue;
+            if (mat == null) throw new InvalidOperationException($"实体 {cwBody.SolidBodyName} 缺少材料。");
 
-            ConfigureMaterialSnCurveObject(mat, cfg);
+            int expectedSource = ConfigureMaterialSnCurveObject(mat, cfg);
+            Need(EffectiveSnSource(expectedSource) != "unknown", "材料未接受受支持的 S-N 曲线来源。");
             int mErr = cwBody.SetSolidBodyMaterial(mat);
+            Need(mErr == 0, $"实体 {cwBody.SolidBodyName} 材料写入失败 ({mErr})。");
+            mat = cwBody.GetSolidBodyMaterial() ?? throw new InvalidOperationException("写入后无法回读材料。");
+            Need(mat.SNCurveSource == expectedSource, "材料 S-N 曲线来源回读不一致。");
+            sources.Add(EffectiveSnSource(mat.SNCurveSource));
             updated.Add(new
             {
                 component = compName,
@@ -268,7 +369,8 @@ public sealed partial class SwWorker
 
         return new
         {
-            mode = cfg.SnSource,
+            mode = sources.Count == 1 ? sources.Single() : "mixed",
+            requestedMode = cfg.SnSource,
             stressRatio = cfg.StressRatio,
             pointCount = cfg.CustomPoints?.Length ?? 0,
             bodies = updated
@@ -276,7 +378,7 @@ public sealed partial class SwWorker
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static void ConfigureMaterialSnCurveObject(CWMaterial mat, FatigueConfigRecord cfg)
+    static int ConfigureMaterialSnCurveObject(CWMaterial mat, FatigueConfigRecord cfg)
     {
         if (cfg.CustomPoints is { Length: >= 2 })
         {
@@ -305,15 +407,17 @@ public sealed partial class SwWorker
                 mat.SetFatigueSNCurve(0, cfg.StressRatio, flat, out snErr);
             }
             Need(snErr == 0, $"设置自定义 S-N 曲线失败：{EnumLabel<swsMaterialFatigueSNCurveError_e>(snErr)}。");
-            return;
+            return (int)swsMaterialSNCurveSource_e.swsMaterialSNCurveSourceUserDefined;
         }
 
         string mName = (mat.MaterialName ?? "").ToLowerInvariant();
         string src = (cfg.SnSource ?? "").ToLowerInvariant();
-        if (src.Contains("austen") || (!src.Contains("carbon") && (mName.Contains("304") || mName.Contains("316") || mName.Contains("austen"))))
-            mat.SNCurveSource = (int)swsMaterialSNCurveSource_e.swsMaterialSNCurveSourceASMEAustenticSteel;
-        else
-            mat.SNCurveSource = (int)swsMaterialSNCurveSource_e.swsMaterialSNCurveSourceASMECarbonSteel;
+        bool austenitic = src.Contains("austen") || (!src.Contains("carbon") &&
+            (mName.Contains("304") || mName.Contains("316") || mName.Contains("austen")));
+        int expected = austenitic ? (int)swsMaterialSNCurveSource_e.swsMaterialSNCurveSourceASMEAustenticSteel
+            : (int)swsMaterialSNCurveSource_e.swsMaterialSNCurveSourceASMECarbonSteel;
+        mat.SNCurveSource = expected;
+        return expected;
     }
 
     // =========================================================================
@@ -512,7 +616,13 @@ public sealed partial class SwWorker
                 name = ev.Name,
                 cycles = ev.Cycles2 > 0 ? ev.Cycles2 : ev.Cycles,
                 loadingType = EnumLabel<swsFatigueLoadingType_e>(ev.LoadingType),
-                loadRatio = ev.LoadingRatio,
+                loadRatio = (swsFatigueLoadingType_e)ev.LoadingType switch
+                {
+                    swsFatigueLoadingType_e.swsFatigueLoadingType_FullyReversed => -1.0,
+                    swsFatigueLoadingType_e.swsFatigueLoadingType_ZeroBased => 0.0,
+                    _ => ev.LoadingRatio
+                },
+                rawLoadingRatio = ev.LoadingRatio,
                 associatedStudies = studies,
                 scales,
                 steps
@@ -520,6 +630,16 @@ public sealed partial class SwWorker
         }
 
         fatigueConfigs.TryGetValue((documentId, study.Name), out var rec);
+        string? effectiveSource = null;
+        if (rec != null)
+        {
+            var readSources = CollectTargetBodies(study, null).Select(item =>
+            {
+                var material = item.body.GetSolidBodyMaterial();
+                return material == null ? "unknown" : EffectiveSnSource(material.SNCurveSource);
+            }).Distinct().ToArray();
+            effectiveSource = readSources.Length == 0 ? "unknown" : readSources.Length > 1 ? "mixed" : readSources[0];
+        }
         return new
         {
             mode = "fatigue",
@@ -528,7 +648,8 @@ public sealed partial class SwWorker
             meanStressCorrection = EnumLabel<swsFatigueMeanStressCorrectionType_e>(fOpts.MeanStressCorrectionOption),
             strengthReductionFactor = fOpts.FatigueStrengthReductionFactor,
             infiniteLife = new { enabled = infEnabled, cycles = infCycles },
-            snCurveSource = rec?.SnSource,
+            snCurveSource = effectiveSource,
+            requestedSnCurveSource = rec?.SnSource,
             events
         };
     }

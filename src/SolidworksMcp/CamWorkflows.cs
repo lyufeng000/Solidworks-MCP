@@ -7,6 +7,13 @@ using SolidWorks.Interop.sldworks;
 
 namespace SolidworksMcp;
 
+internal sealed class CamGougeException(int gouges, int undercuts)
+    : InvalidOperationException($"CAM_GOUGE_BLOCKED 过切 {gouges} 处，未切 {undercuts} 处，已中止后处理。")
+{
+    internal int Gouges => gouges;
+    internal int Undercuts => undercuts;
+}
+
 public sealed partial class SwWorker
 {
     internal sealed record CamOptions(double[]? OffsetsMm, int? Setup, int? Operation, string? OperationName,
@@ -167,7 +174,7 @@ public sealed partial class SwWorker
             "controller 必须与已读回的当前后处理器完整路径一致。");
         var folder = CamFolder(args.OutputDirectory);
         var difference = CamCompare(active, false);
-        Need(difference.Gouges == 0, $"原生仿真检测到 {difference.Gouges} 处过切、{difference.Undercuts} 处未切，已中止后处理。");
+        if (difference.Gouges != 0) throw new CamGougeException(difference.Gouges, difference.Undercuts);
         Directory.CreateDirectory(folder);
         string? controllerExt = TryReadControllerNcExtension(controller);
         string requestedPath = Path.Combine(folder, "SW_PROGRAM" + (controllerExt ?? ".nc"));

@@ -95,7 +95,7 @@ public sealed partial class SwWorker
     sealed record Observation(string Item, string Status, object? Expected, object? Actual);
 
     object VerifyPart(IModelDoc2 doc, string document, IBody2[] bodies, double? volume, double[]? box,
-        bool rebuilt, JsonElement input)
+        bool rebuilt, JsonElement input, bool volumeConverged, double? maxChangeMm3)
     {
         Need(doc is IPartDoc, "expectations 仅用于零件。");
         var spec = ReadSpec<PartSpec>(input, "expectations");
@@ -122,8 +122,12 @@ public sealed partial class SwWorker
         Need((spec.VolumeMm3 == null) == (spec.VolumeToleranceMm3 == null) && spec.VolumeToleranceMm3 is not < 0,
             "volumeMm3 和非负 volumeToleranceMm3 必须配套。");
         if (spec.VolumeMm3 is double vol)
-            Check("volumeMm3", volume.HasValue && Math.Abs(volume.Value-vol) <= spec.VolumeToleranceMm3,
-                new { spec.VolumeMm3, spec.VolumeToleranceMm3 }, volume);
+        {
+            var expected = new { spec.VolumeMm3, spec.VolumeToleranceMm3 };
+            string status = EngineeringMath.VolumeStatus(volume, vol, spec.VolumeToleranceMm3, volumeConverged);
+            object? actual = volumeConverged ? volume : new { volumeMm3 = volume, converged = false, maxChangeMm3 };
+            results.Add(new("volumeMm3", status, expected, actual));
+        }
         foreach (var dim in spec.Dimensions ?? [])
         {
             if (dim == null || string.IsNullOrWhiteSpace(dim.Name) || dim.Tolerance < 0)

@@ -122,17 +122,15 @@ internal static class SustainabilityAddInBridge
         if (!string.IsNullOrWhiteSpace(opts.AbsoluteReportPath))
         {
             string absReport = opts.AbsoluteReportPath!;
-            string repDir = Path.GetDirectoryName(absReport)!;
-            Directory.CreateDirectory(repDir);
-            string ext = Path.GetExtension(absReport).ToLowerInvariant();
-            int fileType = ext switch
+            int fileType = Path.GetExtension(absReport).ToLowerInvariant() switch
             {
-                ".csv" or ".xls" or ".xlsx" => (int)swSustainabilitySaveAsFileType_e.swSustainabilitySpreadsheet,
+                ".xlsx" => (int)swSustainabilitySaveAsFileType_e.swSustainabilitySpreadsheet,
                 ".gabi" => (int)swSustainabilitySaveAsFileType_e.swSustainabilityGabiInputFile,
-                _ => (int)swSustainabilitySaveAsFileType_e.swSustainabilityDocxReport
+                ".docx" => (int)swSustainabilitySaveAsFileType_e.swSustainabilityDocxReport,
+                _ => throw new ArgumentException("完整 Sustainability 插件不支持此报告格式。")
             };
-            string baseName = Path.GetFileNameWithoutExtension(absReport);
-            envImpact.SaveAsReport(fileType, baseName, repDir);
+            ReportOutput.Publish(absReport, temp =>
+                envImpact.SaveAsReport(fileType, Path.GetFileNameWithoutExtension(temp), Path.GetDirectoryName(temp)!));
             savedReport = absReport;
         }
 

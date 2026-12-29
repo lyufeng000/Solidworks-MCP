@@ -7,6 +7,9 @@ namespace SolidworksMcp;
 
 public sealed partial class SwWorker
 {
+    // A different client may have loaded a solver in the same owned process.
+    const int OwnedProcessExitTimeoutMs = 25_000;
+
     static double Mm(double value) { if (!double.IsFinite(value)) throw new ArgumentException("尺寸必须是有限数。"); return value / 1000; }
     static double Positive(double value) { if (value <= 0) throw new ArgumentException("尺寸必须大于零。"); return Mm(value); }
     static void Need(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); }
@@ -84,63 +87,45 @@ public sealed partial class SwWorker
         return refs.ToArray();
     }
 
-    void ExitEmptySessionLaunchedInstanceBeforeSwitch(int prevPid)
+    void ExitEmptySessionLaunchedInstanceBeforeSwitch(int prevPid, List<string> addInWarnings)
     {
         if (!launchedBySession || app == null) return;
         var swApp = app;
         if (Items(swApp.GetDocuments()).Length != 0)
             throw new InvalidOperationException($"本会话自启的 SOLIDWORKS 实例（PID={prevPid}）仍有打开文档，拒绝切换以免孤立进程。");
 
-        if (Interlocked.CompareExchange(ref eventSoundsSuppressed, 0, 1) == 1)
-        {
-            try { swApp.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swEnableSoundsForSolidWorksEvents, true); }
-            catch { }
-        }
+        RestoreEventSounds(swApp);
 
-        var addInWarnings = new List<string>();
         StopEvents();
-        var startup = temporaryAddIns.ToArray();
-        var companions = companionStartup.ToArray();
+        var companions = CaptureStartupBeforeExit(addInWarnings);
         UnloadTemporaryAddIns(addInWarnings);
+        UnloadResidentBridgeOnExit(addInWarnings);
         bool exited = false;
         try
         {
             using var proc = System.Diagnostics.Process.GetProcessById(prevPid);
+            Need(swApp.GetProcessID() == prevPid && Items(swApp.GetDocuments()).Length == 0, "旧实例或文档列表已变化，取消退出。");
             swApp.ExitApp();
             try { Marshal.FinalReleaseComObject(swApp); } catch (InvalidComObjectException) { }
-            exited = proc.WaitForExit(startup.Length > 0 ? 8000 : 3000);
+            exited = proc.WaitForExit(OwnedProcessExitTimeoutMs);
         }
         catch (ArgumentException) { exited = true; } // 进程已退出
 
-        foreach (var (id, entry) in startup)
-        {
-            if (id.StartsWith("native:", StringComparison.Ordinal)) continue;
-            try
-            {
-                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey($@"Software\SolidWorks\AddInsStartup\{id}", true);
-                if (key?.GetValue("") is int current && current != entry.Startup && current is 0 or 1)
-                {
-                    if (entry.Startup.HasValue) key.SetValue("", entry.Startup.Value, Microsoft.Win32.RegistryValueKind.DWord);
-                    else key.DeleteValue("", false);
-                }
-            }
-            catch { }
-        }
-        if (exited)
-        {
-            foreach (var (id, entry) in companions)
-            {
-                try { RestoreCompanionStartup(id, entry.Startup, entry.Existed); } catch { }
-            }
-        }
+        if (exited) RestoreStartupAfterExit(companions, addInWarnings);
         app = null;
         launchedBySession = false;
         Volatile.Write(ref connectedProcessId, 0);
         if (!exited)
-            Console.Error.WriteLine($"[sw-worker] 切换实例前已请求退出原自启实例 PID={prevPid}，但进程尚未完全退出。");
+            addInWarnings.Add($"已请求退出原自启实例 PID={prevPid}，但进程尚未完全退出。");
     }
 
     public object OpenDocument(string path, bool readOnly) => OpenDocumentCore(path, readOnly, allowExistingForCam: false);
+
+    static void RequireOpenMode(IModelDoc2 doc, bool readOnly)
+    {
+        if (doc.IsOpenedReadOnly() != readOnly)
+            throw new InvalidOperationException($"文档已按不同模式打开，无法满足 readOnly={readOnly}，保留原文档。");
+    }
 
     object OpenDocumentCore(string path, bool readOnly, bool allowExistingForCam)
     {
@@ -148,8 +133,7 @@ public sealed partial class SwWorker
         var old = App.GetOpenDocumentByName(path) as IModelDoc2;
         if (old != null)
         {
-            Need(readOnly || !old.IsOpenedReadOnly(),
-                $"文档 \"{path}\" 当前已以只读方式打开，无法满足可写打开请求（readOnly=false）。请先关闭只读文档或显式指定 readOnly=true。");
+            RequireOpenMode(old, readOnly);
             return new { reused = true, document = DocInfo(old) };
         }
 
@@ -190,27 +174,22 @@ public sealed partial class SwWorker
                     bool canAutoSwitch = Items(App.GetDocuments()).Length == 0 && ownedDocuments.Count == 0 && sessionOpenedDocuments.Count == 0;
                     if (canAutoSwitch)
                     {
-                        Need(readOnly || !otherDoc.IsOpenedReadOnly(),
-                            $"文档 \"{path}\" 在 SOLIDWORKS 实例（PID={inst.ProcessId}）中已以只读方式打开，无法满足可写打开请求（readOnly=false）。");
+                        RequireOpenMode(otherDoc, readOnly);
                         string revision = inst.Sw!.RevisionNumber();
                         SwCompatibility.Verify(revision);
                         string? warning = RestoreCamIfEmpty();
                         Need(!camPausedForOpen, warning ?? "当前实例需要先恢复 CAM。");
-                        ISldWorks? prevApp = app;
-                        if (launchedBySession)
-                        {
-                            ExitEmptySessionLaunchedInstanceBeforeSwitch(currentPid);
-                            prevApp = null;
-                        }
+                        var cleanup = new List<string>();
+                        if (launchedBySession) ExitEmptySessionLaunchedInstanceBeforeSwitch(currentPid, cleanup);
+                        else PrepareSessionSwitch(cleanup);
                         ResetSessionState();
                         app = inst.Sw;
-                        if (prevApp != null && !Same(prevApp, app)) SafeReleaseCom(prevApp);
                         keptSw = inst.Sw;
                         keptDoc = otherDoc;
                         Volatile.Write(ref connectedRevision, revision);
                         launchedBySession = false;
                         Volatile.Write(ref connectedProcessId, inst.ProcessId);
-                        return new { reused = true, switchedInstance = true, processId = inst.ProcessId, document = DocInfo(otherDoc) };
+                        return new { reused = true, switchedInstance = true, addInWarnings = cleanup, processId = inst.ProcessId, document = DocInfo(otherDoc) };
                     }
                     throw new InvalidOperationException($"文件已在另一个 SOLIDWORKS 实例（PID={inst.ProcessId}）中打开；直接重开会导致只读锁定。请调用 sw_connect(processId={inst.ProcessId}) 切换到该实例协同操作。");
                 }
@@ -233,12 +212,44 @@ public sealed partial class SwWorker
         int errors = 0, warnings = 0;
         return WithCamGuard(() =>
         {
+            var before = Items(App.GetDocuments());
             var opened = App.OpenDoc6(path, kind, 1 | (readOnly ? 2 : 0), "", ref errors, ref warnings);
             var doc = opened as IModelDoc2 ?? throw new InvalidOperationException(
                 $"打开文档 \"{path}\" 失败（errors={errors} [{FormatBitFlags<swFileLoadError_e>(errors)}], warnings={warnings} [{FormatBitFlags<swFileLoadWarning_e>(warnings)}]）。");
+            if (doc.IsOpenedReadOnly() != readOnly)
+            {
+                bool fresh = !before.Any(o => Same(o, doc)) &&
+                    string.Equals(doc.GetPathName(), path, StringComparison.OrdinalIgnoreCase);
+                if (fresh && !doc.GetSaveFlag())
+                {
+                    App.CloseDoc(doc.GetTitle());
+                    Need(!Items(App.GetDocuments()).Any(o => Same(o,doc)),
+                        "文档读写模式不匹配，SOLIDWORKS 未关闭本次新开的文档。");
+                }
+                throw new InvalidOperationException($"文档读写模式不匹配，要求 readOnly={readOnly}。已有或已修改的文档将保留。");
+            }
             sessionOpenedDocuments.Add(Ref(doc));
             return new { document = DocInfo(doc), errors, warnings, camPausedForOpen };
         }, allowExisting: allowExistingForCam);
+    }
+
+    void ForgetDocumentHandles(string document)
+    {
+        // A handle records validity, not exclusive ownership of the underlying RCW.
+        var stale = owners.Where(p => p.Value == document).Select(p => p.Key).ToHashSet();
+        stale.Add(document);
+        foreach (var id in stale)
+        {
+            objects.Remove(id);
+            owners.Remove(id);
+        }
+        foreach (var key in identities.Where(x => stale.Contains(x.Value)).Select(x => x.Key).ToArray()) identities.Remove(key);
+        ForgetFlowDocument(document);
+        plasticsJobs.Remove(document);
+        ForgetCostingDocument(document);
+        ForgetSimulationDocument(document);
+        ownedDocuments.Remove(document);
+        sessionOpenedDocuments.Remove(document);
     }
 
     public object Activate(string document)
@@ -278,27 +289,7 @@ public sealed partial class SwWorker
                 $"SOLIDWORKS 未关闭目标文档 \"{title}\"（可能仍被其他打开文档引用、处于活动编辑状态或存在模态弹窗）。");
         }
         StopEvents(document);
-        var stale = owners.Where(p => p.Value == document).Select(p => p.Key).ToHashSet(); stale.Add(document);
-        var comRefs = new List<object>();
-        foreach (var id in stale)
-        {
-            if (objects.TryGetValue(id, out var obj) && Marshal.IsComObject(obj)) comRefs.Add(obj);
-            objects.Remove(id);
-            owners.Remove(id);
-        }
-        foreach (var key in identities.Where(x => stale.Contains(x.Value)).Select(x => x.Key).ToArray()) identities.Remove(key);
-        ForgetFlowDocument(document);
-        plasticsJobs.Remove(document);
-        ForgetCostingDocument(document);
-        ForgetSimulationDocument(document);
-        ownedDocuments.Remove(document);
-        sessionOpenedDocuments.Remove(document);
-        foreach (var comObj in comRefs.Distinct(ReferenceEqualityComparer.Instance))
-        {
-            try { Marshal.FinalReleaseComObject(comObj); } catch { }
-        }
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
+        ForgetDocumentHandles(document);
         int remainingDocuments = Items(App.GetDocuments()).Length;
         string? camRestoreWarning = remainingDocuments == 0 ? RestoreCamIfEmpty() : null;
         var addInWarnings = new List<string>();
@@ -308,11 +299,7 @@ public sealed partial class SwWorker
         if (releaseProcess && launchedBySession && remainingDocuments == 0 && app != null)
         {
             var swApp = app;
-            if (Interlocked.CompareExchange(ref eventSoundsSuppressed, 0, 1) == 1)
-            {
-                try { swApp.SetUserPreferenceToggle((int)swUserPreferenceToggle_e.swEnableSoundsForSolidWorksEvents, true); }
-                catch { }
-            }
+            RestoreEventSounds(swApp);
             releasedPid = Volatile.Read(ref connectedProcessId);
             try
             {
@@ -320,9 +307,9 @@ public sealed partial class SwWorker
                 if (swApp.GetProcessID() != releasedPid || Items(swApp.GetDocuments()).Length != 0)
                     throw new InvalidOperationException("进程或文档列表已变化，取消退出。");
                 StopEvents();
-                var startup = temporaryAddIns.ToArray();
-                var companions = companionStartup.ToArray();
+                var companions = CaptureStartupBeforeExit(addInWarnings);
                 UnloadTemporaryAddIns(addInWarnings);
+                UnloadResidentBridgeOnExit(addInWarnings);
                 if (swApp.GetProcessID() != releasedPid || Items(swApp.GetDocuments()).Length != 0)
                     throw new InvalidOperationException("卸载后进程或文档列表已变化，取消退出。");
                 swApp.ExitApp();
@@ -331,26 +318,8 @@ public sealed partial class SwWorker
                 Volatile.Write(ref connectedProcessId, 0);
                 ResetSessionState();
                 try { Marshal.FinalReleaseComObject(swApp); } catch (InvalidComObjectException) { }
-                processReleased = proc.WaitForExit(startup.Length > 0 ? 8000 : 3000);
-                foreach (var (id, entry) in startup)
-                {
-                    if (id.StartsWith("native:", StringComparison.Ordinal)) continue;
-                    try
-                    {
-                        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey($@"Software\SolidWorks\AddInsStartup\{id}", true);
-                        if (key?.GetValue("") is int current && current != entry.Startup && current is 0 or 1)
-                        {
-                            if (entry.Startup.HasValue) key.SetValue("", entry.Startup.Value, Microsoft.Win32.RegistryValueKind.DWord);
-                            else key.DeleteValue("", false);
-                        }
-                    }
-                    catch (Exception ex) { addInWarnings.Add($"{id} 未恢复启动选项。{ex.Message}"); }
-                }
-                if (processReleased) foreach (var (id, entry) in companions)
-                {
-                    try { RestoreCompanionStartup(id, entry.Startup, entry.Existed); }
-                    catch (Exception ex) { addInWarnings.Add($"{id} 桥接启动项未恢复。{ex.Message}"); }
-                }
+                processReleased = proc.WaitForExit(OwnedProcessExitTimeoutMs);
+                if (processReleased) RestoreStartupAfterExit(companions, addInWarnings);
                 if (!processReleased) releaseWarning = "退出请求已发送，进程仍运行。未强制终止。";
             }
             catch (Exception ex) { releaseWarning = $"未确认实例退出：{ex.Message}"; }
@@ -1078,6 +1047,8 @@ public sealed partial class SwWorker
             finally { extension.IncludeMassPropertiesOfHiddenBodies = includeHidden; }
         }
         double? nativeVolume = volume; object? volumeRefinement = null, volumeIntegration = null;
+        bool volumeConverged = true;
+        double? maxChangeMm3 = null;
         var axial = precise ? bodies.Select(AxisymmetricVolume).ToArray() : [];
         if (axial.Length > 0 && axial.All(x => x != null) && axial.Any(x => x!.HasCone))
         {
@@ -1094,7 +1065,7 @@ public sealed partial class SwWorker
                 volumeIntegration=new { method="polynomial_brep_boundary",bodies=boundary,
                     note="由实际平面裁剪边界和参数矩形多项式曲面进行有向积分；只适用于系数及完整裁剪边界通过检查的实体，不使用设计预期体积。" };
             }
-            else { var refined = RefinedVolume(bodies); volume = refined.Volume; volumeRefinement = refined.Report; }
+            else { var refined = RefinedVolume(bodies); volume = refined.Volume; volumeRefinement = refined.Report; volumeConverged = refined.Converged; maxChangeMm3 = refined.MaxChangeMm3; }
         }
         object? assembly = null;
         if (d is IAssemblyDoc asm)
@@ -1110,7 +1081,7 @@ public sealed partial class SwWorker
         var combinedBoxMm = bodies.Length == 0 ? null : Enumerable.Range(0, 6)
             .Select(i => i < 3 ? exactBoxesMm.Min(b => b[i]) : exactBoxesMm.Max(b => b[i])).ToArray();
         var acceptance = expectations.HasValue ? VerifyPart(d, document, bodies, volume, combinedBoxMm,
-            rebuild && problems.All(x => x.warning), expectations.Value) : null;
+            rebuild && problems.All(x => x.warning), expectations.Value, volumeConverged, maxChangeMm3) : null;
         return new { rebuild, featureIssues = problems, sketches, sketchStatus, activeConfiguration = ActiveConfig(d),
             documentUnitSystem = DocumentUnit(d), acceptance, combinedBoxMm,
             allSketchesFullyConstrained = sketchStatus == "pass", solidBodies = d is IPartDoc ? (int?)bodies.Length : null,

@@ -11,28 +11,21 @@ $ErrorActionPreference = 'Stop'
 if (-not $AppDir) { $AppDir = Join-Path $env:USERPROFILE '.local\apps\solidworks' }
 if (-not $BinDir) { $BinDir = Join-Path $env:USERPROFILE '.local\bin' }
 
-$AppDir = [IO.Path]::GetFullPath($AppDir)
-$BinDir = [IO.Path]::GetFullPath($BinDir)
+$helper = if ((Split-Path -Leaf $PSCommandPath) -eq 'bundle-uninstall.ps1') {
+    Join-Path $PSScriptRoot 'managed-install.ps1'
+} else { Join-Path $PSScriptRoot 'deployment\managed-install.ps1' }
+. $helper
+$AppDir = Get-SwFullPath $AppDir
+$BinDir = Get-SwFullPath $BinDir
+Assert-SwEntries $AppDir $BinDir
+$owned = Get-SwOwned $AppDir
 $binSwExe = Join-Path $BinDir 'sw.exe'
 $binSwCfg = Join-Path $BinDir 'sw.cfg'
-
-if ((Test-Path -LiteralPath $AppDir) -and
-    (!(Test-Path -LiteralPath (Join-Path $AppDir 'server\SolidworksMcp.dll') -PathType Leaf) -or
-    ((Get-Item -LiteralPath $AppDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint))) {
-    throw "拒绝移除未识别的应用目录：$AppDir"
+if (!$owned.Count) { throw '缺少受管文件清单，拒绝删除未知安装目录。' }
+if ((Test-Path -LiteralPath $binSwExe) -and (Get-SwDigest $binSwExe) -ne $owned['bin/sw.exe']) {
+    throw '安装入口已改变，拒绝执行或删除。'
 }
-if ((Test-Path -LiteralPath $binSwExe) -and (!(Test-Path -LiteralPath $binSwCfg) -or
-    (Get-Content -LiteralPath $binSwCfg -Encoding UTF8) -notcontains "APP_DIR=$AppDir")) {
-    throw "sw.cfg 与目标应用目录不匹配。"
-}
-
-# 1. Stop running daemon cleanly (never touches SLDWORKS.exe)
-if (Test-Path -LiteralPath $binSwExe -PathType Leaf) {
-    try {
-        & $binSwExe daemon stop *> $null
-        Start-Sleep -Milliseconds 300
-    } catch {}
-}
+Stop-SwOwnedDaemon $AppDir
 
 # 2. Remove Agent Skill unless -KeepSkill
 if (-not $KeepSkill -and (Test-Path -LiteralPath $binSwExe -PathType Leaf)) {
@@ -49,35 +42,52 @@ if (-not $KeepSkill -and (Test-Path -LiteralPath $binSwExe -PathType Leaf)) {
     }
 }
 
-# 3. Ensure no process holds AppDir
-$escaped = [Regex]::Escape($AppDir)
-$procs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-    ($_.Name -in @('dotnet.exe', 'SolidworksMcp.exe', 'sw.exe')) -and
-    (($_.CommandLine -and $_.CommandLine -match $escaped) -or ($_.ExecutablePath -and $_.ExecutablePath -match $escaped))
-}
-foreach ($p in $procs) {
-    Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
-}
-if ($procs) { Start-Sleep -Milliseconds 400 }
-
-# 4. Remove sw.exe + sw.cfg from BinDir
-foreach ($f in @($binSwExe, $binSwCfg)) {
-    if (Test-Path -LiteralPath $f -PathType Leaf) {
-        Remove-Item -LiteralPath $f -Force
-        Write-Host "已删除：$f"
-    }
+Stop-SwOwnedDaemon $AppDir
+Assert-SwEntries $AppDir $BinDir
+foreach ($path in @($binSwExe,$binSwCfg)) {
+    if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) }
 }
 
-# 5. Remove AppDir
-if (Test-Path -LiteralPath $AppDir -PathType Container) {
-    $runningInsideApp = ([IO.Path]::GetFullPath($PSScriptRoot)).StartsWith($AppDir.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)
-    if ($runningInsideApp) {
-        Get-ChildItem -LiteralPath $AppDir -Force | Where-Object { $_.Name -notin @('uninstall.ps1', 'uninstall.cmd') } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-        Write-Host "已清理应用目录内容：$AppDir（当前卸载脚本退出后可手动删空目录）"
-    } else {
-        Remove-Item -LiteralPath $AppDir -Recurse -Force
-        Write-Host "已删除应用目录：$AppDir"
+# Only reclaim a stamped registration for this exact binary, never another version or startup preference.
+function Get-SwRegValue([string]$Path, [string]$Name) {
+    if (!(Test-Path -LiteralPath $Path)) { return $null }
+    $props = Get-ItemProperty -LiteralPath $Path -ErrorAction SilentlyContinue
+    if (!$props) { return $null }
+    $prop = $props.PSObject.Properties[$Name]
+    if ($prop) { return $prop.Value }
+    return $null
+}
+
+if (!(Get-Process -Name SLDWORKS -ErrorAction SilentlyContinue) -and $owned['server/SolidworksMcp.BridgeAddin.dll']) {
+    $clsid = '{9F4E2C81-6A73-4D15-B8E4-3C9A1F7D5E26}'
+    $cls = "HKCU:\Software\Classes\CLSID\$clsid"
+    $prog = 'HKCU:\Software\Classes\SolidworksMcp.BridgeAddin.1'
+    $owner = Get-SwRegValue $cls 'SolidworksMcpOwner'
+    $linked = Get-SwRegValue $prog 'SolidworksMcpOwner'
+    $source = Get-SwChild $AppDir 'server/SolidworksMcp.BridgeAddin.dll'
+    $classSource = Get-SwRegValue $cls 'SolidworksMcpSource'
+    $progSource = Get-SwRegValue $prog 'SolidworksMcpSource'
+    $code = Get-SwRegValue "$cls\InprocServer32" 'CodeBase'
+    $digest = $owned['server/SolidworksMcp.BridgeAddin.dll']
+    $sha8 = $digest.Substring(0,8).ToLowerInvariant()
+    $shadow = Join-Path $env:LOCALAPPDATA ("SolidworksMcp\bridge-shadow\$sha8\SolidworksMcp.BridgeAddin.$sha8.dll")
+    $codePath = $null
+    if ($code) {
+        try {
+            $uri = [Uri]$code
+            if ($uri.IsFile) { $codePath = [IO.Path]::GetFullPath($uri.LocalPath) }
+        } catch { $codePath = $null }
+    }
+    if ($owner -match '^[0-9a-f]{32}$' -and $owner -eq $linked -and
+        $source -ieq $classSource -and $source -ieq $progSource -and
+        (Test-Path -LiteralPath $source -PathType Leaf) -and (Get-SwDigest $source) -eq $digest -and
+        $codePath -and $codePath -ieq ([IO.Path]::GetFullPath($shadow)) -and
+        (Test-Path -LiteralPath $shadow -PathType Leaf) -and (Get-SwDigest $shadow) -eq $digest) {
+        Assert-SwLocation $shadow
+        Remove-Item -LiteralPath $prog,$cls -Recurse -Force
+        try { [IO.File]::Delete($shadow); [IO.Directory]::Delete([IO.Path]::GetDirectoryName($shadow),$false) } catch { Write-Warning $_ }
     }
 }
+Remove-SwOwnedFiles $AppDir $owned
 
 Write-Host '卸载完成（未改动你的 SOLIDWORKS 软件与模型文件）。' -ForegroundColor Green

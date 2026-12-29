@@ -4,7 +4,7 @@ description: 使用本机 `sw` CLI（极速薄客户端 + 热命名管道守护�
 metadata:
   compatibility: Windows x64, SOLIDWORKS 2026 and matching sw CLI. Automated setup supports 64-bit Windows PowerShell 5.1 or PowerShell 7.
   author: lyufeng000
-  version: "1.1.1"
+  version: "1.2.0"
 ---
 
 # SOLIDWORKS 建模与工程分析（CLI 工作流）

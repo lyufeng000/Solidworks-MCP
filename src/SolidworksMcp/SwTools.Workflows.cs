@@ -64,7 +64,7 @@ public sealed partial class SwTools
         string? saveFolder = null, string? drawingStandard = null, string? template = null, bool confirm = false,
         CancellationToken ct = default) => Do(w => w.Drawing(document, action, model, viewName, xMm, yMm, scale,
             parentView, label, sectionLineMm, reverse, centerMm, radiusMm, marginsMm, gapMm,
-            saveFolder, drawingStandard, template, confirm), ct,
+            saveFolder, drawingStandard, template, confirm, ct), ct,
             quietEvents: !string.Equals(action?.Trim(), "read", StringComparison.OrdinalIgnoreCase) &&
                 !string.Equals(action?.Trim(), "auto_probe", StringComparison.OrdinalIgnoreCase));
 
@@ -119,7 +119,7 @@ public sealed partial class SwTools
             propertyType, outputPath, includeReferences, includeComponents, includeTables, confirm),
             ct, outsideComQueue: true);
 
-    [McpServerTool(Name = "sw_bridge"), Description("Tier 3 统一常驻轻量进程内桥接器（SolidworksMcp.BridgeAddin.dll，含 Shadow-Copy 热升级隔离）。action=status（默认）查询桥接部署、影子副本、协议版本、能力清单与 trackingCookie（load=false 纯只读不加载，load=true 按需加载并返回实时协议信息）；brep_summary（需零件 document）单次进程内汇总可见实体包围盒、面/边数、表面积与解析曲面类型统计（自动激活并在 finally 恢复）；assembly_transforms（需装配体 document）单次进程内批量读取组件位姿矩阵；undo_begin/undo_finish/undo_step/undo_marker（写操作需 document 与 confirm=true，可选 name、steps=1..20）控制事务撤销与进程内 ISwUndoAPIHandler 回调标记，undo_events（可选 after、limit、clear）读取撤销/重置日志；track_set/track_get/track_remove/track_find（需 document、entity 句柄或 trackingId 与 topoType=body/face/edge/vertex/all）经 RegisterTrackingDefinition 执行跨重建内存态实体追踪（不随文件保存持久化）。")]
+    [McpServerTool(Name = "sw_bridge"), Description("Tier 3 统一常驻轻量进程内桥接器（SolidworksMcp.BridgeAddin.dll，含 Shadow-Copy 热升级隔离）。action=status（默认）查询桥接部署、影子副本、协议版本、能力清单与 trackingCookie（load=false 纯只读不加载，load=true 按需加载并返回实时协议信息）；brep_summary（需零件 document）单次进程内汇总可见实体包围盒、面/边数、表面积与解析曲面类型统计（自动激活并在 finally 恢复）；assembly_transforms（需装配体 document）单次进程内批量读取组件位姿矩阵；undo_begin/undo_finish/undo_step/undo_marker（写操作需 document 与 confirm=true，可选 name、steps=1..20）控制事务撤销与进程内 ISwUndoAPIHandler 回调标记。undo_step 仅确认命令已提交，实际步数需另行核验。undo_events（可选 after、limit、clear）读取撤销/重置日志，clear 只清到本页末序号。track_set/track_get/track_remove/track_find（需 document、entity 句柄或 trackingId 与 topoType=body/face/edge/vertex/all）经 RegisterTrackingDefinition 执行跨重建内存态实体追踪（不随文件保存持久化）。")]
     public Task<CallToolResult> Bridge(string action = "status", string? document = null, bool load = false,
         string? name = null, int steps = 1, string? entity = null, int? trackingId = null,
         string topoType = "all", long after = 0, int limit = 100, bool clear = false, bool confirm = false,

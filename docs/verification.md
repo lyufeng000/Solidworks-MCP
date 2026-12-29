@@ -4,10 +4,10 @@
 
 当前仓库主线已切换至 **SOLIDWORKS 2026（目标主版本 `34`，已对齐审查基线 `34.5.2`）**，共提供 **91 个 MCP 工具**（对应 `scripts/suites.json` 的 14 套常规套件与 `scripts/native-suites.json` 的 14 个原生专项）。SW 2025 已弃用并归档于 `v1.1.1`。
 
-| 阶段 | 状态 | 范围与说明 |
+| 阶段 | 1.2.0 验收凭据 | 范围与说明 |
 |---|---|---|
-| 离线构建与静态门禁 | **已覆盖（离线验证）** | `scripts/build.ps1 -TargetYear 2026`（含 `SolidworksMcp.BridgeAddin.dll` / `InspectionBridge.dll` / `NativeBridge.dll` 三桥接，0 错误 0 警告）、`tests/Offline` 离线单测（`-warnaserror`）、`tests/protocol.py`（91 项工具 Schema 全量一致校验）、`tests/release_pipeline.py`（含 `artifacts/launcher/sw.exe` 启动器哈希与三桥接 DLL 校验）、`scripts/audit-release.py`（含全部 Markdown 相对链接与页内/跨页 `#anchor` 校验）。 |
-| SW 2026 完整实机回归 | **待执行** | 尚未在本轮离线修复阶段执行 `scripts/verify.ps1` 全量实机回归（14 常规套件 + 14 原生专项 + 独立 OCCT STEP 复核 + `tests/cli_e2e.py`）；完成最终部署后在真实 SOLIDWORKS 2026 SP5.2 桌面串行执行并补充正式证据与产物哈希。 |
+| 离线构建与静态检查 | `build-manifest.json` 与构建日志 | 重新构建服务端、三份桥接 DLL 和启动器，执行离线、协议、合成发布验收与静态审计。 |
+| SW 2026 完整实机回归 | `summary.json` 和 `release-audit.json` | 在独占桌面使用新结果目录。两项 CLI 检查使用候选启动器与独立管道。完整入口和判定方式见[准入说明](production-readiness.md)。 |
 
 ---
 
@@ -181,7 +181,7 @@ SW 体积和 STEP 体积容差均为 `1e-4 mm³`；每个极值坐标为 `1e-7 m
 | 既有场景独立 STEP 复核 | occt-precision.json（历史归档 `../artifacts/validation/v1.0.0-r3/occt-precision.json`） |
 | 0.6.0 历史结果 | 历史 summary.json（历史归档 `../artifacts/validation/v0.6.0/summary.json`） |
 
-运行 `scripts/verify.ps1` 并提供新的绝对输出目录及安装了固定精度依赖的 `-PrecisionPython`，然后运行 `scripts/audit-release.py --results <本次目录>`。发布必须同时满足 `fullAcceptancePassed=true` 和审计 `passed=true`。
+当前版本需要同时传入 `-NativeDrawingTemplate` 和 `-PrecisionPython` 才能进行完整验收。按[正式使用准入](production-readiness.md)执行。
 
 ## 事件音效
 

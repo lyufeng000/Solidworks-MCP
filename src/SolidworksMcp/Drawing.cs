@@ -55,7 +55,7 @@ public sealed partial class SwWorker
 
     public object Drawing(string document, string action, string? model, string viewName, double? x, double? y, double scale,
         string? parentView, string? label, double[]? sectionLineMm, bool reverse, double[]? centerMm, double? radiusMm, double[]? marginsMm, double gapMm,
-        string? saveFolder = null, string? drawingStandard = null, string? template = null, bool confirm = false)
+        string? saveFolder = null, string? drawingStandard = null, string? template = null, bool confirm = false, CancellationToken ct = default)
     {
         string normalizedAction = (action ?? "").Trim().ToLowerInvariant();
         if (normalizedAction == "auto_probe")
@@ -84,6 +84,7 @@ public sealed partial class SwWorker
             string? activeConfig = null;
             try { activeConfig = sourceDoc.ConfigurationManager?.ActiveConfiguration?.Name; } catch { }
             var spec = BridgeAddinHost.BuildAutoDrawingSpec(modelPath, activeConfig, saveFolder, drawingStandard, template, confirm);
+            ct.ThrowIfCancellationRequested();
             var enqueueRes = InvokeBridgeJsonRaw("auto_drawing_enqueue", new
             {
                 specJson = spec.SpecJson,
@@ -98,7 +99,7 @@ public sealed partial class SwWorker
                     $"SW 2026 自动出图入队失败（status={eqStatus}）：{eqErr}。建议改用常规 sw_drawing 工作流（view / section / detail / layout / dimensions）。");
             }
 
-            int baselineCount = enqueueRes.TryGetProperty("baselineCount", out var bcProp) && bcProp.TryGetInt32(out int bc) ? bc : 0;
+            long watermark = enqueueRes.GetProperty("watermark").GetInt64();
             var swTimer = System.Diagnostics.Stopwatch.StartNew();
             const int pollTimeoutSeconds = 180;
             System.Text.Json.JsonElement pollRes = default;
@@ -112,12 +113,13 @@ public sealed partial class SwWorker
             // while SWAutoDrawingsAddIn runs its BackgroundWorker and WPF dispatcher.
             while (swTimer.Elapsed.TotalSeconds < pollTimeoutSeconds)
             {
-                Thread.Sleep(500);
+                if (ct.WaitHandle.WaitOne(500))
+                    throw new OperationCanceledException($"已停止等待，后台出图可能仍在运行，请检查 {spec.ExpectedOutputPath}，不要重复提交。", ct);
                 pollRes = InvokeBridgeJsonRaw("auto_drawing_poll", new
                 {
                     inputFilePath = modelPath,
                     expectedOutputPath = spec.ExpectedOutputPath,
-                    baselineCount
+                    watermark
                 });
                 if (pollRes.TryGetProperty("status", out var pSt) && pSt.ValueKind == System.Text.Json.JsonValueKind.String)
                     status = pSt.GetString() ?? status;
@@ -135,7 +137,7 @@ public sealed partial class SwWorker
             if (!terminal)
             {
                 throw new InvalidOperationException(
-                    $"SW 2026 自动出图在 {pollTimeoutSeconds}s 内未到达终态（lastStatus={status}）。建议改用常规 sw_drawing 工作流（view / section / detail / layout / dimensions）。");
+                    $"SW 2026 自动出图在 {pollTimeoutSeconds}s 内未到达终态（lastStatus={status}）。后台任务可能仍在运行，请先检查 {spec.ExpectedOutputPath}。");
             }
             if (!succeeded || !File.Exists(outputPath))
             {

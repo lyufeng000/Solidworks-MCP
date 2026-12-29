@@ -4,11 +4,85 @@ import math
 from real_helpers import Scenario
 
 
+def bridge_and_docmgr(s):
+    t = s.c.tool
+    status = t("sw_docmgr", action="status")
+    s.check("Document Manager 能力与缺许可诊断", status.get("available") is True or
+            (status.get("available") is False and status.get("reason") == "missing_or_invalid_dm_license_key"
+             and status.get("licenseKeyConfigured") is False), status)
+    blank = s.new()
+    bridge = t("sw_bridge", action="status", load=True)
+    s.check("桥接握手与加载版本", bridge["loaded"] and not bridge["staleInProcess"] and
+            bridge["processId"] == s.connection["processId"], bridge)
+    undo = t("sw_bridge", document=blank, action="undo_step", steps=20, confirm=True)
+    s.check("撤销命令与结果分离", undo["commandSubmitted"] and undo["requestedSteps"] == 20 and
+            undo["verified"] is False and not undo.get("undone"), undo)
+    s.close(blank)
+    doc = s.new()
+    t("sw_sketch_begin", document=doc)
+    t("sw_sketch_entities", document=doc, entities=[dict(kind="rectangle", start=[0,0], end=[60,40])])
+    t("sw_extrude", document=doc, sketch=s.full(doc), depthMm=20, name="BridgeFixture")
+
+    def bridge_call(action, **kw):
+        return t("sw_bridge", document=doc, action=action, **kw)
+
+    summary = bridge_call("brep_summary")["summary"]
+    s.check("Box B-rep", (summary["bodyCount"], summary["totalFaces"], summary["totalEdges"]) == (1,6,12)
+            and math.isclose(summary["totalAreaMm2"], 8800, abs_tol=1e-5), summary)
+    face = s.faces(doc)[0]["handle"]
+    tag = 319
+    bridge_call("track_set", entity=face, trackingId=tag)
+    s.check("跟踪编号读回", tag in bridge_call("track_get", entity=face)["trackingIds"])
+    s.check("跟踪查找", bridge_call("track_find", trackingId=tag, topoType="face")["count"] == 1)
+    s.check("跟踪移除", bridge_call("track_remove", entity=face)["removed"])
+    marker = bridge_call("undo_marker", name="BridgeFixture", confirm=True)["marker"]
+    s.check("撤销标记与分页", marker["markerId"] > 0 and
+            isinstance(bridge_call("undo_events", limit=1, clear=True)["data"]["events"], list))
+    probe = t("sw_drawing", document="session", action="auto_probe")
+    s.check("自动出图插件探测", isinstance(probe["probe"].get("addInRegistered"), bool), probe)
+    path = str(s.output.resolve() / "BridgeFixture.SLDPRT")
+    t("sw_document_save", document=doc, path=path)
+    t("sw_document_open", path=path, readOnly=True, expect_error=True)
+    s.check("拒绝复用可写文档为只读", any(x["document"] == doc for x in t("sw_documents")))
+    s.close(doc)
+    reopened = t("sw_document_open", path=path, readOnly=True)["document"]
+    ro_handle = reopened["document"]
+    s.owned.append(ro_handle)
+    same = t("sw_document_open", path=path, readOnly=True)
+    s.check("只读复用返回原句柄", same.get("reused") and same["document"]["document"] == ro_handle)
+    t("sw_document_open", path=path, readOnly=False, expect_error=True)
+    s.check("拒绝复用只读文档为可写", any(x["document"] == ro_handle and x["readOnly"] for x in t("sw_documents")))
+    s.close(ro_handle)
+    if status["available"]:
+        prop = "BridgeAcceptance"
+        t("sw_docmgr", action="set_property", path=path, propertyName=prop, propertyValue="checked", confirm=True)
+        read = t("sw_docmgr", action="read", path=path)
+        s.check("Document Manager 读写", read["available"] and any(
+            item["name"] == prop and item["value"] == "checked" for item in read["customProperties"]))
+        t("sw_docmgr", action="delete_property", path=path, propertyName=prop, confirm=True)
+        s.check("Document Manager 删除", all(item["name"] != prop for item in
+            t("sw_docmgr", action="read", path=path)["customProperties"]))
+    import stat
+    from pathlib import Path
+    fixture = Path(path)
+    fixture.chmod(stat.S_IREAD)
+    try:
+        t("sw_document_open", path=path, readOnly=False, expect_error=True)
+        s.check("文件只读降级后无遗留文档", all(x.get("path") != path for x in t("sw_documents")))
+    finally:
+        fixture.chmod(stat.S_IWRITE | stat.S_IREAD)
+
+
 def main():
     p=argparse.ArgumentParser(); p.add_argument('--dll',required=True); p.add_argument('--output',required=True)
     args=p.parse_args()
     with Scenario(args.dll,args.output) as s:
         c=s.c
+        app = s.connection["application"]["ref"]
+        for method in ("LoadAddIn", "CopyDocument", "SendMsgToUser", "RecordLineCSharp"):
+            denied = c.tool("sw_api_invoke", handle=app, interfaceName="ISldWorks", member=method,
+                            operation="call", arguments={}, expectedDocument="session", expect_error=True)
+            s.check("低层调用受限 " + method, "请使用专用工具" in denied["error"])
         a=s.new(); b=s.new()
         s.check('sw_documents 列出新文档', {a,b}<={d['document'] for d in c.tool('sw_documents')})
         s.active(a)
@@ -47,6 +121,7 @@ def main():
         # 257 条不同位置的线迫使真实 COM SAFEARRAY 走分页返回路径。
         segments=c.tool('sw_sketch_entities',document=b,inferRelations=False,entities=[{'kind':'line','start':[i*2,0],'end':[i*2+0.7,1.1]} for i in range(257)])
         expected={x['objects']['ref'] for x in segments['entities']}
+        s.check('批量线段引用保留草图接口',len(expected)==257 and all('ISketchSegment' in x['objects']['interfaces'] for x in segments['entities']))
         array=s.api(sk,'ISketch','GetSketchSegments',b)
         s.check('真实 COM 数组超过单页上限',array['truncated'] and array['count']==257 and len(array['items'])==200)
         collected=[]
@@ -61,6 +136,7 @@ def main():
         s.close(b)
         c.tool('sw_array_read',handle=array['array'],expect_error=True)
         c.tool('sw_document_activate',document=b,expect_error=True)
+        bridge_and_docmgr(s)
 
 
 if __name__=='__main__': main()

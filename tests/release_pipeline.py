@@ -33,6 +33,25 @@ def test_countdown(root):
         altered[1]["response"]["data"].update(changed)
         assert not detect(events, altered)
     assert not detect(events, [dict(calls[0], isError=True), calls[1]])
+    # Real SW 2026 Flow startup: t=3s disables main window with untitled placeholder (blockedOwner=False)
+    # before the same HWND flips to blockedOwner=True with ["标题","描述","Button1"] under the countdown.
+    pre_shell = dict(title="", windowClass="#32770", text=[], enabled=False, handle="0x5E0FE0", dialog=True, blockedOwner=False)
+    active_shell = dict(pre_shell, blockedOwner=True, text=["标题", "描述", "Button1"])
+    sw26_events = [dict(requestId=5, waitingFor="sw_flow_project",
+                        status=dict(base, blockingDialogCount=0, dialogCount=1, nonBlockingDialogCount=1, windows=[main, pre_shell]))]
+    for n in [7, 4, 1]:
+        dlg = dict(title=f"Flow Simulation 2026 （{n} 秒后自动离开）", windowClass="#32770", text=["确定"], enabled=True,
+                   handle="0x6A149E", dialog=True, blockedOwner=True)
+        sw26_events.append(dict(requestId=5, waitingFor="sw_flow_project",
+                                status=dict(base, blockingDialogCount=2, dialogCount=2, windows=[dlg, active_shell, main])))
+    assert detect(sw26_events, calls) == {0, 1, 2, 3}
+    for change in [dict(handle="0x9999"), dict(text=["未知提示"]), dict(enabled=True), dict(title="警告")]:
+        bad = copy.deepcopy(sw26_events)
+        bad[0]["status"]["windows"][1].update(change)
+        assert not detect(bad, calls)
+    bad_mid = copy.deepcopy(sw26_events)
+    bad_mid[1]["status"]["windows"][1]["blockedOwner"] = False
+    assert not detect(bad_mid, calls)
     print("PASS Flow countdown requires matching recovery and rejects unknown dialogs")
 
 
@@ -43,25 +62,25 @@ def test_plastics_dialogs(root):
     main = dict(title="SOLIDWORKS Design Premium 2026 - [Sample.SLDPRT *]",windowClass="Afx:3",handle="0x42",enabled=False)
     status = dict(processId=8, connected=True, processAlive=True, isHung=False, textTruncated=False,
                   comOperationRunning=True, blockingDialogCount=0, dialogCount=0, potentiallyBlocked=True, windows=[main])
-    actions = ["new","simulation","polymer","gate","cooling","water","mold","steel","inlet","verified"]
+    actions = ["new","simulation-start","simulation","polymer","gate","cooling","water","mold","steel","inlet","verified"]
     transitions = [dict(step=s,elapsedMs=1200*i) for i,s in enumerate(actions)]
     dialogs = [dict(step=s,title=t,handle=h,verified=True) for s,t,h in
                [("polymer","聚合物","0x72"),("water","冷却剂","0x82"),("steel","模具","0x92")]]
     data = dict(action="prepare",document="d",stages="cfpw",processId=8,frame="0x42",transitions=transitions,dialogs=dialogs)
-    calls = [dict(tool="sw_plastics_study",requestId=9,elapsedMs=11000,isError=False,
+    calls = [dict(tool="sw_plastics_study",requestId=9,elapsedMs=13000,isError=False,
                   arguments=dict(document="d",action="prepare",gate="g",channel="ch",confirm=True),response=dict(ok=True,data=data)),
              dict(tool="sw_session_status",isError=False,response=dict(ok=True,data=dict(status,
                   potentiallyBlocked=False,windows=[dict(main,enabled=True)])))]
     dialog = dict(windowClass="#32770",title="冷却剂",handle="0x82",blockedOwner=True,dialog=True)
-    events = [dict(requestId=9, waitingFor="sw_plastics_study",status=dict(status,operationElapsedMs=3000)),
-              dict(requestId=9, waitingFor="sw_plastics_study",status=dict(status,operationElapsedMs=6050,
+    events = [dict(requestId=9, waitingFor="sw_plastics_study",status=dict(status,operationElapsedMs=4200)),
+              dict(requestId=9, waitingFor="sw_plastics_study",status=dict(status,operationElapsedMs=7250,
                    windows=[main,dialog],blockingDialogCount=1,dialogCount=1))]
     assert detect(events,calls)=={0,1}
     for change in [dict(title="警告"),dict(handle="0xc1"),dict(blockedOwner=False)]:
         changed=copy.deepcopy(events)
         changed[1]["status"]["windows"][1].update(change)
         assert not detect(changed,calls)
-    for change in [dict(operationElapsedMs=4200),dict(textTruncated=True),dict(isHung=True),dict(processId=7)]:
+    for change in [dict(operationElapsedMs=5400),dict(textTruncated=True),dict(isHung=True),dict(processId=7)]:
         changed=copy.deepcopy(events)
         changed[0]["status"].update(change)
         assert not detect(changed,calls)
@@ -95,14 +114,70 @@ def main():
             if cp.returncode != expected:
                 raise AssertionError(cp.stderr)
 
+        target = json.loads((binary.parent / 'sw-target.json').read_text(encoding='utf-8-sig'))
+        native = json.loads((root / 'scripts/native-suites.json').read_text(encoding='utf8'))
+        required = json.loads((root / 'scripts/required-observations.json').read_text(encoding='utf8'))
         save("tool-schema.json", schema)
-        for idx, suite in enumerate(suites):
-            calls = [{"tool":t["name"], "isError":False} for t in schema["tools"][idx::len(suites)]]
-            save(f"{suite}/result.json", dict(binarySha256=sha, calls=calls, success=True, checks=[dict(passed=True)]))
-        cases = lambda n: [dict(passed=True)] * n
+        closed = dict(closed=True, processReleased=True, remainingDocuments=0, releasedProcessId=123)
+        control = dict(processId=123, binarySha256=sha, success=True, owned=True, released=True,
+                       exitObserved=True, closeResult=closed)
+        save('controller.json', control)
+        sys.path.insert(0, str(root / 'scripts'))
+        from verification_evidence import SAFETY_CHECKS, WALL_SKIP, WALL_FALLBACK, E2E_STEPS
+        for cli in ('cli-safety', 'cli-e2e'):
+            log = base / cli / 'run.log'
+            log.parent.mkdir()
+            if cli == 'cli-safety':
+                checks = [dict(name=name, passed=True) for name in SAFETY_CHECKS]
+                checks.insert(2, dict(name=WALL_FALLBACK, passed=True))
+                lines = ['SESSION 123', 'SESSION 123', WALL_SKIP] + ['PASS ' + item['name'] for item in checks]
+            else:
+                checks = [dict(name=step + ' synthetic', passed=True, details=dict(processId=123)) for step in E2E_STEPS]
+                lines = [json.dumps(item) for item in checks] + [f'ALL CHECKS PASSED: {len(checks)}/{len(checks)}']
+            log.write_text('\n'.join(lines), encoding='utf8')
+            save(cli + '/result.json', dict(processId=123, success=True, exitCode=0,
+                 logSha256=hashlib.sha256(log.read_bytes()).hexdigest(), checks=checks,
+                 **{k:target[k] for k in ('binarySha256', 'launcherSha256', 'appHostSha256')}))
+
+        def call(tool, action=None, **data):
+            return dict(tool=tool, requestId=1, isError=False, arguments=dict(action=action),
+                        response=dict(ok=True, data=data))
+
+        for suite in suites + ['native-' + n for n in native]:
+            row = dict(binarySha256=sha, success=True, checks=[dict(passed=True) for _ in range(14)])
+            calls = [call('sw_capabilities')]
+            if suite != 'protocol':
+                calls.append(call('sw_connect', processId=123))
+                save(suite + '/session-monitor.json', [dict(phase='connected', waitingFor='sw_connect', requestId=1,
+                     status=dict(connected=True, processAlive=True, processId=123))])
+            if suite == 'remaining':
+                calls += [call(t['name']) for t in schema['tools'] if t['name'] not in ('sw_connect', 'sw_docmgr', 'sw_bridge')]
+                calls.append(call('sw_docmgr', 'status', available=False, licenseKeyConfigured=False,
+                                  reason='missing_or_invalid_dm_license_key'))
+                calls.extend(call('sw_bridge', action) for action in ('status', 'brep_summary', 'track_set', 'track_get',
+                             'track_find', 'track_remove', 'undo_marker', 'undo_events', 'undo_step'))
+                calls.append(call('sw_drawing', 'auto_probe'))
+            if suite.startswith('native-'):
+                row.update(case=suite[7:], actual=dict(synthetic=True), bridgeSha256=target['inspectionBridgeSha256'],
+                           nativeBridgeSha256=target['nativeBridgeSha256'])
+            for key, names in required.get(suite, {}).items():
+                row[key] = [dict(name=name, actual=0, expected=0, tolerance=0.001, passed=True) for name in names]
+            save(suite + '/result.json', dict(row, calls=calls))
+
+        def step(folder, index):
+            path = base / folder / f'{index}.step'
+            path.write_text('synthetic', encoding='utf8')
+            return dict(file=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest(), passed=True,
+                        geometryChecksPassed=True, strictVolumePassed=True, exactBoxPassed=True, designBoundary=dict(passed=True))
+
         save("occt-precision.json", dict(strictVolumePassed=True, geometryChecksPassed=True,
-             advancedCases=cases(5), guidedCases=cases(7), analyticVariants=cases(9)))
-        save("occt-freeform.json", dict(passed=True, cases=cases(14)))
+             independentReference=dict(passed=True), cases=[step('mechanical', i) for i in range(2)],
+             parameterVariants=[dict(native=step('precision', i), precise=step('precision', i+4)) for i in range(4)],
+             advancedCases=[step('advanced', i) for i in range(5)],
+             guidedCases=[dict(strictVolumePassed=True, geometryChecksPassed=True, raw=step('guided', i),
+                               precise=step('guided', i+7)) for i in range(7)],
+             analyticVariants=[step('analytic', i) for i in range(9)]))
+        save("occt-freeform.json", dict(passed=True, cases=[step('freeform', i) for i in range(14)]))
         run("collect-verification.py", 0, "--output", str(base/"summary.json"))
         run("audit-release.py", 0)
         report = json.loads((base/"summary.json").read_text(encoding="utf8"))
@@ -134,38 +209,60 @@ def main():
             report[key][0] = original
             print("PASS duplicate rejected",key)
         save("summary.json",report)
-        # The native suites form one set on SW 2026. All three bridge DLLs must exist; partial or mismatched evidence cannot pass.
-        bridge = binary.with_name("SolidworksMcp.InspectionBridge.dll")
-        scan_bridge = binary.with_name("SolidworksMcp.NativeBridge.dll")
-        unified_bridge = binary.with_name("SolidworksMcp.BridgeAddin.dll")
-        assert bridge.is_file(), f"Missing required bridge DLL: {bridge}"
-        assert scan_bridge.is_file(), f"Missing required bridge DLL: {scan_bridge}"
-        assert unified_bridge.is_file(), f"Missing required bridge DLL: {unified_bridge}"
-        native = json.loads((root / "scripts/native-suites.json").read_text(encoding="utf8"))
-        actual = hashlib.sha256(bridge.read_bytes()).hexdigest()
-        scan_sha = hashlib.sha256(scan_bridge.read_bytes()).hexdigest()
-        for index, case in enumerate(native):
-            row = dict(case=case, actual={"synthetic": True}, binarySha256=sha, bridgeSha256=actual, nativeBridgeSha256=scan_sha,
-                       calls=[], success=True, checks=[dict(passed=True)])
-            save(f"native-{case}/result.json", row)
-            if index == 0:
-                run("collect-verification.py", 1, "--output", str(base/"incomplete.json"))
-                print("PASS incomplete native evidence rejected")
-        run("collect-verification.py", 0, "--output", str(base/"summary.json"))
-        run("audit-release.py", 0)
-        extended = json.loads((base/"summary.json").read_text(encoding="utf8"))
-        assert len(extended["suites"]) == len(native) + len(suites)
-        print("PASS extended native suite collection")
-        save("summary.json", dict(extended, nativeBridgeSha256="0"*64))
-        run("audit-release.py", 1)
-        print("PASS mismatched ScanTo3D component rejected")
-        save("summary.json", dict(extended, inspectionBridgeSha256="0"*64))
-        run("audit-release.py", 1)
-        save("summary.json", extended)
-        print("PASS mismatched Inspection component rejected")
-        save(suites[0]+"/result.json",{})
-        run("audit-release.py",1)
-        print("PASS modified artifact rejected")
+        def read(name):
+            return json.loads((base / name).read_text(encoding="utf8"))
+
+        def reject(changes, expected=1):
+            original = {name: (base / name).read_bytes() for name in changes}
+            try:
+                for name, value in changes.items():
+                    if value is None:
+                        (base / name).unlink()
+                    else:
+                        save(name, value)
+                # First reject a stale "passed" report, then reject a freshly generated failure.
+                run("audit-release.py", 1)
+                run("collect-verification.py", expected, "--output", str(base/"summary.json"))
+                bad = read('summary.json')
+                assert bad['fullAcceptancePassed'] is False
+                run("audit-release.py", 1)
+                save('summary.json', dict(bad, basicPassed=True, fullAcceptancePassed=True, failures=[]))
+                run("audit-release.py", 1)
+            finally:
+                for name, data in original.items():
+                    (base / name).write_bytes(data)
+                save("summary.json", report)
+
+        smoke = read('smoke/result.json')
+        reject({'smoke/result.json': dict(smoke, checks=smoke['checks'][:13] + [dict(passed=False)], functionalSuccess=True)})
+        reject({'smoke/result.json': dict(smoke, success=False, functionalSuccess=True)})
+        reject({'smoke/result.json': dict(smoke, checks=[])})
+        reject({'native-' + case + '/result.json': None for case in native}, 2)
+        reject({'native-flow/result.json': None}, 2)
+        reject({'guided/result.json': dict(read('guided/result.json'), precisionObservations=[])})
+        reject({'freeform/result.json': dict(read('freeform/result.json'), geometryObservations=[])})
+        reject({'mechanical/session-monitor.json': []})
+        reject({'controller.json': dict(control, exitObserved=False)})
+        reject({'controller.json': dict(control, closeResult=dict(closed, releasedProcessId=456))})
+        reject({'cli-e2e/result.json': None})
+        for stage in ('cli-e2e', 'cli-safety'):
+            original = read(stage + '/result.json')
+            reject({stage + '/result.json': dict(original, checks=original['checks'][:-1])})
+        reject({'occt-freeform.json': None})
+        reject({'guided/0.step': None})
+        remaining = read('remaining/result.json')
+        for omitted, rc in [(('sw_docmgr','sw_bridge'), 1), (('sw_extrude','sw_validate'), 2)]:
+            calls = [c for c in remaining['calls'] if c['tool'] not in omitted]
+            reject({'remaining/result.json': dict(remaining, calls=calls)}, rc)
+        for name, key in [('native-inspection', 'bridgeSha256'), ('native-scanto3d', 'nativeBridgeSha256')]:
+            path = name + '/result.json'
+            reject({path: {**read(path), key: '0' * 64}})
+        run('collect-verification.py', 0, '--output', str(base/'summary.json'), '--basic')
+        assert read('summary.json')['fullAcceptancePassed'] is False
+        run('audit-release.py', 1)
+        save('summary.json', report)
+        run('audit-release.py', 0)
+        print('PASS missing, inconsistent, failed, stale and forged evidence rejected')
 
     # Standalone repo audit mode + broken #anchor rejection test
     cp_repo = subprocess.run([sys.executable, str(root / "scripts" / "audit-release.py")],

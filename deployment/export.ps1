@@ -31,6 +31,9 @@ $toolNames=@((Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'docs\tool-s
 if (!$ExpectedToolCount) { $ExpectedToolCount=$toolNames.Count }
 if ($ExpectedToolCount -ne $toolNames.Count) { throw '工具清单与预期数量不匹配。' }
 $buildTarget=Get-Content -Raw -LiteralPath (Join-Path $ServerDirectory 'sw-target.json') | ConvertFrom-Json
+. (Join-Path $PSScriptRoot 'managed-install.ps1')
+$launcherExe=Join-Path $projectRoot 'artifacts\launcher\sw.exe'
+Assert-SwCandidateHashes $ServerDirectory $launcherExe
 $stage1ManifestPath=Join-Path $PSScriptRoot 'stage1-manifest.json'
 $stage1SummarySha256=$null
 if (Test-Path -LiteralPath $stage1ManifestPath -PathType Leaf) {
@@ -56,24 +59,17 @@ if ($Mode -eq 'private-runtime') {
     $runtimeVersion=$versions[0].Name
 }
 $assets=Get-Content -LiteralPath (Join-Path $projectRoot 'src\SolidworksMcp\obj\project.assets.json') -Raw | ConvertFrom-Json -AsHashtable
-$cache=($assets.packageFolders.Keys | Select-Object -First 1)
-if (-not (Test-Path -LiteralPath $cache)) { throw '分发机缺少构建时的 NuGet 缓存，无法收集依赖来源与声明。' }
+$caches = @($assets.packageFolders.Keys | Where-Object { Test-Path -LiteralPath $_ -PathType Container })
+if (!$caches.Count) { throw '找不到任何构建缓存。' }
 [void][IO.Directory]::CreateDirectory($output)
 foreach ($name in @('server','bin','skills','deployment','docs','licenses')) { [void][IO.Directory]::CreateDirectory((Join-Path $output $name)) }
 Get-ChildItem -LiteralPath $ServerDirectory -File |
     Where-Object { $_.Extension -in '.dll','.json' -and $_.Name -notlike 'SolidWorks.Interop.*' } |
     Copy-Item -Destination (Join-Path $output 'server')
 
-# Compile/reuse static native sw.exe launcher and include skills/solidworks + PS5.1/7 installers
-$launcherScript=Join-Path $projectRoot 'scripts\build-launcher.ps1'
-$launcherExe=Join-Path $projectRoot 'artifacts\launcher\sw.exe'
-if (Test-Path -LiteralPath $launcherScript -PathType Leaf) {
-    $null = & $launcherScript -OutputPath $launcherExe
-    if (((Test-Path variable:LASTEXITCODE) -and $LASTEXITCODE -ne 0) -or -not (Test-Path -LiteralPath $launcherExe -PathType Leaf)) {
-        throw "构建原生 sw.exe 启动器失败：$launcherExe"
-    }
-    Copy-Item -LiteralPath $launcherExe -Destination (Join-Path $output 'bin\sw.exe') -Force
-}
+# Export the same launcher that was recorded during the original build.
+Copy-Item -LiteralPath $launcherExe -Destination (Join-Path $output 'bin\sw.exe')
+Assert-SwCandidateHashes (Join-Path $output 'server') (Join-Path $output 'bin\sw.exe')
 $sourceSkillDir=Join-Path $projectRoot 'skills\solidworks'
 if (Test-Path -LiteralPath (Join-Path $sourceSkillDir 'SKILL.md') -PathType Leaf) {
     $destSkillDir=Join-Path $output 'skills\solidworks'
@@ -91,7 +87,7 @@ foreach ($pair in @(
         Copy-Item -LiteralPath $tplPath -Destination (Join-Path $output $pair[1]) -Force
     }
 }
-foreach ($name in @('common.ps1','configure.ps1','doctor.ps1','probe.ps1','stage1-manifest.json')) {
+foreach ($name in @('common.ps1','managed-install.ps1','configure.ps1','doctor.ps1','probe.ps1','stage1-manifest.json')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $output 'deployment')
 }
 Copy-Item -LiteralPath (Join-Path $projectRoot 'AGENT_DEPLOYMENT.md') -Destination $output
@@ -102,7 +98,8 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'licenses\Apache-2.0.txt'),(Join
 $packages=[Collections.Generic.List[object]]::new()
 foreach ($entry in $assets.libraries.GetEnumerator()) {
     if ($entry.Value.type -ne 'package') { continue }
-    $packageDir=Join-Path $cache $entry.Value.path
+    $packageDir = $caches | ForEach-Object { Join-Path $_ $entry.Value.path } | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -First 1
+    if (!$packageDir) { throw "找不到依赖包 $($entry.Value.path)" }
     $nuspec=Get-ChildItem -LiteralPath $packageDir -Filter '*.nuspec' | Select-Object -First 1
     [xml]$xml=Get-Content -LiteralPath $nuspec.FullName -Raw
     $meta=$xml.package.metadata
