@@ -39,4 +39,4 @@ if ($LASTEXITCODE -ne 0) { throw "验收未通过，请保留 $newDirectory" }
 - 无 Document Manager 许可时只能验证缺许可诊断。`pluginCoverage.documentManager=not_tested_missing_license` 表示离线读写未测。
 - 完整模式要求 `fullAcceptancePassed=true` 和带结果审计 `passed=true`。发布还要确认版本、干净提交、分发文件与实际验收产物匹配。修改输入或重新生成二进制后，重新构建和验收。
 
-MCP 执行期间的事件音效使用临时作用域，正常退出后恢复原偏好；已知重建询问通过明确激活参数消除，其他窗口由独立状态工具查询。参见 [声音](event-sounds.md) 和 [弹窗](session-monitoring.md)。验收期间如需在套件间安全停止，可在本次结果目录创建 `stop-requested` 文件；当前套件完成并清理后，下一场景拒绝开始，此轮不能计为完整通过。
+MCP 执行期间的事件音效使用临时作用域，正常退出后恢复原偏好；已知重建询问通过明确激活参数消除，其他窗口由独立状态工具查询。参见 [声音](event-sounds.md) 和 [弹窗](session-monitoring.md)。如需与其他桌面工作错开，在完整命令中加 `-PauseBeforeInteractive`。脚本先运行无需鼠标的原生专项。看到等待提示后，留出前台窗口和鼠标，按提示在结果目录创建 `ready-plastics` 或 `ready-tolerance` 空文件。两个专项仍需全部通过。验收期间如需在套件间安全停止，可在本次结果目录创建 `stop-requested` 文件；当前套件完成并清理后，下一场景拒绝开始，此轮不能计为完整通过。

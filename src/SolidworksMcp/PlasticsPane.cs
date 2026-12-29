@@ -68,7 +68,9 @@ public sealed partial class SwWorker
             {
                 // SW replaces both halves of its split pane while the new study is opening.
                 var matches = ChildControls(frame,pid).Where(h => IsStudyTree(h) &&
-                    ControlMessage(h,0x1110)>0 && ControlMessage(h,0x1105)>=5).ToArray();
+                    // The solver enables result commands before the UI has finished laying out
+                    // the result tree. Allow a slow *read* to finish without resending it.
+                    ControlMessage(h,0x1110,timeout:10000)>0 && ControlMessage(h,0x1105,timeout:10000)>=5).ToArray();
                 if (matches.Length!=1 || !IsStudyTree(matches[0])) return 0;
                 var nodes = ReadTree(matches[0],pid);
                 if (!IsStudyTree(matches[0]) || !nodes.Any(n=>Named(n.Name,"注塑单元","Injection Units")) ||
@@ -407,7 +409,7 @@ public sealed partial class SwWorker
             AwaitControl(()=>files.HasMesh && files.IsBound && files.Mesh()!=null ? frame : 0,"绑定模型的三维网格",45000);
         }
 
-        internal void Finish(string stages)
+        internal string[] Finish(string stages)
         {
             Active();
             if (!string.IsNullOrEmpty(model.Extension.GetActivePropertyManagerPage()))
@@ -420,7 +422,7 @@ public sealed partial class SwWorker
                 'c'=>("ResCool","冷却结果"), 'f'=>("ResFlow","充填结果"), 'p'=>("ResPack","保压结果"),
                 'w'=>("ResWarp","扭曲结果"), _=>throw new ArgumentException() }).ToArray();
             AwaitControl(()=>commands.All(command=>Enabled(command.Item1)) ? frame : 0,"已启用的原生结果命令",20000);
-            VerifyNodes(commands.Select(command=>command.Item2).ToArray());
+            return VerifyNodes(commands.Select(command=>command.Item2).ToArray());
         }
     }
 }

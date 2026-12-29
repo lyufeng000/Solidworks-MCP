@@ -111,9 +111,8 @@ public sealed partial class SwWorker
         {
             var info=files.Results(state.Stages,state.Submitted);
             Need(info.VerifiedThisRun, "尚无本次全部阶段的完整求解结果。");
-            pane.Finish(state.Stages);
-            return new { action, document, stages=state.Stages, results=info, nativeResults=true,
-                labels=PlasticsPane.Labels(pane.Tree().Roots) };
+            var labels = pane.Finish(state.Stages);
+            return new { action, document, stages=state.Stages, results=info, nativeResults=true, labels };
         }
         Need(action is "mesh" or "run","支持 load/read/prepare/mesh/run/results/finish。");
         Need(!files.HasResults && state.Submitted==null, "存在旧输出或已提交求解，不重复执行。");

@@ -853,6 +853,8 @@ def plastics(c,folder,owned):
     assert all(math.isfinite(x) and x>0 for x in result["metrics"].values()), result["metrics"]
     closed=study("finish",confirm=True)
     assert closed["nativeResults"]
+    for result_name in ("冷却结果", "充填结果", "保压结果", "扭曲结果"):
+        assert any(result_name in text for text in closed["labels"]), closed["labels"]
     study("run",inputSha256=digest,confirm=True,expect_error=True)
     c.tool("sw_document_save",document=doc,path="",overwrite=True)
     return dict(prepared=prepared,grid=grid,sent=sent,finished=closed)
