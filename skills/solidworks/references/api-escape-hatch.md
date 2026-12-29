@@ -20,7 +20,9 @@
 
 ## 2. 底层 COM API 三步调用法（严禁盲猜）
 
-始终遵循 **`api-search` → `api-describe` → `api-invoke`** 顺序，先查本机真实签名与枚举，再发起调用。
+先用 `api-search` 和 `api-describe` 只读查阅 Interop 签名及枚举。`sw select api-invoke`（`sw_api_invoke`）仅支持受限的 COM 方法和属性。检索到成员不代表允许调用。
+
+禁止模拟鼠标或键盘、操纵界面控件、使用 `JournalManager` 或运行宏。收到 `API_MEMBER_BLOCKED` 时停止调用该成员。专用工具返回 `FEATURE_NOT_IMPLEMENTED` 时，查看 `sw doc capabilities` 的 `data.actionSupport`，报告未实现的动作。不得通过底层调用或人工代操作补齐。
 
 ```powershell
 # 第 1 步：检索接口或成员
@@ -50,12 +52,12 @@ sw select api-invoke --json '{
 ```
 
 ### 底层调用硬规则与单位换算陷阱
-1. **按成员核实单位**。`sw select api-invoke` 直通 COM，常规几何 API 通常用 m、rad、kg、m³，逐成员对照签名和接口说明。枚举、无量纲比例、文档显示单位及插件专用字段分别处理。不要把高层参数或文档单位直接套入底层接口。
+1. **按成员核实单位**。常规几何 API 通常用 m、rad、kg、m³，逐成员对照签名和接口说明。枚举、无量纲比例、文档显示单位及插件专用字段分别处理。不要把高层参数或文档单位直接套入底层接口。
 2. **特殊值语法**：
    - 对象句柄参数：`{"$ref": "<handle>"}`
    - 强类型 COM 数组：`{"$array": "Double", "items": [0.0, 0.0, 0.05]}`（数组元素类型须与接口匹配，如 `Dispatch`、`Double`、`Int32`）
    - 枚举值：`{"$enum": "swEndConditions_e.swEndCondBlind"}`（先用 `api-describe` 核实枚举全名）
-3. **`expectedDocument` 必填保护**：凡 `operation=call` 或 `set` 写操作必须传明确的 `expectedDocument`；无文档的应用级对象传 `"session"`，禁止伪造文档句柄。
+3. **核对目标文档**。`operation=call` 和 `operation=set` 均须传 `expectedDocument`，即使方法只读取数据。文档对象使用所属文档句柄，无文档的应用级对象使用 `"session"`。
 4. **返回值判读**：`ok: true` 只表示 COM 调用成功返回，必须进一步检查 `value`、布尔返回值以及 `outParameters`（如 `outParameters.Status`）。
 5. **首选项写入后必须还原**：通过原生 API 修改 SW 全局首选项（如 STEP AP 版本、STL 分辨率等）前先读取原值，操作结束后**必须恢复原值**，避免污染用户长期环境。
 

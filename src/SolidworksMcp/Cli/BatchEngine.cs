@@ -78,7 +78,7 @@ internal static partial class BatchEngine
         return null;
     }
 
-    static List<Step> Preflight(JsonArray steps)
+    static List<Step> ValidateSteps(JsonArray steps)
     {
         var plan = new List<Step>(steps.Count);
         var available = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -187,16 +187,31 @@ internal static partial class BatchEngine
         return true;
     }
 
-    public static async Task<(bool Ok, JsonObject Payload)> ExecuteAsync(
-        JsonNode batchInput,
-        string? cwd,
-        StepInvoker invoker,
-        CancellationToken ct,
-        BatchUndoHooks? undoHooks = null)
+    // Run locally before opening a pipe. The daemon also validates every request independently.
+    internal static (int ExitCode, JsonObject Payload)? CheckBeforeSend(JsonNode batchInput)
+    {
+        try
+        {
+            var rejection = Preflight(batchInput, out _, out _, out _);
+            return rejection == null ? null : (CliExitCodes.ExecutionError, rejection);
+        }
+        catch (CliArgumentException ex)
+        {
+            var payload = new JsonObject
+            {
+                ["ok"] = false, ["error"] = ex.Message, ["exitCode"] = CliExitCodes.ArgumentError,
+                ["phase"] = "preflight", ["completed"] = 0, ["results"] = new JsonArray()
+            };
+            if (!string.IsNullOrEmpty(ex.Hint)) payload["hint"] = ex.Hint;
+            return (CliExitCodes.ArgumentError, payload);
+        }
+    }
+
+    static JsonObject? Preflight(JsonNode batchInput, out List<Step> plan, out bool stopOnError, out bool atomicUndo)
     {
         JsonArray stepsArray;
-        bool stopOnError = true;
-        bool atomicUndo = false;
+        stopOnError = true;
+        atomicUndo = false;
 
         if (batchInput is JsonArray arr)
         {
@@ -229,7 +244,7 @@ internal static partial class BatchEngine
         if (stepsArray.Count == 0)
             throw new CliArgumentException("batch 步骤列表不能为空。");
 
-        var plan = Preflight(stepsArray);
+        plan = ValidateSteps(stepsArray);
         foreach (var step in plan)
         {
             if (ActionSupport.CheckArguments(step.Tool.LegacyName, step.Args) is not { } rejection) continue;
@@ -237,8 +252,20 @@ internal static partial class BatchEngine
             rejection["failedStep"] = step.Id;
             rejection["completed"] = 0;
             rejection["results"] = new JsonArray();
-            return (false, rejection);
+            return rejection;
         }
+        return null;
+    }
+
+    public static async Task<(bool Ok, JsonObject Payload)> ExecuteAsync(
+        JsonNode batchInput,
+        string? cwd,
+        StepInvoker invoker,
+        CancellationToken ct,
+        BatchUndoHooks? undoHooks = null)
+    {
+        if (Preflight(batchInput, out var plan, out var stopOnError, out var atomicUndo) is { } rejection)
+            return (false, rejection);
         var results = new JsonArray();
         var dataById = new Dictionary<string, JsonNode?>(StringComparer.OrdinalIgnoreCase);
         var envById = new Dictionary<string, JsonObject?>(StringComparer.OrdinalIgnoreCase);
@@ -373,7 +400,7 @@ internal static partial class BatchEngine
         {
             ["ok"] = allOk,
             ["completed"] = completed,
-            ["total"] = stepsArray.Count,
+            ["total"] = plan.Count,
             ["failedStep"] = failedStep,
             ["results"] = results
         };

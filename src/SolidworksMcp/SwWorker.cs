@@ -716,6 +716,8 @@ public sealed partial class SwWorker : IDisposable
 
     public object Invoke(string handle, string interfaceName, string member, string operation, JsonElement arguments, string? expectedDocument)
     {
+        if (ApiInvocationPolicy.Blocked(interfaceName, member))
+            throw new ArgumentException(ApiInvocationPolicy.Reason);
         var obj = Resolve(handle);
         if (owners[handle] is { } documentOwner) Document(documentOwner, false);
         var t = catalog.Interface(interfaceName);
@@ -733,8 +735,6 @@ public sealed partial class SwWorker : IDisposable
             && (member.StartsWith("OpenDoc", StringComparison.Ordinal) || member.StartsWith("NewDocument", StringComparison.Ordinal))
             && (camPausedForOpen || CamAttached()))
             throw new ArgumentException("请使用 sw_document_open 或 sw_document_new 以应用 CAM 保护。");
-        if (ApiInvocationPolicy.Blocked(interfaceName, member))
-            throw new ArgumentException("该成员涉及文件、插件、脚本、会话或界面控制，请使用专用工具。");
         var method = operation == "call" ? t.GetMethods().SingleOrDefault(m => m.Name == member && !m.IsSpecialName)
             : operation == "get" ? t.GetProperty(member)?.GetMethod : t.GetProperty(member)?.SetMethod;
         if (method == null) throw new ArgumentException("成员不存在或不可读写，请先 sw_api_describe。");

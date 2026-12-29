@@ -60,7 +60,19 @@ internal static class ComArrayPacking
 
 internal static class ApiInvocationPolicy
 {
+    internal const string Reason = "该成员涉及文件、插件、脚本、会话或界面控制，禁止通过 sw_api_invoke 调用。";
+
+    // Interop names are matched exactly, just like ApiCatalog.Interface and reflection.
     internal static bool Blocked(string interfaceName, string member) =>
+        interfaceName is "IMouse" or "IJournalManager" or "ICommandManager" or "ICommandGroup" or "ITaskpaneView" ||
+        interfaceName.StartsWith("IPropertyManagerPage", StringComparison.Ordinal) ||
+        interfaceName is "ISldWorks" or "ISldHotfix" && member is
+            "Command" or "JournalManager" or "RunJournalCmd" or "RunAttachedMacro" or "SetMouseDragMode"
+            or "DragToolbarButton" or "DragToolbarButtonFromCommandID" or "AddToolbarCommand" or "AddToolbarCommand2"
+            or "GetCommandManager" or "ShowThirdPartyPopupMenu" or "GetOpenFileName" or "GetOpenFileName2"
+            or "ActivateTaskPane" or "CreatePMPage" or "CreatePropertyManagerPage" ||
+        interfaceName == "IModelView" && member == "GetMouse" ||
+        member is "ToolsMacro" or "RunXMLCommand" ||
         member.StartsWith("Save", StringComparison.Ordinal) ||
         member is "CloseDoc" or "QuitDoc" or "CloseAllDocuments" or "ExitApp" or "RunMacro" or "RunMacro2" or "RunCommand" ||
         member is "LoadAddIn" or "UnloadAddIn" or "CopyDocument" or "MoveDocument" or "ReplaceReferencedDocument"

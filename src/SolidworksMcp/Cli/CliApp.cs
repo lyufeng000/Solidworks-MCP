@@ -486,6 +486,11 @@ internal static class CliApp
         if (batchNode is not JsonArray && !(batchNode is JsonObject obj && obj["steps"] is JsonArray))
             throw new CliArgumentException("批处理输入必须是 JSON 数组 [...] 或包含 \"steps\" 数组的 JSON 对象。", "运行 sw batch --help 查看示例。");
 
+        if (BatchEngine.CheckBeforeSend(batchNode) is { } failure)
+        {
+            CliJson.WriteStdout(failure.Payload, pretty);
+            return failure.ExitCode;
+        }
         var pipeName = IpcProtocol.GetPipeName();
         var req = new IpcRequest
         {

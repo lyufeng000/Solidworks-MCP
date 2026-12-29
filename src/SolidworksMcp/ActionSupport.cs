@@ -35,12 +35,30 @@ internal static class ActionSupport
         };
     }
 
+    internal static JsonObject? ApiRejection(string? interfaceName, string? member)
+    {
+        if (interfaceName == null || member == null || !ApiInvocationPolicy.Blocked(interfaceName, member))
+            return null;
+        return new JsonObject
+        {
+            ["ok"] = false, ["errorCode"] = "API_MEMBER_BLOCKED", ["tool"] = "sw_api_invoke",
+            ["interfaceName"] = interfaceName, ["member"] = member, ["error"] = ApiInvocationPolicy.Reason,
+            ["sideEffects"] = false
+        };
+    }
+
     internal static JsonObject? CheckArguments(string tool, JsonObject args)
     {
-        foreach (var pair in args)
-            if (pair.Key.Equals("action", StringComparison.OrdinalIgnoreCase) &&
-                pair.Value is JsonValue v && v.TryGetValue<string>(out var action))
-                return Rejection(tool, action);
-        return null;
+        string? Read(string key)
+        {
+            foreach (var pair in args)
+                if (pair.Key.Equals(key, StringComparison.OrdinalIgnoreCase) &&
+                    pair.Value is JsonValue v && v.TryGetValue<string>(out var value))
+                    return value;
+            return null;
+        }
+        if (tool.Equals("sw_api_invoke", StringComparison.OrdinalIgnoreCase))
+            return ApiRejection(Read("interfaceName"), Read("member"));
+        return Actions.ContainsKey(tool) ? Rejection(tool, Read("action")) : null;
     }
 }

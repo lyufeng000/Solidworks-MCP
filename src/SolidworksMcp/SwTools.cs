@@ -42,6 +42,11 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
     {
         var rejected = ActionSupport.Rejection(tool, operation);
         if (rejected == null) return Do(run, ct, quietEvents: quietEvents, caller: caller);
+        return Reject(rejected, caller);
+    }
+
+    static Task<CallToolResult> Reject(JsonObject rejected, string caller)
+    {
         RecordAttempt(caller, false, rejected["error"]!.GetValue<string>());
         if (DirectCapture.Value is { } capture)
         {
@@ -107,8 +112,14 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
     [McpServerTool(Name = "sw_api_describe", ReadOnly = true), Description("读取接口/枚举的真实签名，含参数名、类型、out/ref、可读写性和官方帮助链接。调用底层 API 前必须读取。")]
     public Task<CallToolResult> Describe(string type, string? member = null, CancellationToken ct = default) => Do(_ => catalog.Describe(type, member), ct, outsideComQueue: true);
 
-    [McpServerTool(Name = "sw_api_invoke", Destructive = true), Description("高级扩展入口：调用已检索的 COM 方法或读写属性。operation=call/get/set；arguments 是签名中的参数名到值的对象，out 参数可省略；COM 对象用 {$ref:'sw:<session>:1'}，句柄必须从本次会话读取，枚举用 {$enum:'swEndConditions_e.swEndCondBlind'}，SAFEARRAY 用 {$array:'Double',items:[...]}。原生单位 m/rad。call/set 必须提供 expectedDocument；无文档应用对象用 session。失败不自动回滚，必须检查状态。")]
-    public Task<CallToolResult> Invoke(string handle, string interfaceName, string member, JsonElement arguments, string operation = "call", string? expectedDocument = null, CancellationToken ct = default) => Do(w => w.Invoke(handle, interfaceName, member, operation, arguments, expectedDocument), ct, quietEvents: operation != "get" && member is not ("GetUserPreferenceToggle" or "SetUserPreferenceToggle"));
+    [McpServerTool(Name = "sw_api_invoke", Destructive = true), Description("高级扩展入口。调用受限 COM 方法或读写属性。禁止模拟输入、控件操作、宏和会话控制，受限成员返回 API_MEMBER_BLOCKED。operation=call/get/set；arguments 是签名中的参数名到值的对象，out 参数可省略；COM 对象用 {$ref:'sw:<session>:1'}，句柄必须从本次会话读取，枚举用 {$enum:'swEndConditions_e.swEndCondBlind'}，SAFEARRAY 用 {$array:'Double',items:[...]}。原生单位 m/rad。call/set 必须提供 expectedDocument；无文档应用对象用 session。失败不自动回滚，必须检查状态。")]
+    public Task<CallToolResult> Invoke(string handle, string interfaceName, string member, JsonElement arguments, string operation = "call", string? expectedDocument = null, CancellationToken ct = default)
+    {
+        if (ActionSupport.ApiRejection(interfaceName, member) is { } rejected)
+            return Reject(rejected, nameof(Invoke));
+        return Do(w => w.Invoke(handle, interfaceName, member, operation, arguments, expectedDocument), ct,
+            quietEvents: operation != "get" && member is not ("GetUserPreferenceToggle" or "SetUserPreferenceToggle"));
+    }
 
     [McpServerTool(Name = "sw_array_read", ReadOnly = true), Description("分页读取超过 200 项的 API 返回数组，避免大量几何对象截断。")]
     public Task<CallToolResult> ArrayRead(string handle, int offset = 0, int limit = 100, CancellationToken ct = default) => Do(w => w.ArrayPage(handle, offset, limit), ct);

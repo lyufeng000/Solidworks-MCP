@@ -131,7 +131,7 @@ internal static class ToolRegistry
         ["sw_reference_resolve"] = ("select", "ref-resolve", "在目标文档中将持久引用恢复为当前实体句柄"),
         ["sw_api_search"] = ("select", "api-search", "分页检索本机全部 SOLIDWORKS COM 接口/方法/枚举"),
         ["sw_api_describe"] = ("select", "api-describe", "读取接口或枚举的真实签名、out/ref 与官方帮助链接"),
-        ["sw_api_invoke"] = ("select", "api-invoke", "原生 COM 逃生舱：调用任意方法或读写属性（SI 单位）"),
+        ["sw_api_invoke"] = ("select", "api-invoke", "调用受限 COM 方法或读写属性（SI 单位）"),
         ["sw_array_read"] = ("select", "array-read", "分页读取超 200 项的 API 返回数组句柄"),
 
         // inspect (12)

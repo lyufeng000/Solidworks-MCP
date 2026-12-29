@@ -126,12 +126,24 @@ static class CliParserBatchTests
                   {"id":"s2","cmd":"sim plastics-study","args":{"action":"prepare","confirm":true}}
                 ]}
                 """)!;
+            var rejected = BatchEngine.CheckBeforeSend(plan);
+            Check(rejected is { } local && local.ExitCode == CliExitCodes.ExecutionError
+                && local.Payload["phase"]?.ToString() == "preflight" && local.Payload["results"] is JsonArray { Count: 0 }
+                && JsonNode.DeepEquals(local.Payload, BatchEngine.CheckBeforeSend(plan["steps"]!)?.Payload),
+                "CLI rejects both batch input shapes before opening the daemon pipe");
             var (ok, result) = await BatchEngine.ExecuteAsync(plan, null,
                 (_, _, _, _) => throw new Exception("must reject before dispatch"), CancellationToken.None);
-            Check(!ok && result["failedStep"]?.ToString() == "s2" && result["completed"]?.GetValue<int>() == 0
+            Check(!ok && JsonNode.DeepEquals(rejected?.Payload, result)
+                && result["failedStep"]?.ToString() == "s2" && result["completed"]?.GetValue<int>() == 0
                 && result["errorCode"]?.ToString() == "FEATURE_NOT_IMPLEMENTED" && result["sideEffects"]?.GetValue<bool>() == false,
                 "Literal unavailable actions reject before any batch step");
             plan["steps"]![1]!["args"]!["action"] = "$s1.operation";
+            Check(BatchEngine.CheckBeforeSend(plan) == null,
+                "CLI leaves interpolated actions for the daemon to validate after resolution");
+            var invalid = BatchEngine.CheckBeforeSend(JsonNode.Parse("""[{"cmd":"missing command"}]""")!);
+            Check(invalid is { } bad && bad.ExitCode == CliExitCodes.ArgumentError
+                && bad.Payload["phase"]?.ToString() == "preflight" && bad.Payload["completed"]?.GetValue<int>() == 0
+                && bad.Payload["results"] is JsonArray { Count: 0 }, "CLI preserves preflight argument error details");
             int dispatched = 0;
             var (dynamicOk, dynamicResult) = await BatchEngine.ExecuteAsync(plan, null, (_, _, _, _) =>
             {

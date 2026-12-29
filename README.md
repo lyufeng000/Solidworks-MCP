@@ -269,7 +269,7 @@ CLI 业务请求默认等待 600 秒。Visualize 动画按每项 120 秒加每�
 - Flow 可从模板建工程、按面配置边界与目标、控制网格、求解并读回场数据。另有独立的估算命令。
 - Routing、Toolbox、ScanTo3D、FeatureWorks 和 Visualize 的输入、确认条件和回读要求各不相同。旧版 Motion 诊断与现代 Motion 算例使用不同接口。
 
-**自动化边界**。服务使用 COM、进程内接口、独立计算和文件读写。不会操作鼠标、键盘或点击控件。部分操作仍需运行可见的 SOLIDWORKS。用 `sw doc capabilities` 的 `actionSupport` 核对可用动作。未实现的动作在进入 COM 队列前返回 `FEATURE_NOT_IMPLEMENTED`。详见[原生专项及未实现的动作](docs/tools.md#原生专项验收)。
+**自动化边界**。服务使用 COM、进程内接口、独立计算和文件读写。不会操作鼠标、键盘或点击控件。部分操作仍需运行可见的 SOLIDWORKS。用 `sw doc capabilities` 返回的 `data.actionSupport` 核对可用动作。未实现的动作在进入 COM 队列前返回 `FEATURE_NOT_IMPLEMENTED`。详见[原生专项及未实现的动作](docs/tools.md#原生专项验收)。
 
 ### 查询本机接口与插件
 
@@ -281,7 +281,7 @@ sw select api-search --library SWRoutingLib --query IRouteManager
 sw select api-search --library camworks --query "ICWApp5 GetVersion"
 ```
 
-`metadataOnly=true` 的库仅供检索。其他库仍需正确的 COM 对象、签名和许可。详见[工具接口](docs/tools.md#插件和版本保护)。
+`metadataOnly=true` 的库仅供检索。其他库仍需正确的 COM 对象、签名和许可。`sw_api_invoke` 禁止模拟鼠标、键盘或操纵界面控件，也禁止使用 `JournalManager` 和运行宏。调用这些成员会返回 `API_MEMBER_BLOCKED`，元数据仍可只读检索。详见[工具接口](docs/tools.md#插件和版本保护)。
 
 **SW 2026 SP5.2 注意事项**　加载 CAM 时，自动重开文件或新建装配可能导致 SW 退出。CLI 默认在空实例创建或打开首个文档前临时停用 CAM，通过同一会话关闭最后一个文档后恢复。保留 CAM 的交互式操作请先阅读上述保护说明。
 
@@ -346,7 +346,7 @@ sw select api-search --library camworks --query "ICWApp5 GetVersion"
 | `select` | `sw select ref-resolve` | `sw_reference_resolve` | 将持久引用 Base64 还原为当前文档内 COM 对象句柄 |
 | `select` | `sw select api-search` | `sw_api_search` | 分页检索主 API 与七大官方分析插件接口、方法、属性与枚举 |
 | `select` | `sw select api-describe` | `sw_api_describe` | 获取接口/枚举完整成员签名、参数类型、out/ref 标记与官方文档链接 |
-| `select` | `sw select api-invoke` | `sw_api_invoke` | 对 COM 句柄执行属性读写或方法调用（原生 SI 单位） |
+| `select` | `sw select api-invoke` | `sw_api_invoke` | 调用受限 COM 方法或读写属性（SI 单位） |
 | `select` | `sw select array-read` | `sw_array_read` | 分页读取超过 200 项的数组返回句柄 |
 
 </details>

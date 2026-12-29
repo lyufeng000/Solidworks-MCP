@@ -2,13 +2,13 @@
 
 实际 JSON Schema 由 MCP `tools/list` 返回，参数名采用文中 camelCase。工具均返回文本 JSON 和相同的 `structuredContent`；图像工具另外返回 `image/png` 内容块。
 
-当前发布版的 Schema 快照见 [tool-schema.json](tool-schema.json)。
+当前主线面向 SOLIDWORKS 2026，91 个 MCP 工具的 Schema 快照见 [tool-schema.json](tool-schema.json)。
 
-成功：`{"ok":true,"data":...}`。失败：`{"ok":false,"error":"...","type":"...","hresult":"...","recovery":"..."}`，并设置 MCP `isError=true`。
+成功时返回 `ok=true` 和 `data`。失败时返回 `ok=false` 和 `error`，并设置 MCP `isError=true`。按返回内容检查 `errorCode`、`type`、`hresult` 和 `recovery`。
 
 ## 原生专项验收
 
-`sw_capabilities.actionSupport` 和 `sw_coverage.actionSupport` 按动作说明以下工具的范围。未实现动作返回 `errorCode=FEATURE_NOT_IMPLEMENTED` 和 `sideEffects=false`。原有参数用于兼容旧客户端。工具直接成功调用计数按工具名去重，不能据此推断每种动作均已实现。
+`sw_capabilities` 和 `sw_coverage` 返回的 `data.actionSupport` 列出下表中 5 个工具的支持范围。11 个未实现动作均在进入 COM 队列前返回 `errorCode=FEATURE_NOT_IMPLEMENTED` 和 `sideEffects=false`。原有参数用于兼容旧客户端。直接成功调用按工具名去重，不能据此推断每种动作均已实现。
 
 | 工具 | 可用动作 | 未实现的动作 |
 |---|---|---|
@@ -63,7 +63,7 @@ pwsh -NoProfile -File scripts/verify.ps1 -NativeDrawingTemplate <模板> -Output
 | `sw_addins` | action=list, license?, plugin? | 查询和绑定已加载插件、probe 检查回调、load 加载 Inspection 或 Visualize、请求 Simulation 许可、管理 CAM |
 | `sw_api_search` | query, offset, limit, library? | 检索接口、属性、方法、枚举 |
 | `sw_api_describe` | type, member? | 获取完整真实签名或枚举值 |
-| `sw_api_invoke` | handle, interfaceName, member, arguments, operation, expectedDocument | 调用主 API |
+| `sw_api_invoke` | handle, interfaceName, member, arguments, operation=call, expectedDocument? | 调用受限 COM 方法或读写属性（SI 单位）。call/set 必须提供 expectedDocument |
 | `sw_array_read` | handle, offset, limit | 读取被分页的返回数组 |
 | `sw_connect` | launch=false, visible=true, processId?, targetDocument?, closeEmptyInstances=false | 多实例 ROT/Z-order 智能寻址，自动跳过空实例直连用户活动实例 |
 | `sw_session_status` | 无 | 绕过 COM 队列的进程（含 `allProcesses` 全实例列表）与对话框只读状态 |
@@ -344,7 +344,8 @@ CLI 的 `require` 属于 `sw batch` 单个步骤，放在 `args` 外。它能在
 
 ## 新增插件 API 目录与帮助空间
 
-`ApiCatalog` 除主 API 与 `SolidWorks.Interop.cosworks` 外，已自动加载并索引以下 6 个官方插件 Interop 程序集（均可通过 `sw_api_search`、`sw_api_describe` 与 `sw_api_invoke` 访问，并在 `sw_capabilities.api` 中暴露对应 `*InteropLoaded` 状态）：
+除主 API 与 `SolidWorks.Interop.cosworks` 外，`ApiCatalog` 还索引下列 6 个官方插件 Interop 程序集。通过 `sw_capabilities` 返回的 `data.api` 核对各库的 `*InteropLoaded` 状态。用 `sw_api_search` 和 `sw_api_describe` 只读检索已加载的 Interop 元数据。
+
 - `SolidWorks.Interop.swmotionstudy`（`motionInteropLoaded`，帮助空间 `swmotionapi`）
 - `SolidWorks.Interop.gtswutilities`（`utilitiesInteropLoaded`，帮助空间 `swutilitiesapi`）
 - `SolidWorks.Interop.sldcostingapi`（`costingInteropLoaded`，帮助空间 `swcostingapi`）
@@ -359,6 +360,8 @@ CLI 的 `require` 属于 `sw batch` 单个步骤，放在 `args` 外。它能在
 兼容字段 `converged` 按 `convergenceBasis` 给出结果可用性判断。`solverConvergenceVerified=false` 时，结果步数不能证明求解器的真实迭代次数。请另查求解器日志核实收敛及最终质量。
 
 ## 插件和版本保护
+
+`sw_api_invoke` 仅支持受限的 COM 方法和属性。禁止模拟鼠标或键盘、操纵界面控件、使用 `JournalManager` 或运行宏。调用这类成员会返回 `API_MEMBER_BLOCKED`。仍可只读检索元数据，检索到签名不代表允许调用。
 
 - `sw doc addins` 在未连接时读取机器级通用及目标年度 Addins 注册表，去重后返回 CLSID、标题、ProgID 和用户启动偏好。它不会发现所有内置模块。连接后可查询 Simulation 的可用命令、回调及 CAM 状态。
 - `sw doc addins --action bind --plugin <CLSID>` 或传入清单中的 ProgID。只向当前 SW 请求已加载对象，不加载指定路径。返回的 `handle.ref` 可供 `sw select api-invoke` 使用。`handle.interfaces` 只列常见接口，可能为空。卸载插件后须重新绑定。

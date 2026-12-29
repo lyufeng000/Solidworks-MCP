@@ -86,7 +86,7 @@ def main():
     c = Client(args.dll, args.output / "server.log", command=command)
     checks = []
     failure = None
-    expected_checks = 22
+    expected_checks = 23
     def check(name, value):
         checks.append({"name":name,"passed":bool(value)})
         if not value:
@@ -125,6 +125,14 @@ def main():
                 assert ret["errorCode"] == "FEATURE_NOT_IMPLEMENTED" and ret["sideEffects"] is False
                 assert ret["action"] == action and ret["tool"] == name
         check("未实现的动作不进入 SOLIDWORKS 会话", c.tool("sw_addins")["connected"] is False)
+        # Use an invalid handle without a connection. The policy must reject before any dispatch.
+        for interface, member in (("ISldWorks", "JournalManager"), ("IJournalManager", "ClickDialogControl"),
+                                  ("IModelView", "GetMouse"), ("IMouse", "MoveXYZ"),
+                                  ("IPropertyManagerPageButton", "Caption"), ("ISldWorks", "RunAttachedMacro")):
+            blocked = c.tool("sw_api_invoke", interfaceName=interface, member=member, operation="call",
+                             handle="invalid", arguments={}, expectedDocument="session", expect_error=True)
+            assert blocked.get("errorCode") == "API_MEMBER_BLOCKED" and blocked["sideEffects"] is False, blocked
+        check("原始接口拒绝模拟输入、控件和宏", c.tool("sw_addins")["connected"] is False)
         api = cap["api"]
         check("Simulation 接口库加载", api["simulationInteropLoaded"] is True and api["interfaces"] >= 690)
         check("新增 6 个分析插件 Interop 加载", all(api.get(k) is True for k in [

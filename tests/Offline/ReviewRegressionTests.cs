@@ -86,7 +86,20 @@ static class ReviewRegressionTests
                 "CloseAndReopen", "CloseAndReopen2", "SendMsgToUser", "SendMsgToUser2", "CallBack", "RecordLine",
                 "RecordLineCSharp", "RecordLineVBnet", "SaveAs3", "RunCommand", "ExitApp" })
                 if (!ApiInvocationPolicy.Blocked("ISldWorks",member)) throw new Exception("allowed " + member);
-            if (ApiInvocationPolicy.Blocked("ISldWorks","GetAddInObject")) throw new Exception("bad COM policy");
+            foreach (var (api, member) in new[] {
+                ("ISldWorks","RunJournalCmd"), ("ISldWorks","RunAttachedMacro"), ("ISldWorks","JournalManager"),
+                ("ISldWorks","Command"), ("IModelDoc2","ToolsMacro"), ("IModelView","GetMouse"),
+                ("IMouse","Move"), ("IJournalManager","RunXMLCommand"), ("ITaskpaneView","SetButtonState"),
+                ("IPropertyManagerPage2","Show2"), ("IPropertyManagerPageButton","Caption") })
+            {
+                if (!ApiInvocationPolicy.Blocked(api,member)) throw new Exception($"allowed {api}.{member}");
+                var args = new System.Text.Json.Nodes.JsonObject { ["interfaceName"] = api, ["member"] = member };
+                if (ActionSupport.CheckArguments("sw_api_invoke", args)?["errorCode"]?.ToString() != "API_MEMBER_BLOCKED")
+                    throw new Exception($"missing CLI guard {api}.{member}");
+            }
+            if (ApiInvocationPolicy.Blocked("ISldWorks","GetAddInObject") ||
+                ApiInvocationPolicy.Blocked("IModelView","Orientation3") || ApiInvocationPolicy.Blocked("IMathVector","ArrayData"))
+                throw new Exception("bad COM policy");
             string partial = Path.Combine(root,"failed.csv");
             try
             {

@@ -13,10 +13,13 @@
 | `references/3d-print.md` | FDM 成形方向、用户提供的打印尺寸、试片校准及交付 |
 | `references/parts-and-batch.md` | 参数草图、机械零件、阵列、导引/扭转、`sw batch` 条件、设计意图与数值回归 |
 | `references/assemblies.md` | 组件上下文、配合、预期自由度、变换矩阵和完整干涉检测 |
-| `references/analysis-and-sim.md` | 26 项 `inspect` / `sim` 分析与仿真命令速查及双引擎/估算边界 |
-| `references/api-escape-hatch.md` | 只读选集、持久引用、底层 COM `api-search/describe/invoke` 与弹窗恢复 |
+| `references/analysis-and-sim.md` | 35 项 `inspect` / `sim` 命令速查、原生求解和独立估算的适用范围 |
+| [references/native-workflows.md](../skills/solidworks/references/native-workflows.md) | 工程图、原生插件和事件的可用动作、未实现项与结果核验 |
+| `references/api-escape-hatch.md` | 选择集、持久引用、只读接口检索、受限 COM 调用和弹窗诊断 |
 
-普通建模只读取相关参考；复杂特征按需加载。当前 70 个工具以运行时 Schema 为准。先读[工程验收说明](engineering.md)，按独立目标检查配置、约束、功能尺寸和间隙。其他版本与未验收参数组合需要重新验证。工程图、钣金和 Simulation 不是本 Skill 已验收的完整流程。
+当前主线面向 SOLIDWORKS 2026，提供 91 个 MCP 工具。按任务选择参考文件，用运行时 Schema 核对参数。调用原生插件前，先看 `sw doc capabilities` 返回的 `data.actionSupport`。遇到 `FEATURE_NOT_IMPLEMENTED` 时停止该动作，不用界面操作代替。
+
+按[工程验收说明](engineering.md)检查配置、约束、功能尺寸和间隙。工程图、钣金和 Simulation 的实测范围以[验收记录](verification.md)为准。其他版本与未验收参数组合需要重新验证。
 
 ## 分发与安装
 
@@ -48,7 +51,7 @@ npx skills add lyufeng000/Solidworks-MCP --skill solidworks -g -a codex -y
 .\scripts\setup.ps1 -Check -Json
 ```
 
-- `ready=true` 即可使用。终端找不到 `sw` 时，先用返回的 `cli.path`。
+- `ready=true` 表示部署检查通过。插件许可、具体动作和工程结果需分别核验。终端找不到 `sw` 时，先用返回的 `cli.path`。
 - `nextAction` 为 `install_cli` 或 `update_cli` 时，运行 `.\scripts\setup.ps1 -Install -Json`。脚本只部署 CLI，已就绪时跳过。
 - 没有匹配的 Release 时，可用已校验的离线 ZIP，或在源码根目录运行 `.\scripts\install-cli.ps1 -SkipSkillSync`。其他情况见[部署决策表](../skills/solidworks/references/installation.md)。
 

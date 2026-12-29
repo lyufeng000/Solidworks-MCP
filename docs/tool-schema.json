@@ -221,7 +221,7 @@
     },
     {
       "name": "sw_api_invoke",
-      "description": "高级扩展入口：调用已检索的 COM 方法或读写属性。operation=call/get/set；arguments 是签名中的参数名到值的对象，out 参数可省略；COM 对象用 {$ref:'sw:<session>:1'}，句柄必须从本次会话读取，枚举用 {$enum:'swEndConditions_e.swEndCondBlind'}，SAFEARRAY 用 {$array:'Double',items:[...]}。原生单位 m/rad。call/set 必须提供 expectedDocument；无文档应用对象用 session。失败不自动回滚，必须检查状态。",
+      "description": "高级扩展入口。调用受限 COM 方法或读写属性。禁止模拟输入、控件操作、宏和会话控制，受限成员返回 API_MEMBER_BLOCKED。operation=call/get/set；arguments 是签名中的参数名到值的对象，out 参数可省略；COM 对象用 {$ref:'sw:<session>:1'}，句柄必须从本次会话读取，枚举用 {$enum:'swEndConditions_e.swEndCondBlind'}，SAFEARRAY 用 {$array:'Double',items:[...]}。原生单位 m/rad。call/set 必须提供 expectedDocument；无文档应用对象用 session。失败不自动回滚，必须检查状态。",
       "inputSchema": {
         "type": "object",
         "properties": {
