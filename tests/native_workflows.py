@@ -825,6 +825,9 @@ def plastics(c,folder,owned):
     prepared = study("prepare",gate=gate,channel=channel,confirm=True)
     assert not c.tool("sw_session_status")["potentiallyBlocked"]
     assert prepared["cooling"]["coolant"]=="Water"
+    materials = [(d["step"],d["title"]) for d in prepared["dialogs"]
+                 if d.get("verified") and d.get("handle") and d["step"]!="simulation"]
+    assert materials == [("polymer","聚合物"),("water","冷却剂"),("steel","模具")], materials
     assert not study("results")["results"]["verifiedThisRun"]
     grid = study("mesh",confirm=True)
     assert min(grid["mesh"][n] for n in ("nodes","elements","mold","channels"))>0

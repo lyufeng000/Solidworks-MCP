@@ -80,7 +80,8 @@ public sealed partial class SwWorker
             GetWindowThreadProcessId(control, out uint owner);
             throw new InvalidOperationException($"控件消息失败，完成状态未知。pid={owner} hwnd=0x{control:X} " +
                 $"id={GetDlgCtrlID(control)} class={ControlClass(control)} msg=0x{message:X} " +
-                $"win32={(error == 0 ? "unknown" : error.ToString())} elapsedMs={elapsed} timeoutMs={timeout}");
+                $"win32={(error == 0 ? "unknown" : error.ToString())} elapsedMs={elapsed} timeoutMs={timeout}",
+                error == 0 ? null : new System.ComponentModel.Win32Exception(error));
         }
         return result;
     }

@@ -5,6 +5,16 @@ static class ReviewRegressionTests
 {
     internal static void Run()
     {
+        static nint Fail(int code) => throw new InvalidOperationException("native read", new System.ComponentModel.Win32Exception(code));
+        int probes = 0;
+        nint Recreated() => ++probes == 1 ? Fail(1400) : 42;
+        if (PlasticsTreeProbe.Read(Recreated) != 0 || PlasticsTreeProbe.Read(Recreated) != 42 || probes != 2)
+            throw new Exception("Plastics tree must discard a destroyed HWND and let the next poll enumerate again");
+        foreach (int code in new[] { 0, 5, 1460 })
+        {
+            try { PlasticsTreeProbe.Read(() => Fail(code)); throw new Exception("native read error was swallowed"); }
+            catch (InvalidOperationException e) when (e.InnerException is System.ComponentModel.Win32Exception w && w.NativeErrorCode == code) { }
+        }
         if (OperatingSystem.IsWindows())
         {
             CheckArrayThreads();

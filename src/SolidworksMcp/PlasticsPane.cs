@@ -59,20 +59,25 @@ public sealed partial class SwWorker
 
         internal (nint Handle, ControlNode[] Roots) Tree()
         {
-            nint tree = AwaitControl(() =>
+            ControlNode[] roots = [];
+            bool IsStudyTree(nint h) =>
+                WindowOf(h,pid) && IsChild(frame,h) && IsWindowVisible(h) && GetDlgCtrlID(h)==6043 &&
+                ControlClass(h)=="SysTreeView32" && HasArea(h) && ControlClass(GetParent(h))=="#32770";
+
+            nint FindTree()
             {
-                // SW recreates both halves of its split pane during a study change.
-                // Wait until only the expanded tree is live.
-                var matches = ChildControls(frame,pid).Where(h =>
-                    GetDlgCtrlID(h)==6043 && ControlClass(h)=="SysTreeView32" && HasArea(h) &&
-                    ControlClass(GetParent(h))=="#32770" && ControlMessage(h,0x1110)>0 &&
-                    ControlMessage(h,0x1105)>=5).ToArray();
-                return matches.Length==1 ? matches[0] : 0;
-            }, "PlasticsManager 树");
-            var roots = ReadTree(tree,pid);
-            Need(roots.Any(n=>Named(n.Name,"注塑单元","Injection Units")) &&
-                 roots.Any(n=>Named(n.Name,"区域","Domains")) && roots.Any(n=>Named(n.Name,"边界条件","Boundary Conditions")),
-                "未能识别 Plastics 算例树。");
+                // SW replaces both halves of its split pane while the new study is opening.
+                var matches = ChildControls(frame,pid).Where(h => IsStudyTree(h) &&
+                    ControlMessage(h,0x1110)>0 && ControlMessage(h,0x1105)>=5).ToArray();
+                if (matches.Length!=1 || !IsStudyTree(matches[0])) return 0;
+                var nodes = ReadTree(matches[0],pid);
+                if (!IsStudyTree(matches[0]) || !nodes.Any(n=>Named(n.Name,"注塑单元","Injection Units")) ||
+                    !nodes.Any(n=>Named(n.Name,"区域","Domains")) ||
+                    !nodes.Any(n=>Named(n.Name,"边界条件","Boundary Conditions"))) return 0;
+                roots = nodes;
+                return matches[0];
+            }
+            nint tree = AwaitControl(() => PlasticsTreeProbe.Read(FindTree), "PlasticsManager 树");
             return (tree,roots);
         }
 
@@ -241,9 +246,11 @@ public sealed partial class SwWorker
 
         void ChooseMaterial(string dialogTitle, string db, string label)
         {
+            // The main window can already be disabled while the material database is still loading.
+            // Wait for the original request to complete. Do not invoke the menu a second time.
             var dialog=AwaitControl(()=>ToolWindows(pid,"#32770").SingleOrDefault(h=>
                 ControlText(h)==dialogTitle && ControlClass(GetDlgItem(h,1))=="Button" &&
-                ControlClass(GetDlgItem(h,2))=="Button"), dialogTitle + " 材料窗口");
+                ControlClass(GetDlgItem(h,2))=="Button"), dialogTitle + " 材料窗口", timeout: 20000);
             nint tree=AwaitControl(()=>ChildControls(dialog,pid).SingleOrDefault(h=>ControlClass(h)=="SysTreeView32" && HasArea(h)),
                 "默认材料库");
             var accessible=ControlObject(tree);
