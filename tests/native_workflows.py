@@ -828,6 +828,12 @@ def plastics(c,folder,owned):
     materials = [(d["step"],d["title"]) for d in prepared["dialogs"]
                  if d.get("verified") and d.get("handle") and d["step"]!="simulation"]
     assert materials == [("polymer","聚合物"),("water","冷却剂"),("steel","模具")], materials
+    timing = {v["step"]:v["elapsedMs"] for v in prepared["transitions"]}
+    next_step = {"polymer":"gate","water":"mold","steel":"inlet"}
+    for dialog in prepared["dialogs"]:
+        step_name = dialog["step"]
+        if step_name in next_step:
+            assert timing[step_name] <= dialog["waitStartMs"] <= dialog["readyMs"] <= dialog["restoredMs"] <= timing[next_step[step_name]], dialog
     assert not study("results")["results"]["verifiedThisRun"]
     grid = study("mesh",confirm=True)
     assert min(grid["mesh"][n] for n in ("nodes","elements","mold","channels"))>0

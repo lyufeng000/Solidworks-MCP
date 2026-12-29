@@ -37,6 +37,7 @@ public sealed partial class SwWorker
             var frameObj = app.IFrameObject() ?? throw new InvalidOperationException("无法获取 SOLIDWORKS 主窗口句柄。");
             frame = (nint)frameObj.GetHWndx64();
         }
+        internal long OperationStarted { private get; set; }
         internal Action<string>? OnStep { get; set; }
         internal List<object> Dialogs { get; } = new();
         internal bool Enabled(string name) => Convert.ToInt32(ReadMember(plugin, "ToolbarEN_" + name)) == 1;
@@ -250,9 +251,11 @@ public sealed partial class SwWorker
         {
             // The main window can already be disabled while the material database is still loading.
             // Wait for the original request to complete. Do not invoke the menu a second time.
+            long waitStartMs = System.Environment.TickCount64 - OperationStarted;
             var dialog=AwaitControl(()=>ToolWindows(pid,"#32770").SingleOrDefault(h=>
                 ControlText(h)==dialogTitle && ControlClass(GetDlgItem(h,1))=="Button" &&
                 ControlClass(GetDlgItem(h,2))=="Button"), dialogTitle + " 材料窗口", timeout: 20000);
+            long readyMs = System.Environment.TickCount64 - OperationStarted;
             nint tree=AwaitControl(()=>ChildControls(dialog,pid).SingleOrDefault(h=>ControlClass(h)=="SysTreeView32" && HasArea(h)),
                 "默认材料库");
             var accessible=ControlObject(tree);
@@ -279,7 +282,8 @@ public sealed partial class SwWorker
             PanelClick(dialog,ok,pid,15000);
             AwaitControl(()=>!IsWindowVisible(dialog) && IsWindowEnabled(frame) ? frame : 0, "接受材料后的模型");
             Dialogs.Add(new { step=dialogTitle switch {"聚合物"=>"polymer","冷却剂"=>"water",_=>"steel"},
-                title=dialogTitle, handle=$"0x{dialog:X}", verified=true });
+                title=dialogTitle, handle=$"0x{dialog:X}", verified=true,
+                waitStartMs, readyMs, restoredMs=System.Environment.TickCount64 - OperationStarted });
             Active();
         }
 

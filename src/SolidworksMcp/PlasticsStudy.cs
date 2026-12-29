@@ -86,6 +86,7 @@ public sealed partial class SwWorker
             }
             try
             {
+                pane.OperationStarted = start;
                 pane.OnStep = Mark;
                 Mark("new");
                 pane.New(stages);

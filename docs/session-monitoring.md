@@ -27,6 +27,12 @@
 
 证据：原始请求与断言（历史归档 `../artifacts/validation/dialog-activation-01/result.json`）、等待期间的查询记录（历史归档 `../artifacts/validation/dialog-activation-01/session-monitor.json`）。可选复现脚本为 [dialog_probe.py](../tests/dialog_probe.py)，默认只验证无提示策略，只有明确提供 `--probe-legacy-prompt` 才触发旧提示。不要在无人值守的常规验收中启用该选项。
 
+## Plastics 材料库等待
+
+`native-plastics` 会保留 `isHung`、窗口清单和请求编号。加载聚合物数据库时，Windows 可能短暂报告主窗口无响应。只有同一进程、同一请求在实测的 `waitStartMs` 与 `readyMs` 之间出现该标记，且主窗口禁用、没有可操作的对话框、材料库在 20 秒内就绪，才会进一步核对恢复状态。程序须先识别材料窗口、完成材料选择、记录主窗口恢复时间，再由独立状态查询确认没有阻塞。对应样本计入 `sessionObservation.plasticsPolymerBusySamples`。
+
+窗口计数只排除已确认无标题、无内容、启用且没有阻塞标记的 `swBalloonTip` 和 `Internet Explorer_Hidden` 辅助窗口。未知窗口、材料库等待期间出现的未确认弹窗、超时或缺少恢复记录都会阻止验收通过。
+
 ## 处理规则
 
 看到弹窗时，先用 UI 读取提示，再处理已获授权且含义明确的操作。未知弹窗保持现场，不自动选择“是”。RPC 断开时核对 `processAlive`，必要时调用 `sw_connect` 重新连接；原请求可能已有部分副作用，应核对模型和文件后再决定下一步。

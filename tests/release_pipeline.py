@@ -87,6 +87,51 @@ def test_plastics_dialogs(root):
     assert not detect(events, calls[:1])
     assert not detect(events, [dict(calls[0],isError=True),calls[1]])
     assert not detect(events, [calls[0],dict(calls[1],response=dict(data=status))])
+    # In SW 2026 an empty non-modal helper can coexist with the verified material window.
+    for cls in ("swBalloonTip", "Internet Explorer_Hidden"):
+        helper = dict(windowClass=cls, handle="0xabc", title="", text=[], enabled=True,
+                      dialog=False, blocking=False, blockedOwner=False)
+        changed = copy.deepcopy(events)
+        changed[1]["status"]["windows"].append(helper)
+        assert detect(changed, calls) == {0, 1}, cls
+        for field, value in (("windowClass","unknown"),("title","warning"),("text",["OK"]),
+                             ("blockedOwner",True),("dialog",True),("blocking",True),
+                             ("enabled",False),("handle","0x82")):
+            invalid = copy.deepcopy(changed)
+            invalid[1]["status"]["windows"][-1][field] = value
+            assert not detect(invalid, calls), field
+
+    # A single delayed Windows response can only be attributed to a measured, completed
+    # polymer database load. Missing timings, a real dialog, or a failed recovery must fail.
+    loading = copy.deepcopy(events)
+    loading[0]["status"]["isHung"] = True
+    timed = copy.deepcopy(calls)
+    polymer = timed[0]["response"]["data"]["dialogs"][0]
+    polymer.update(waitStartMs=3700, readyMs=4400, restoredMs=4700)
+    assert detect(loading, timed) == {0, 1}
+    for field, value in (("waitStartMs",3500),("waitStartMs",4300),("readyMs",4100),
+                         ("restoredMs",4850),("restoredMs",4350),("readyMs",None),("verified",False)):
+        bad = copy.deepcopy(timed)
+        bad[0]["response"]["data"]["dialogs"][0][field] = value
+        assert not detect(loading, bad), field
+    for change in (dict(isHung=True),dict(connected=False),dict(processId=9),dict(potentiallyBlocked=True)):
+        bad = copy.deepcopy(timed)
+        bad[1]["response"]["data"].update(change)
+        assert not detect(loading, bad)
+    bad = copy.deepcopy(loading)
+    bad[0]["status"].update(dialogCount=1, blockingDialogCount=1,
+                            windows=[main,dict(dialog,title="聚合物",handle="0x72")])
+    assert not detect(bad, timed)
+    bad = copy.deepcopy(loading)
+    bad[1]["status"]["isHung"] = True
+    assert not detect(bad, timed)
+    long_wait = copy.deepcopy(timed)
+    info = long_wait[0]["response"]["data"]
+    for item in info["transitions"][4:]:
+        item["elapsedMs"] += 21000
+    info["dialogs"][0].update(readyMs=24000, restoredMs=25000)
+    long_wait[0]["elapsedMs"] += 21000
+    assert not detect(loading[:1], long_wait)
     dialogs[0]["verified"]=False
     assert not detect(events,calls)
     print("PASS native Plastics monitor requires identified UI actions and recovery")

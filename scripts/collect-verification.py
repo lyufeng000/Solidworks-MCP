@@ -146,6 +146,22 @@ def flow_startup_countdown(events, calls):
     return matched
 
 
+def _empty_plastics_helper(w):
+    # SOLIDWORKS can leave a non-modal balloon or browser host beside the material picker.
+    # Both helper classes must be empty, enabled, non-dialog windows with no blocking flags.
+    return (w.get('windowClass') in ('swBalloonTip', 'Internet Explorer_Hidden')
+            and w.get('title') == '' and w.get('text') == [] and w.get('enabled') is True
+            and w.get('dialog') is False and w.get('blocking') is False and w.get('blockedOwner') is False)
+
+
+def _confirmed_polymer_wait(dialog, start, elapsed, end):
+    # Selection and post-dialog frame recovery are verified in the native process.
+    wait, ready, restored = (dialog.get(k) for k in ('waitStartMs', 'readyMs', 'restoredMs'))
+    return (all(type(t) is int for t in (wait, ready, restored))
+            and start <= wait < elapsed < ready <= restored <= end
+            and ready - wait <= 20_000)
+
+
 def plastics_dialogs(events, calls):
     """Match the native dialogs actually handled during the dedicated CFPW fixture."""
     prepared = [i for i,c in enumerate(calls) if c.get("tool")=="sw_plastics_study" and
@@ -189,7 +205,7 @@ def plastics_dialogs(events, calls):
             continue
         s = event.get("status",{})
         elapsed = s.get("operationElapsedMs")
-        if (not _positive_int(elapsed) or s.get("processId")!=pid or s.get("isHung") is not False or
+        if (not _positive_int(elapsed) or s.get("processId")!=pid or s.get("connected") is not True or
                 s.get("processAlive") is not True or s.get("comOperationRunning") is not True or s.get("textTruncated") is not False):
             return set()
         step = next((steps[j]["step"] for j in range(len(times)-1) if times[j]<=elapsed<times[j+1]),None)
@@ -198,10 +214,21 @@ def plastics_dialogs(events, calls):
         windows = s.get("windows",[])
         mains = [w for w in windows if w.get("handle")==frame and w.get("windowClass","").startswith("Afx:")
                  and "Sample.SLDPRT" in w.get("title","") and not _is_dialog_window(w)]
-        visible = [w for w in windows if w not in mains]
+        handles = [w.get("handle") for w in windows]
+        if not all(handles) or len(set(handles)) != len(handles):
+            return set()
+        visible = [w for w in windows if w not in mains and not _empty_plastics_helper(w)]
         if (len(mains)!=1 or len(visible)>1 or len(visible)!=s.get("dialogCount")
                 or len(visible)!=s.get("blockingDialogCount") or (not visible and mains[0].get("enabled") is not False)):
             return set()
+        # Only attribute a Windows busy flag to loading the *polymer database* when
+        # this exact frame is disabled, no dialog is visible, the picker later opened,
+        # and both the picker and the whole operation verifiably recovered.
+        if s.get("isHung") is not False:
+            if (s.get("isHung") is not True or s.get("potentiallyBlocked") is not True or visible
+                    or step != "polymer" or mains[0].get("enabled") is not False
+                    or not _confirmed_polymer_wait(dialogs[step], times[3], elapsed, times[4])):
+                return set()
         # The frame is disabled while the add-in constructs or closes its material dialog.
         # Any surviving window must have the same handle and title verified by the CLI.
         if visible and not (visible[0].get("handle")==dialogs[step]["handle"] and
@@ -317,6 +344,8 @@ def collect(results, basic=False):
                               checksPassed=passed, checksTotal=len(checks), calls=len(calls),
                               expectedErrorCalls=sum(c.get('isError') is True for c in calls), checks=checks))
     blocked = [e for e in monitor if classify_monitor_event(e) == 'blocking']
+    if blocked:
+        failures.append('存在未确认恢复的窗口阻塞记录 ' + ', '.join(sorted({e['suite'] for e in blocked})))
     non_blocking = [e for e in monitor if classify_monitor_event(e) == 'non_blocking']
     present = {x['suite'] for x in summaries}
     cli = {}
@@ -357,6 +386,7 @@ def collect(results, basic=False):
         'toolCalls': sum(x['calls'] for x in summaries), 'expectedErrorCalls': sum(x['expectedErrorCalls'] for x in summaries),
         'sessionObservation': {'samples': len(monitor)+len(countdown)+len(handled),
             'plasticsDialogObservations': len(handled), 'plasticsDialogs': handled,
+            'plasticsPolymerBusySamples': sum(e['status']['isHung'] is True for e in handled),
             'flowStartupCountdownObservations': len(countdown), 'flowStartupCountdown': countdown,
             'unexpectedDialogObservations': len(blocked), 'dialogs': blocked,
             'nonBlockingDialogObservations': len(non_blocking), 'nonBlockingDialogs': non_blocking},
