@@ -310,8 +310,10 @@ def tolerance(c, folder, owned):
     features = {f["feature"] for item in before["components"] for f in item["features"] if f["faces"] > 0}
     assert {params["fromFeature"], params["toFeature"]} <= features
     assert {name for pair in constraints for name in pair} <= features
-    denied = unavailable(c, "sw_tolanalyst_study", doc, ["solve"], **params)
-    assert study() == before
+    # The four-component example contains holes and secondary constraints. Its
+    # nominal projection is useful, but it is outside the planar solve contract.
+    study("solve",confirm=True,expect_error=True,**params)
+    assert study()==before
     mapped = study("map",**params)
     assert mapped["engine"] == "dimxpert_assembly_projection"
     assert not mapped["nativeSolved"] and not mapped["nativeStudyCreated"]
@@ -325,8 +327,49 @@ def tolerance(c, folder, owned):
     for invalid in (dict(sequence=sequence[::-1]),dict(sequence=sequence+[sequence[-1]]),
                     dict(constraints=constraints[:2]),dict(toFeature="missing@housing-1"),dict(axis="xy")):
         study("map",expect_error=True,**{**params,**invalid})
+    left, housing, right = sequence[1], sequence[0], sequence[3]
+    by_name = {item["name"]:item for item in before["components"]}
+    for part, length in ((left,28),(right,28),(housing,50)):
+        assert any(d["axis"]=="z" and math.isclose(d["nominalMm"],length) and
+                   d["origin"].endswith("@"+part) and d["target"].endswith("@"+part)
+                   for d in by_name[part]["planeDimensions"])
+    contact = [["Plane4@"+housing,"Plane1@"+left],["Plane1@"+right,"Plane6@"+housing]]
+    planar = dict(sequence=[left,housing,right],constraints=contact,fromFeature="Plane2@"+left,
+                  toFeature="Plane2@"+right,axis="z")
+    for invalid in (dict(confirm=False), dict(axis="x"), dict(fromFeature="Plane1@"+left),
+                    dict(constraints=[["Plane6@"+housing, "Plane1@"+left],contact[1]]),
+                    dict(fromFeature="Simple Hole1@"+left)):
+        study("solve",expect_error=True,**{**planar,"confirm":True,**invalid})
+
+    def solve(chain, expected, direction):
+        data = study("solve",confirm=True,**chain)
+        assert data["nativeSolved"] and data["engine"] == "tolanalyst_minmax"
+        assert data["assembly"] == "toleranceanalysisminmax" and data["engineVersion"]
+        assert not data["nativeStudyCreated"] and not data["includesGeometricTolerances"] and not data["includesFloat"]
+        assert data["sequence"] == chain["sequence"] and data["direction"] == direction
+        lengths = data["dimensions"]
+        assert [d["component"] for d in lengths] == chain["sequence"]
+        assert all(d["annotation"] and math.isclose(d["lowerMm"],d["nominalMm"]-.5) and
+                   math.isclose(d["upperMm"],d["nominalMm"]+.5) for d in lengths)
+        n = len(lengths)
+        result = data["result"]
+        assert result["status"] == "Successful"
+        for key,value in (("nominalMm",expected), ("minimumMm",expected-.5*n), ("maximumMm",expected+.5*n),
+                          ("rssMinimumMm",expected-.5*math.sqrt(n)), ("rssMaximumMm",expected+.5*math.sqrt(n))):
+            assert math.isclose(result[key],value,rel_tol=0,abs_tol=1e-7), (result,value)
+        for key in ("contributorsMinimum","contributorsMaximum"):
+            assert sorted(x["component"] for x in result[key])==sorted(chain["sequence"])
+            assert all(math.isclose(x["percent"],100/n) for x in result[key])
+        return data
+
+    solves = [solve(planar,106,1),
+              solve(dict(planar,sequence=[housing,left,right],constraints=[contact[0][::-1],contact[1]]),106,1),
+              solve(dict(sequence=planar["sequence"][::-1],constraints=[c[::-1] for c in contact[::-1]],
+                         fromFeature=planar["toFeature"],toFeature=planar["fromFeature"],axis="z"),106,-1),
+              solve(dict(sequence=[housing,right],constraints=[contact[1]],fromFeature="Plane4@"+housing,
+                         toFeature=planar["toFeature"],axis="z"),78,1)]
     assert study()==before
-    return dict(components=before["components"],featureCount=len(features),mapped=mapped,notImplemented=denied)
+    return dict(components=before["components"],featureCount=len(features),mapped=mapped,solves=solves,notImplemented=[])
 
 
 def routing(c, folder, owned):
@@ -568,6 +611,119 @@ def same_reconstruction_source(before, after):
     return True
 
 
+def turning_reconstruction(c, folder, owned):
+    """Check two closed meridians and reject a partial revolution."""
+    shaft = [(-6,0),(-6,14),(5,14),(5,10),(18,10),(31,6),(31,0)]
+    sleeve = [(-10,3),(-10,15),(25,15),(25,8),(20,8),(20,6),(17,3)]
+    turned = []
+    for axis, profile, offset, angle, nominal in (
+        ("y",shaft,0,360,math.pi*(196*11+100*13+13*(100+60+36)/3)),
+        ("x",sleeve,4,360,math.pi*(35*225-5*64-3*(36+18+9)/3-27*9)),
+        ("y",shaft,0,215,None)):
+        stock = c.tool("sw_document_new",kind="part")["document"]
+        owned.append(stock)
+        support = {}
+        if offset:
+            front = next(f["handle"] for f in c.tool("sw_features",document=stock) if f["type"]=="RefPlane")
+            support["support"] = c.tool("sw_reference_plane",document=stock,reference=front,offsetMm=offset)["feature"]["ref"]
+        c.tool("sw_sketch_begin",document=stock,**support)
+        def point(z,r):
+            return [7+r,z] if axis=="y" else [z,9+r]
+        shapes = [dict(kind="line",start=point(*p),end=point(*q)) for p,q in zip(profile,profile[1:]+profile[:1])]
+        shapes.append(dict(kind="centerline",start=point(-15,0),end=point(40,0)))
+        drawn = c.tool("sw_sketch_entities",document=stock,entities=shapes,inferRelations=False)
+        sketch = c.tool("sw_sketch_end",document=stock)["feature"]["ref"]
+        c.tool("sw_revolve",document=stock,sketch=sketch,axis=drawn["entities"][-1]["objects"]["ref"],angleDeg=angle)
+        args = dict(document=stock)
+        if offset:
+            export = folder/"Sleeve.x_b"
+            c.tool("sw_document_save",document=stock,path=str(export))
+            digest = hashlib.sha256(export.read_bytes()).hexdigest()
+            args = dict(path=str(export))
+        original = c.tool("sw_featureworks",document=stock)
+        initial = {d["document"] for d in c.tool("sw_documents")}
+        if nominal is None:
+            c.tool("sw_featureworks",action="reconstruct",confirm=True,expect_error=True,**args)
+        else:
+            assert math.isclose(original["solids"][0]["volumeMm3"],nominal,abs_tol=1e-5)
+            rebuilt = c.tool("sw_featureworks",action="reconstruct",confirm=True,**args)
+            part = rebuilt["document"]
+            owned.append(part)
+            assert part not in initial and rebuilt["verified"] and not rebuilt["saved"]
+            assert rebuilt["engine"]=="brep_revolution" and rebuilt["nativeFeatureWorks"] is False
+            assert rebuilt["axis"]==axis and not rebuilt["layers"] and rebuilt["boxDeltaMm"] < 1e-5
+            assert len(rebuilt["features"])==1 and rebuilt["features"][0]["type"]=="Revolution"
+            turning = rebuilt["revolution"]
+            assert turning["hasCone"] and turning["throughBore"]==bool(offset)
+            assert math.dist(turning["axisPointMm"],[7,0,0] if axis=="y" else [0,9,offset])<1e-6
+            assert len(turning["profileMm"])==len(profile)
+            assert all(math.dist(p,q)<1e-6 for p,q in zip(turning["profileMm"],profile))
+            assert all(math.isclose(v,nominal,abs_tol=1e-5) for v in
+                       (turning["volumeMm3"],rebuilt["overlapMm3"],rebuilt["after"]["volumeMm3"]))
+            if offset:
+                assert hashlib.sha256(export.read_bytes()).hexdigest()==digest
+                saved = folder/"RebuiltSleeve.SLDPRT"
+                c.tool("sw_document_save",document=part,path=str(saved))
+                c.tool("sw_document_close",document=part,discardChanges=False)
+                owned.remove(part)
+                part = c.tool("sw_document_open",path=str(saved),readOnly=False)["document"]["document"]
+                owned.append(part)
+                reopened = c.tool("sw_featureworks",document=part)
+                assert not reopened["imported"] and reopened["features"]==rebuilt["features"]
+                assert math.isclose(reopened["solids"][0]["volumeMm3"],nominal,abs_tol=1e-5)
+            turned.append(rebuilt)
+            c.tool("sw_document_close",document=part,discardChanges=True)
+            owned.remove(part)
+            c.tool("sw_document_activate",document=stock)
+        assert {d["document"] for d in c.tool("sw_documents")}==initial
+        assert same_reconstruction_source(original,c.tool("sw_featureworks",document=stock))
+        c.tool("sw_document_close",document=stock,discardChanges=True)
+        owned.remove(stock)
+    return turned
+
+
+def compound_bores(c, folder, owned):
+    """A countersunk through hole at both ends and a blind counterbore."""
+    stock = plate(c,folder,owned,False,hole=True,radius=3,filename="Compound")
+    edges = c.tool("sw_geometry",document=stock,kind="edges")["items"]
+    rims = [e["handle"] for e in edges if not e.get("startMm") and not e.get("endMm")]
+    assert len(rims)==2
+    c.tool("sw_chamfer",document=stock,edges=rims,widthMm=2,angleDeg=45)
+    plane = next(f["handle"] for f in c.tool("sw_features",document=stock) if f["type"]=="RefPlane")
+    top = c.tool("sw_reference_plane",document=stock,reference=plane,offsetMm=20)["feature"]["ref"]
+    for radius, depth in ((3,8),(6,3)):
+        c.tool("sw_sketch_begin",document=stock,support=top)
+        c.tool("sw_sketch_entities",document=stock,entities=[
+            dict(kind="circle",center=[15,35],radiusMm=radius)],inferRelations=False)
+        sketch = c.tool("sw_sketch_end",document=stock)["feature"]["ref"]
+        c.tool("sw_extrude",document=stock,sketch=sketch,depthMm=depth,cut=True)
+    original = c.tool("sw_featureworks",document=stock)
+    through = math.pi*(9*16+4*(25+15+9)/3)
+    blind = math.pi*(3*36+5*9)
+    volume = 120000-through-blind
+    assert math.isclose(original["solids"][0]["volumeMm3"],volume,abs_tol=1e-5)
+    rebuilt = c.tool("sw_featureworks",action="reconstruct",document=stock,confirm=True)
+    part = rebuilt["document"]
+    owned.append(part)
+    assert rebuilt["verified"] and not rebuilt["nativeFeatureWorks"] and not rebuilt["saved"]
+    assert rebuilt["engine"]=="brep_extrusion" and rebuilt["axis"]=="z" and rebuilt["throughProfiles"]==1
+    assert len(rebuilt["features"])==3 and sum(f["type"]=="RevCut" for f in rebuilt["features"])==2
+    assert math.isclose(rebuilt["overlapMm3"],volume,abs_tol=1e-5)
+    cuts = sorted(rebuilt["revolvedCuts"],key=lambda cut: cut["axisPointMm"])
+    assert len(cuts)==2
+    for cut,center,has_cone,loss in zip(cuts,([15,35,0],[35,20,0]),(False,True),(blind,through)):
+        assert math.dist(cut["axisPointMm"],center)<1e-6
+        assert cut["hasCone"]==cut["throughBore"]==has_cone
+        assert math.isclose(cut["volumeMm3"],loss,abs_tol=1e-5)
+    c.tool("sw_document_close",document=part,discardChanges=True)
+    owned.remove(part)
+    c.tool("sw_document_activate",document=stock)
+    assert same_reconstruction_source(original,c.tool("sw_featureworks",document=stock))
+    c.tool("sw_document_close",document=stock,discardChanges=True)
+    owned.remove(stock)
+    return rebuilt
+
+
 def featureworks(c, folder, owned):
     doc = plate(c, folder, owned, False, hole=True)
     before = c.tool("sw_featureworks", action="read", document=doc)
@@ -700,7 +856,11 @@ def featureworks(c, folder, owned):
         owned.remove(stock)
     c.tool("sw_document_activate",document=doc)
     assert [d["document"] for d in c.tool("sw_documents")] == [doc]
-    return dict(read=before,notImplemented=denied,reconstructions=reconstructions,layered=layered)
+    turned = turning_reconstruction(c,folder,owned)
+    compound = compound_bores(c,folder,owned)
+    c.tool("sw_document_activate",document=doc)
+    assert [d["document"] for d in c.tool("sw_documents")] == [doc]
+    return dict(read=before,notImplemented=denied,reconstructions=reconstructions,layered=layered,turned=turned,compound=compound)
 
 
 def scan_ball(path, n=48, m=24):
@@ -1026,11 +1186,15 @@ def plastics(c,folder,owned):
     doc = c.tool("sw_document_new",kind="part")["document"]
     owned.append(doc)
     c.tool("sw_sketch_begin",document=doc)
-    c.tool("sw_sketch_entities",document=doc,entities=[{"kind":"rectangle","start":[-10,-7],"end":[10,7]}])
-    c.tool("sw_sketch_fully_define",document=doc)
+    # Anchor a corner at the datum. The centered rectangle can be left
+    # underconstrained and shrink to 14 x 14 during native auto-dimensioning.
+    c.tool("sw_sketch_entities",document=doc,entities=[{"kind":"rectangle","start":[0,0],"end":[20,14]}])
+    assert c.tool("sw_sketch_fully_define",document=doc)["constrainedStatus"] == 3
     sk = c.tool("sw_sketch_end",document=doc)["feature"]["ref"]
     part = c.tool("sw_extrude",document=doc,sketch=sk,depthMm=2,name="Cavity")
     assert math.isclose(part["validation"]["volumeMm3"],560.,abs_tol=1e-6)
+    assert part["validation"]["allSketchesFullyConstrained"]
+    assert math.dist(part["validation"]["combinedBoxMm"], [0,0,0,20,14,2]) < 1e-6
 
     def spatial(element):
         assert c.tool("sw_sketch_begin",document=doc,threeD=True)["threeD"]
@@ -1039,8 +1203,8 @@ def plastics(c,folder,owned):
         assert c.tool("sw_sketch_end",document=doc)["threeD"]
         return e["entities"][0]["objects"]["ref"]
 
-    gate = spatial({"kind":"point","position":[0,0,2]})
-    channel = spatial({"kind":"line","start":[-70,0,18],"end":[70,0,18]})
+    gate = spatial({"kind":"point","position":[10,7,2]})
+    channel = spatial({"kind":"line","start":[-60,7,18],"end":[80,7,18]})
     c.tool("sw_document_save",document=doc,path=str(folder/"Sample.SLDPRT"))
 
     def study(action,**kw):
@@ -1082,9 +1246,33 @@ def dfm(c, folder, owned):
     loaded = c.tool("sw_dfmxpress", action="load")
     assert loaded["callback"] and not loaded["analysisVerified"]
     assert c.tool("sw_dfmxpress", action="status")["callback"]
+    revision = next(i["response"]["data"]["revision"] for i in c.calls
+                    if i["tool"] == "sw_connect" and i["response"].get("ok"))
+    year = int(str(revision).split(".")[0])+1992
+    tables = Path(os.environ["ProgramData"])/"SOLIDWORKS"/f"SOLIDWORKS {year}"/"DFMXpress"
+
+    def check_size(report, hole):
+        settings = report["thresholds"]["standardSizes"]
+        assert settings["available"] and settings["units"] in ("metric","inch","both")
+        enabled = set()
+        for unit, scale in (("metric",1),("inch",25.4)):
+            if settings["units"] in (unit,"both"):
+                lines = (tables/f"{unit}.txt").read_text(encoding="utf-8-sig").splitlines()
+                enabled.update(float(row[:-2])*scale for row in lines if row.endswith("-1"))
+        assert len(enabled) == settings["enabledCount"] > 0
+        diameter, standard = hole["diameterMm"], hole["standard"]
+        error = min(abs(diameter-size) for size in enabled)
+        assert math.isclose(error,abs(diameter-standard["nearestMm"]),abs_tol=1e-10)
+        accepted = error <= settings["toleranceMm"]+1e-8
+        assert standard["withinTolerance"] == accepted
+        assert ("nonstandard_diameter" in hole["issues"]) != accepted
+        if not accepted:
+            assert standard["smallerMm"] == max((s for s in enabled if s < diameter),default=None)
+            assert standard["largerMm"] == min((s for s in enabled if s > diameter),default=None)
+
     results=[]
     for radius in (6,1):
-        stock=plate(c,folder,owned,False,hole=True,radius=radius,filename="Drilled"+str(radius))
+        stock = doc if radius == 6 else plate(c,folder,owned,False,hole=True,radius=radius,filename="Drilled1")
         report=c.tool("sw_dfmxpress",action="drill",document=stock)
         assert report["engine"]=="brep_drilling_rules" and report["nativeExecuted"] is False
         assert report["checkedSegments"]==1 and not report["skippedCylinders"], report
@@ -1094,9 +1282,82 @@ def dfm(c, folder, owned):
         assert ("diameter_below_3mm" in hole["issues"])==(radius==1)
         assert ("depth_diameter_ratio" in hole["issues"])==(10/radius>report["thresholds"]["maxDepthDiameterRatio"]+1e-9)
         assert report["flaggedSegments"]==int(bool(hole["issues"]))
+        assert not hole["partial"] and hole["areaInsidePercent"] == 100
+        assert all(e["kind"] == "opening" and e["normalDeviationDeg"] < 1e-6 for e in hole["ends"])
+        check_size(report,hole)
         results.append(report)
     c.tool("sw_dfmxpress",action="drill",document=stock,process="injection_mold",expect_error=True)
-    return dict(status=initial, loaded=loaded, drilling=results, notImplemented=denied)
+
+    def cut(doc, depth, shapes):
+        base = next(f["handle"] for f in c.tool("sw_features", document=doc) if f["type"] == "RefPlane")
+        support = c.tool("sw_reference_plane", document=doc, reference=base, offsetMm=20)["feature"]["ref"]
+        c.tool("sw_sketch_begin", document=doc, support=support)
+        c.tool("sw_sketch_entities", document=doc, entities=shapes, inferRelations=False)
+        sketch = c.tool("sw_sketch_end", document=doc)["feature"]["ref"]
+        return c.tool("sw_extrude", document=doc, sketch=sketch, depthMm=depth, cut=True)["validation"]["volumeMm3"]
+
+    def circle(x, y, r):
+        return dict(kind="circle", center=[x,y], radiusMm=r)
+
+    def segment(report, x, y, d):
+        return next(h for h in report["holes"] if math.dist(h["endsMm"][0][:2], [x,y]) < 1e-6
+                    and math.isclose(h["diameterMm"],d))
+
+    stock = plate(c,folder,owned,False,hole=True,radius=3,filename="DrillEdges")
+    volume = cut(stock,7,[circle(35,20,6),circle(65,25,4.025)])
+    expected = 120000 - math.pi*(20*9+7*(36-9+4.025**2))
+    assert math.isclose(volume,expected,abs_tol=1e-4)
+    clips = [(0,20,0),(20,56,4),(102,35,-2)]
+    volume = cut(stock,25,[circle(x,y,6) for x,y,_ in clips]+
+                 [dict(kind="rectangle",start=[63,41],end=[84,51])])
+
+    def area(distance):
+        return 36*math.acos(-distance/6)+distance*math.sqrt(36-distance*distance)
+
+    expected -= 20*(210+sum(area(d) for _,_,d in clips))
+    assert math.isclose(volume,expected,abs_tol=1e-4), (volume,expected)
+    edges = c.tool("sw_geometry",document=stock,kind="edges")["items"]
+    corner = next(e for e in edges if all(e.get(k) and math.dist(e[k][:2],[63,41]) < 1e-6
+                                          for k in ("startMm","endMm")))
+    c.tool("sw_fillet",document=stock,edges=[corner["handle"]],radiusMm=2)
+    mixed = c.tool("sw_dfmxpress",action="drill",document=stock,process="machining")
+    assert mixed["checkedSegments"] == 6 and mixed["skippedCylinders"] == 1, mixed
+    assert not mixed["nativeExecuted"] and not mixed["analysisVerified"]
+    assert mixed["flaggedSegments"] == sum(bool(h["issues"]) for h in mixed["holes"])
+    blind = segment(mixed,65,25,8.05)
+    assert math.isclose(blind["depthMm"],7) and "flat_bottom" in blind["issues"]
+    assert {e["kind"] for e in blind["ends"]} == {"opening","flat_bottom"}
+    check_size(mixed,blind)
+    shoulder, pilot = segment(mixed,35,20,12), segment(mixed,35,20,6)
+    assert math.isclose(shoulder["depthMm"],7) and math.isclose(pilot["depthMm"],13)
+    assert all("flat_bottom" not in h["issues"] for h in [shoulder,pilot])
+    assert mixed["thresholds"]["partialAreaAvailable"]
+    for x,y,d in clips:
+        h = segment(mixed,x,y,12)
+        percentage = area(d)*100/(36*math.pi)
+        assert h["partial"] and math.isclose(h["edgeDistanceMm"],d,abs_tol=1e-6)
+        assert math.isclose(h["areaInsidePercent"],percentage,abs_tol=1e-6)
+        assert ("axis_on_edge" in h["issues"]) == (d == 0)
+        assert ("partial_hole_area" in h["issues"]) == (percentage+1e-8 < mixed["thresholds"]["minAreaInsidePercent"])
+
+    stock = plate(c,folder,owned,False,filename="DrillInclined")
+    edges = c.tool("sw_geometry",document=stock,kind="edges")["items"]
+    edge = next(e for e in edges if all(e.get(k) and math.dist(e[k][::2],[0,20]) < 1e-6
+                                        for k in ("startMm","endMm")))
+    c.tool("sw_chamfer",document=stock,edges=[edge["handle"]],widthMm=16,angleDeg=45)
+    volume = cut(stock,25,[circle(8,30,4)])
+    # SOLIDWORKS labels mass at an elliptical trim as a numerical estimate.
+    # Bound the smaller removed volume separately. Check the analytic axis
+    # length, diameter, center and both normal angles directly below.
+    assert math.isclose(120000-16*16*30-volume,math.pi*16*12,rel_tol=.002),volume
+    inclined = c.tool("sw_dfmxpress",action="drill",document=stock)
+    assert inclined["checkedSegments"] == 1 and not inclined["skippedCylinders"],inclined
+    h = segment(inclined,8,30,8)
+    assert math.isclose(h["depthMm"],12) and "oblique_opening" in h["issues"]
+    assert math.isclose(h["minDepthMm"],8) and math.isclose(h["maxDepthMm"],16)
+    angles = sorted(e["normalDeviationDeg"] for e in h["ends"])
+    assert angles[0] < 1e-6 and math.isclose(angles[1],45,abs_tol=1e-6)
+    return dict(status=initial, loaded=loaded, drilling=results, mixed=mixed, inclined=inclined, notImplemented=denied)
 
 
 def visual_view(c, doc):

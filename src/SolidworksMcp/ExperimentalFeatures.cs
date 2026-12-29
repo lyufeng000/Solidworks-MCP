@@ -32,9 +32,10 @@ internal static class ExperimentalFeatures
         ["sw_routing"] = ["extend"],
         ["sw_scanto3d"] = ["surface"],
         ["sw_featureworks"] = ["reconstruct"],
-        ["sw_tolanalyst_study"] = ["map"],
+        ["sw_tolanalyst_study"] = ActionSupport.Actions["sw_tolanalyst_study"].Implemented
+            .Where(a=>a is "map" or "solve").ToArray(),
         ["sw_dfmxpress"] = ["drill"],
-        ["sw_plastics_study"] = ["preflight"],
+        ["sw_plastics_study"] = ["preflight", "batch"],
     };
 
     static readonly Dictionary<string, string> PendingScenarios = new()

@@ -112,7 +112,6 @@ def main():
         cap = c.tool("sw_capabilities")
         unsupported = {
             "sw_plastics_study": ["prepare", "mesh", "run", "finish"],
-            "sw_tolanalyst_study": ["solve"],
             "sw_dfmxpress": ["start", "run", "results", "close"],
             "sw_featureworks": ["recognize"],
         }
@@ -123,7 +122,8 @@ def main():
         partial = set(exp["pendingActions"]) | set(exp["pendingScenarios"]) | set(unsupported)
         assert not pending & partial and pending | partial <= tool_names
         assert len(pending) == len(exp["pendingTools"]) == 49 and len(partial) == 10
-        for name,op in (("sw_plastics_study","preflight"),("sw_tolanalyst_study","map"),("sw_dfmxpress","drill")):
+        for name,op in (("sw_plastics_study","preflight"),("sw_plastics_study","batch"),
+                        ("sw_tolanalyst_study","map"),("sw_tolanalyst_study","solve"),("sw_dfmxpress","drill")):
             assert op in cap["actionSupport"][name]["implemented"] and op in exp["pendingActions"][name]
         assert "reconstruct" in cap["actionSupport"]["sw_featureworks"]["implemented"]
         assert "surface" in exp["pendingActions"]["sw_scanto3d"]
@@ -161,6 +161,10 @@ def main():
         bind(model.with_name("wrong.sldprt"))
         read_study(expect_error=True)
         bind(model)
+        for jobs in ([],[query],[dict(**query,invalid=True)]):
+            c.tool("sw_plastics_study",action="batch",jobs=jobs,expect_error=True)
+        read_study("batch",jobs=[query],expect_error=True)
+        assert not c.tool("sw_addins")["connected"]
         read_study(document="invalid", expect_error=True)
         read_study("load", expect_error=True)
         for action in unsupported["sw_plastics_study"]:

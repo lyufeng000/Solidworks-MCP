@@ -13,8 +13,17 @@
     <SwDmInteropPath Condition="'$(SwDmInteropPath)' == '' and Exists('$(CommonProgramFiles)\SOLIDWORKS Shared\SolidWorks.Interop.swdocumentmgr.dll')">$(CommonProgramFiles)\SOLIDWORKS Shared\SolidWorks.Interop.swdocumentmgr.dll</SwDmInteropPath>
     <DefineConstants Condition="'$(SwFWorksInteropPath)' != ''">$(DefineConstants);HAS_FWORKS_INTEROP</DefineConstants>
     <DefineConstants Condition="'$(SwDmInteropPath)' != ''">$(DefineConstants);HAS_SWDM_INTEROP</DefineConstants>
+    <HasTaEngine Condition="Exists('$(SwInstallDir)\toleranceanalysisminmax.dll') and Exists('$(SwInstallDir)\gdtanalysis.net.dll') and Exists('$(SwInstallDir)\gdtanalysissupport.dll') and Exists('$(SwInstallDir)\generativetoleranceschemes.dll')">true</HasTaEngine>
+    <DefineConstants Condition="'$(HasTaEngine)' == 'true'">$(DefineConstants);HAS_TA_ENGINE</DefineConstants>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
+  <!-- Reference the installed optional engine. Its four vendor libraries never ship with the server. -->
+  <ItemGroup Condition="'$(HasTaEngine)' == 'true'">
+    <Reference Include="gdtanalysis.net;gdtanalysissupport;generativetoleranceschemes;toleranceanalysisminmax">
+      <HintPath>$(SwInstallDir)\%(Identity).dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="../../skills/solidworks/scripts/update.ps1" LogicalName="Solidworks.Update.ps1" />
     <PackageReference Include="ModelContextProtocol" Version="2.3.1" />

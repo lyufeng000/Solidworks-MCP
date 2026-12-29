@@ -74,7 +74,7 @@ public sealed partial class SwTools
             schemaComment,
             treeDisplay), ct, quietEvents: NormalizeReadQuiet(action));
 
-    [McpServerTool(Name = "sw_tolanalyst"), Description("TolAnalyst 公差叠加分析（1D/3D Worst-Case 最坏情况、RSS 统计法、Modified RSS、Cp/Cpk/DPMO 设计推算与良率方法 yieldMethod，三维超过 16 个独立变化项仅提供包络上界、各尺寸公差灵敏度与方差贡献占比）：action 支持 analyze/stackup/solve（默认）、extract/inspect_chain（从模型 DimXpert/驱动尺寸/装配体配合提取候选公差链）、probe/status（探测 TolAnalyst 插件与模型公差源）。探测原生 TolAnalyst 插件。当前仅支持内置公差链模型（engine=\"tolerance_chain_native\"）；可从模型自动读取，或通过 chain 传入显式公差链（含 name、nominal、plusTol/minusTol/plusMinus/upperLimit/lowerLimit、sign/sensitivity、direction[3]、geoTol、bonusTol、distribution=normal|uniform|triangular、sigmaLevel、cpk），默认长度单位 mm（可选 unit=mm|m|um|deg|rad）并在结果中附带 SI 换算值；requireAddIn=true 且原生插件不可用时抛出明确诊断异常。")]
+    [McpServerTool(Name = "sw_tolanalyst"), Description("TolAnalyst 公差叠加分析（1D/3D Worst-Case 最坏情况、RSS 统计法、Modified RSS、Cp/Cpk/DPMO 设计推算与良率方法 yieldMethod，三维超过 16 个独立变化项仅提供包络上界、各尺寸公差灵敏度与方差贡献占比）：action 支持 analyze/stackup/solve（默认）、extract/inspect_chain（从模型 DimXpert/驱动尺寸/装配体配合提取候选公差链）、probe/status（探测 TolAnalyst 插件与模型公差源）。探测原生 TolAnalyst 插件。原厂串联平面尺寸链求解请用 sw_tolanalyst_study 的 solve。此工具使用内置公差链模型（engine=\"tolerance_chain_native\"），可从模型自动读取，或通过 chain 传入显式公差链（含 name、nominal、plusTol/minusTol/plusMinus/upperLimit/lowerLimit、sign/sensitivity、direction[3]、geoTol、bonusTol、distribution=normal|uniform|triangular、sigmaLevel、cpk），默认长度单位 mm（可选 unit=mm|m|um|deg|rad）并在结果中附带 SI 换算值；requireAddIn=true 且原生插件不可用时抛出明确诊断异常。")]
     public Task<CallToolResult> TolAnalyst(
         string document = "session",
         string action = "analyze",

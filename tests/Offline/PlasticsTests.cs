@@ -1,5 +1,7 @@
 using SolidworksMcp;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 static class PlasticsTests
 {
@@ -49,9 +51,132 @@ static class PlasticsTests
             Write("WD3","Warpage results summary\n### Solid WARP V2026 Analysis has Completed ###");
             Check(files.Results("fpw",null).Completed && !files.Results("cfpw",null).Completed,
                 "a previous cooling failure affects only a request for cooling");
+            if (OperatingSystem.IsWindows()) Batch(model, files, Write, Check);
             Write("sync","wrong path");
             Check(!files.IsBound,"wrong model rejected");
         }
         finally { temp.Delete(recursive:true); }
+    }
+
+    static void Batch(string model, PlasticsStudyFiles source, Action<string, string> write, Action<bool, string> check)
+    {
+        var root = Path.GetDirectoryName(model)!;
+        string output = Path.Combine(root, "作业 queue");
+        string install = Directory.CreateDirectory(Path.Combine(root, "Plastics")).FullName;
+        string engine = Directory.CreateDirectory(Path.Combine(install, "Software", "E-Style")).FullName;
+        foreach (string name in new[] { "Cool", "Packw", "Warp" })
+            File.WriteAllText(Path.Combine(engine, name+".EXE"), "fixture");
+        write("PG3", """
+            /* 200301 Simpoe Full 3D Geometry Data-PRMC-N-XYZ */
+            1 0 0 1 8 1 1 1 1
+            1 5 1 2 3 4 0 0 0
+            2 5 5 6 7 8 0 0 0
+            1 0 0 0 0
+            2 1 0 0 0
+            3 0 1 0 0
+            4 0 0 1 0
+            5 2 0 0 0
+            6 3 0 0 0
+            7 2 1 0 0
+            8 2 0 1 0
+            [Surface_Data_3]
+            """);
+        write("PRC", """
+            [Flpk_ProcessData]
+            Strc= 31001 Matd= 0 Valu= 1.00 Sr1= 50001 Sr2= 2 | edit
+            Strc= 31002 Matd= 0 Valu= 210.00 Sr1= 0 Sr2= 0 | edit
+            Strc= 31003 Matd= 0 Valu= 60.00 Sr1= 0 Sr2= 0 | edit
+            Strc= 31004 Matd= 0 Valu= 85.00 Sr1= 0 Sr2= 0 | edit
+            Strc= 31007 Matd= 0 Valu= 1 Sr1= 0 Sr2= 0 | switch
+            [EOF]
+            """);
+        write("BC3", "[Node_Elem_Info]\n8\n2\n[EOF]\n[Gate_Info]\n1 2\n[EOF]\n[CFDcoolant_Info]\n1\n1 1 -2\n0 0 100 20 Water\n");
+        foreach (var ext in new[] { "CPU","PV3","MCH","OP3","exinfo3","CG3","BCM3" }) write(ext, ext);
+        string hash = source.InputDigest();
+        var first = new { path=model, configuration=source.Config, stages="cfpw", inputSha256=hash };
+        var second = new { path=model, configuration=source.Config, stages="fp" };
+        var jobs = JsonSerializer.SerializeToElement(new object[] { first, second });
+        JsonElement Prepare(JsonElement list, string? expected=null, string? target=null, bool confirm=false)
+            => JsonSerializer.SerializeToElement(PlasticsBatchFiles.Prepare(list,"cfpw",expected,target,confirm,install),
+                JsonSerializerOptions.Web);
+        void Deny(Action run, string name)
+        {
+            try { run(); }
+            catch (Exception e) when (e is ArgumentException or InvalidDataException or IOException)
+            {
+                check(!Directory.Exists(output) && !Directory.EnumerateDirectories(root, ".swp-*").Any(), name);
+                return;
+            }
+            throw new Exception(name);
+        }
+        var plan = Prepare(jobs);
+        string digest = plan.GetProperty("inputSha256").GetString()!;
+        var replay = plan.GetProperty("replay").GetProperty("jobs");
+        check(!plan.GetProperty("staged").GetBoolean() && !plan.GetProperty("nativeSubmitted").GetBoolean() &&
+            !plan.GetProperty("verifiedThisRun").GetBoolean() && plan.GetProperty("count").GetInt32()==2 &&
+            !Directory.Exists(output) && Prepare(replay, digest).GetProperty("inputSha256").GetString()==digest,
+            "read-only batch plans can be replayed without submitting work");
+        Deny(() => Prepare(JsonSerializer.SerializeToElement(Array.Empty<object>())), "empty batch rejected");
+        Deny(() => Prepare(JsonSerializer.SerializeToElement(Enumerable.Repeat(first,33))), "oversized batch rejected");
+        Deny(() => Prepare(JsonSerializer.SerializeToElement(new[] { first, first })), "duplicate case rejected");
+        Deny(() => Prepare(JsonSerializer.SerializeToElement(new[] { new { path=model, configuration=source.Config, exe="other" } })),
+             "unexpected executable field rejected");
+        Deny(() => Prepare(JsonSerializer.SerializeToElement(new[] { new { path=model, configuration=source.Config, inputSha256="bad" } })),
+             "stale per-case hash rejected");
+        Deny(() => Prepare(JsonSerializer.SerializeToElement(new object[] { second, first }), digest, output, true),
+             "ordered batch hash binds stage order");
+        Deny(() => Prepare(jobs, digest, output), "staging requires confirmation");
+        Deny(() => Prepare(jobs, null, output, true), "staging requires prior batch hash");
+        Deny(() => Prepare(jobs, digest, Path.Combine(source.Folder, "out"), true), "staging inside a study rejected");
+        Deny(() => Prepare(jobs, digest, output + "1@", true), "ambiguous job marker rejected");
+        File.WriteAllText(model, "changed model");
+        Deny(() => Prepare(jobs, digest, output, true), "batch detects model changes");
+        File.WriteAllText(model, "test");
+        write("CPU", "changed");
+        Deny(() => Prepare(jobs, digest, output, true), "batch detects compute settings changes");
+        write("CPU", "CPU");
+        string prc = File.ReadAllText(source.BaseName + ".PRC");
+        write("PRC", prc.Replace("Valu= 1 Sr1", "Valu= 0 Sr1"));
+        Deny(() => Prepare(JsonSerializer.SerializeToElement(new[] { second })), "batch rejects disabled PRC packing");
+        write("PRC", prc);
+        foreach (string ext in new[] { "PG3H", "PG23" })
+        {
+            write(ext, "alternate");
+            _ = source.Preflight("fp", hash, null);
+            Deny(() => Prepare(jobs, digest, output, true), $"batch alone rejects {ext} companion mesh");
+            File.Delete(source.BaseName + "." + ext);
+        }
+        write("other", "private metadata");
+        string extra = Directory.CreateDirectory(Path.Combine(source.Folder, "unrelated")).FullName;
+        File.WriteAllText(Path.Combine(extra, "part.PG3"), "unrelated geometry");
+        JsonElement manifest = Prepare(replay, digest, output, true);
+        var firstDir = Path.Combine(output, "001");
+        byte[] data = File.ReadAllBytes(Path.Combine(firstDir, "SimpoeBatchSW.Job"));
+        string expected = string.Join("", new[] { "Cool", "Packw", "Warp" }.Select(name =>
+            $"\"{firstDir}\\case\" 1@ \"{install}\\\\\" 2@|{engine}\\{name}.EXE|1{(name=="Cool"?"":" *")}\n")) + "----------\n";
+        check(data.AsSpan().StartsWith(Encoding.Unicode.GetPreamble()) &&
+            Encoding.Unicode.GetString(data.AsSpan(2))==expected &&
+            Convert.ToHexString(SHA256.HashData(data))==manifest.GetProperty("jobs")[0].GetProperty("jobSha256").GetString(),
+            "solid BatchSW task has exact UTF-16LE layout and SHA-256");
+        check(manifest.GetProperty("staged").GetBoolean() &&
+            !manifest.GetProperty("nativeSubmitted").GetBoolean() && !manifest.GetProperty("verifiedThisRun").GetBoolean() &&
+            File.ReadAllLines(Path.Combine(output, "002", "SimpoeBatchSW.Job")).Length==2 &&
+            File.Exists(Path.Combine(output, "batch.json")) && source.InputDigest()==hash &&
+            File.ReadAllBytes(source.BaseName+".PG3").SequenceEqual(File.ReadAllBytes(Path.Combine(firstDir,"case.PG3"))) &&
+            !File.Exists(Path.Combine(firstDir,"case.KD3")) && !File.Exists(Path.Combine(firstDir,"case.sync")),
+            "batch stages only solver inputs and keeps source history separate");
+        string[] expectedFiles = ["case.BC3","case.BCM3","case.CG3","case.CPU","case.exinfo3","case.MAL",
+            "case.MCH","case.OP3","case.PG3","case.PRC","case.PV3","SimpoeBatchSW.Job"];
+        check(Directory.EnumerateDirectories(output).All(dir => Directory.EnumerateFileSystemEntries(dir)
+                .Select(Path.GetFileName).ToHashSet().SetEquals(expectedFiles)),
+            "unlisted files and nested folders never enter staged tasks");
+        try { Prepare(jobs, digest, output, true); }
+        catch (ArgumentException)
+        {
+            check(data.SequenceEqual(File.ReadAllBytes(Path.Combine(firstDir, "SimpoeBatchSW.Job"))),
+                "existing batch cannot be overwritten");
+            return;
+        }
+        throw new Exception("batch overwrote prior output");
     }
 }

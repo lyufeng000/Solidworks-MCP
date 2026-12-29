@@ -1,9 +1,18 @@
+using System.Text.Json;
 using SolidWorks.Interop.sldworks;
 
 namespace SolidworksMcp;
 
 public sealed partial class SwWorker
 {
+    internal static object PlasticsBatch(string document, string action, string? path, string? configuration,
+        string stages, JsonElement? jobs, string? inputSha256, string? outputDirectory, bool confirm)
+    {
+        Need(action == "batch" && string.IsNullOrEmpty(document) && path == null && configuration == null,
+            "batch 仅接受 jobs 中的文件路径和配置，不能传顶层 document、path 或 configuration。");
+        return PlasticsBatchFiles.Prepare(jobs, stages, inputSha256, outputDirectory, confirm, ResolvePlasticsInstallDir());
+    }
+
     internal object PlasticsStudy(string document, string action, string stages, string? inputSha256)
     {
         Need(action is "load" or "read" or "results" or "preflight", "支持 load/read/results/preflight。");

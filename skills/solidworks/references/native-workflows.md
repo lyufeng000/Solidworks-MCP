@@ -62,8 +62,9 @@ Inspection 优先使用正常启动且已加载 Inspection 的 SW 实例。自�
 
 ## DFMXpress 与 TolAnalyst
 
-- `sw inspect dfmxpress` 支持 `status` 与 `load`。开发版用 `--action drill --document <零件句柄>` 读取简中或英文配置的孔深径比上限，独立检查完整内圆柱段。报告 `holes`、`issues` 和 `skippedCylinders`。`nativeExecuted=false`。`start`、`run`、`results`、`close` 未实现。
-- `sw inspect tol-study` 在活动装配体中用 `load` 加载插件，`read` 读取组件与 DimXpert 特征。开发版 `--action map` 传 `sequence`、`constraints`、`fromFeature`、`toFeature`、`axis`。从 `read` 获取特征名，约束对从后装组件指向先装组件。`fromBound`、`toBound` 可选 `min/max`。核对 `features` 的面引用，`signedDistanceMm` 是装配名义投影差。研究枚举和 `solve` 未实现。不要把特征列表解读为已存在的研究或求解结果。
+- `sw inspect dfmxpress` 支持 `status` 与 `load`。开发版用 `--action drill --document <零件句柄>` 读取简中或英文配置的孔深径比上限，独立检查孔深径比、标准孔径、平底盲孔、斜孔口和单直边部分孔。报告 `holes`、`issues` 和 `skippedCylinders`。孔深按轴心测量，斜口另核对 `minDepthMm`、`maxDepthMm`。查 `thresholds` 确认标准表和面积规则可用。`nativeExecuted=false`。`start`、`run`、`results`、`close` 未实现。
+- `sw inspect tol-study` 在活动装配体中用 `load` 加载插件，`read` 读取组件与 DimXpert 特征。开发版 `--action map` 传 `sequence`、`constraints`、`fromFeature`、`toFeature`、`axis`。从 `read` 获取特征名，约束对从后装组件指向先装组件。`fromBound`、`toBound` 可选 `min/max`。核对 `features` 的面引用，`signedDistanceMm` 是装配名义投影差。不要把特征列表解读为已存在的研究或求解结果。
+- `--action solve` 需先 `load`。从 `read` 的 `components[].planeDimensions` 选取尺寸，传入上述测量和约束以及 `--confirm true`。限 2–32 件串联，每个新组件有一对反向重合面，每件有一个直接连接两面的有效 DimXpert 尺寸公差，所有平面垂直于测量轴。核对 `nativeSolved=true`、`engine=tolanalyst_minmax`、`result.status=Successful` 和两组贡献项。仅计算尺寸公差，不含形位公差、紧固件浮动和孔阵列。原厂引擎在内存中计算，不读写装配体研究。
 - 内置 `sw inspect dfm` 和 `sw inspect tolanalyst` 可做独立估算。写报告时保留各自的计算依据。
 
 ## SOLIDWORKS Plastics
@@ -72,6 +73,7 @@ Inspection 优先使用正常启动且已加载 Inspection 的 SW 实例。自�
 - 开发版 `preflight` 可检查已绑定的 200301 版 PG3 体网格、工艺段、材料和边界记录。`cfpw` 需要冷却通道和冷却液入口。再次预检时传 `inputSha256` 核对算例文件是否变化。不能据此断定网格对应最新 CAD 几何或求解器已获许可。
 - 开发版 `read`、`results`、`preflight` 也支持 `--path <零件绝对路径> --configuration <配置名>` 离线读取。不要同时传 `document`。此模式不启动 SOLIDWORKS，要求 `.sync` 绑定当前路径，不能替代求解。
 - `results` 只读已有文件。`stages` 可取 `fp`、`fpw` 或 `cfpw`。核对 `bound`、`completed` 和各阶段报告。无法证明历史文件对应当前模型版本，`verifiedThisRun` 始终为 `false`。
+- 开发版 `--action batch --jobs <JSON数组>` 预检 1–32 个普通 PG3 工况。每项传 `path`、`configuration`，可选 `stages` 与 `inputSha256`。保压开关 31007 必须启用，拒绝伴随 PG3H、PG23 的网格。核对 `jobs[].preflight` 后，按 `replay` 原顺序传入工况和批次摘要，获准后加 `--output-directory <新目录> --confirm true`。核对 `batch.json`、各任务 `jobSha256` 和原目录。任务含绝对路径，请勿搬移。`cfpw` 采用实物模板，`fp`、`fpw` 来自静态映射。`staged=true` 仅代表生成文件，`nativeSubmitted=false`。不要覆盖全局队列。
 - `prepare`、`mesh`、`run`、`finish` 未实现。不能创建水道、分配材料或提交原厂求解。
 - `sw sim plastics` 可检索材料、解析 PRC 和估算。报告须标明计算引擎。
 
@@ -90,7 +92,7 @@ Inspection 优先使用正常启动且已加载 Inspection 的 SW 实例。自�
 - 用 `action=fit` 拟合平面、球面、柱面或锥面，可通过 `facetIndices` 限定范围。`output=surface` 或 `solid` 需要 `confirm=true` 和 `toleranceMm`。核对最大拟合误差和生成几何。
 - 开发版先用 `sw doc capabilities` 确认以下动作已列入 `implemented`。2.1.0 正式版缺少这两项能力。
 - `sw feature scan --action surface --document <句柄>` 对无孔、无折叠且投影为矩形的网格生成双三次 B 样条拟合报告。可给 `axis` 指定投影法向，或用 `facetIndices` 选面。至少 16 个顶点，最多 100000 个三角面。建议预览时也给定目标 `--tolerance-mm`，单片超差时规则网格可自适应分区并拼接，最多 256 片。检查 `fit.patchCount` 及 `fit.meshErrorBoundMm` 后，经授权再传 `--output surface --tolerance-mm <正数> --confirm true`。核对 `verified`、`maxNativeDistanceMm` 和面积。写入当前文档，不启动向导，不传 `detail`。
-- `sw feature recognize --action read` 读取现有实体、导入节点和特征。`--action reconstruct --confirm true` 通过实体几何重建 X/Y/Z 直拉伸、贯穿切除、平底盲孔和单轮廓台阶（最多 16 层），使用 `--document <活动零件句柄>` 或 `--path <本地 Parasolid 文件>`。限单实体，轮廓仅含直线、圆和圆弧。单层矩形截面可还原纵向等距 45° 倒角与圆角。核对 `layers` 和 `finishes`。检查 `verified`、`differenceMm3` 和 `boxDeltaMm`。结果位于新零件，使用返回的 `document` 另存。该方法不恢复原设计历史。原厂 FeatureWorks 的 `action=recognize` 仍未实现。
+- `sw feature recognize --action read` 读取现有实体、导入节点和特征。`--action reconstruct --confirm true` 通过实体几何重建 X/Y/Z 直拉伸、贯穿切除、平底盲孔和单轮廓台阶（最多 16 层），使用 `--document <活动零件句柄>` 或 `--path <本地 Parasolid 文件>`。限单实体，轮廓仅含直线、圆和圆弧。单层矩形截面可还原纵向等距 45° 倒角与圆角。核对 `layers` 和 `finishes`。完整同轴的轴、套筒和锥段可重建为回转特征，检查 `revolution.profileMm`。多边形等截面直板可含至多 16 个独立同向孔轴，锥形沉头和台阶沉孔见 `revolvedCuts`。两种新路径均限 256 面。检查 `verified`、`differenceMm3` 和 `boxDeltaMm`。结果位于新零件，使用返回的 `document` 另存。该方法不恢复原设计历史。原厂 FeatureWorks 的 `action=recognize` 仍未实现。
 
 ## Visualize 与运动
 

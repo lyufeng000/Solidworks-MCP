@@ -93,7 +93,7 @@ internal sealed partial class PlasticsStudyFiles
         return new(counts[5],counts[6],counts[7],counts[8],cavity,min,info.Nodes);
     }
 
-    internal object Preflight(string stages,string? inputSha256,string? document)
+    internal object Preflight(string stages,string? inputSha256,string? document, bool requirePack=false)
     {
         if (stages is not ("fp" or "fpw" or "cfpw")) throw new ArgumentException("stages=fp/fpw/cfpw。");
         if (!IsBound) throw new InvalidDataException(".sync 未绑定到指定零件。");
@@ -104,7 +104,7 @@ internal sealed partial class PlasticsStudyFiles
         var geometry=InspectSolidMesh(mesh);
         var inputs=Inputs();
         if (string.IsNullOrWhiteSpace(inputs.Polymer)) throw new InvalidDataException("未取得聚合物材料名称。");
-        int processSections=PlasticsProcessFile.ValidateSections(Text("PRC"));
+        int processSections=PlasticsProcessFile.ValidateSections(Text("PRC"),requirePack);
         string bc=Text("BC3");
         bool gateRecord=Match(bc,@"^\[Gate_Info\]\n[ \t]*[1-9]\d*[ \t]+\d+[^\n]*\n(?:[ \t]*\d+[^\n]*\n)*\[EOF\]").Success;
         if (!gateRecord) throw new InvalidDataException("未找到浇口记录。");

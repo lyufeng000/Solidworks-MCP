@@ -2,6 +2,11 @@
 
 ## 未发布
 
+- `sw_tolanalyst_study.solve` 调用本机 TolAnalyst 极值引擎，输出串联平面尺寸链的极限、RSS 和贡献项。`read` 新增候选平面尺寸，`map` 保留只读投影。
+- `sw_plastics_study.batch` 批量校验已有体网格算例。使用输入摘要和确认参数，在新目录生成单独的原厂格式任务、工况输入和可重放清单。不写共享队列，不提交求解。
+- `sw_featureworks.reconstruct` 增加同轴完整回转件和直板上的锥形沉头、台阶沉孔组合。
+- `sw_dfmxpress.drill` 增加平底盲孔、斜孔口、边缘部分孔和用户启用的标准孔径检查。
+
 - `sw_scanto3d.surface` 支持从矩形投影的三角网格拟合双三次 B 样条曲面。给定公差时支持规则网格自动分区、连续拼接和原生曲面回读。
 - `sw_featureworks.reconstruct` 从单实体或 Parasolid 文件独立重建直拉伸、贯穿切除、平底盲孔、台阶和部分倒角与圆角。源零件不变，在新零件中验证布尔交集、面积和包围盒。原厂 `recognize` 继续拒绝执行。
 - `sw_plastics_study` 增加离线读取路径，按配置和 `.sync` 核对算例归属，隔离未请求的冷却和翘曲阶段。

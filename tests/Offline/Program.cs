@@ -13,9 +13,11 @@ static void Check(bool condition, string test)
 PipeTests.Run().GetAwaiter().GetResult();
 CliParserBatchTests.Run().GetAwaiter().GetResult();
 ScanPatchTests.Run();
+MeridianTests.Run();
 ReviewRegressionTests.Run();
 UtilitiesTests.Run();
 PlasticsTests.Run();
+DfmDrillTests.Run();
 ScanTests.Run();
 VisualTests.Run();
 ToolboxTests.Run();

@@ -11,7 +11,7 @@ from pathlib import Path
 # The native suites cover only these actions. A successful load cannot prove a solver ran.
 ACTION_SCOPE = {
     'plastics': ('sw_plastics_study', {'load', 'read', 'results'}, {'prepare', 'mesh', 'run', 'finish'}),
-    'tolerance': ('sw_tolanalyst_study', {'load', 'read', 'map'}, {'solve'}),
+    'tolerance': ('sw_tolanalyst_study', {'load', 'read', 'map', 'solve'}, set()),
     'featureworks': ('sw_featureworks', {'read', 'reconstruct'}, {'recognize'}),
     'dfm': ('sw_dfmxpress', {'status', 'load', 'drill'}, {'start', 'run', 'results', 'close'}),
     'scanto3d': ('sw_scanto3d', {'load', 'file', 'import', 'read', 'mesh', 'fit', 'export', 'surface'}, set()),
@@ -39,7 +39,74 @@ def finite_measurement(value):
     return type(value) in (int, float) and math.isfinite(value)
 
 
-def verified_extrusion(args, data):
+def verified_tolerance(args, data):
+    """A successful plane projection alone does not demonstrate native evaluation."""
+    if (not isinstance(data, dict) or args.get('confirm') is not True or
+            data.get('nativeSolved') is not True or data.get('nativeStudyCreated') is not False or
+            data.get('engine') != 'tolanalyst_minmax' or data.get('assembly') != 'toleranceanalysisminmax' or
+            not data.get('engineVersion') or data.get('scope') != 'serial_plane_dimensions' or
+            data.get('includesGeometricTolerances') is not False or data.get('includesFloat') is not False):
+        return False
+    seq, links, result = args.get('sequence'), data.get('dimensions'), data.get('result')
+    if (not isinstance(seq,list) or not 2 <= len(seq) <= 32 or seq != data.get('sequence') or
+            not all(isinstance(name,str) and name for name in seq) or len(set(seq)) != len(seq) or
+            not isinstance(links,list) or len(links) != len(seq) or
+            not isinstance(result,dict) or result.get('status') != 'Successful'):
+        return False
+    keys = ('minimumMm','rssMinimumMm','nominalMm','rssMaximumMm','maximumMm')
+    values = [result.get(k) for k in keys]
+    if (not all(map(finite_measurement,values)) or not values[0] > 0 or
+            not values[0] <= values[1] <= values[3] <= values[4] or
+            not all(finite_measurement(data.get(k)) for k in ('fromMm','toMm')) or
+            not math.isclose(abs(data['toMm']-data['fromMm']),values[2],abs_tol=1e-5)):
+        return False
+    lower = upper = nominal = variance = 0
+    symmetric = True
+    for component, link in zip(seq,links):
+        if (not isinstance(link,dict) or link.get('component') != component or not link.get('annotation') or
+                not all(isinstance(link.get(k),dict) and finite_measurement(link[k].get('positionMm'))
+                        for k in ('entry','exit'))):
+            return False
+        lo,nom,hi = (link.get(k) for k in ('lowerMm','nominalMm','upperMm'))
+        delta = link['exit']['positionMm']-link['entry']['positionMm']
+        if (not all(map(finite_measurement,(lo,nom,hi))) or not 0 < lo <= nom <= hi or lo == hi or
+                not math.isclose(abs(delta),nom,abs_tol=1e-5)):
+            return False
+        positive = delta*(data['toMm']-data['fromMm']) > 0
+        lower += lo if positive else -hi
+        upper += hi if positive else -lo
+        nominal += nom if positive else -nom
+        symmetric &= abs(hi+lo-2*nom) < 1e-9
+        variance += ((hi-lo)/2)**2
+    if not all(math.isclose(a,b,abs_tol=1e-5) for a,b in zip((lower,nominal,upper),values[::2])):
+        return False
+    if symmetric and (abs(values[1]-(nominal-math.sqrt(variance)))>1e-5 or
+                      abs(values[3]-(nominal+math.sqrt(variance)))>1e-5):
+        return False
+    for key in ('contributorsMinimum','contributorsMaximum'):
+        items = result.get(key)
+        if (not isinstance(items,list) or not items or
+                not all(isinstance(c,dict) and c.get('component') in seq and c.get('feature') and
+                        finite_measurement(c.get('percent')) and 0 < c['percent'] <= 100.0001 for c in items) or
+                not math.isclose(sum(c['percent'] for c in items),100,abs_tol=.0001)):
+            return False
+    return True
+
+
+def verified_meridian(profile):
+    if not isinstance(profile,dict):
+        return False
+    points = profile.get('profileMm')
+    volume = profile.get('volumeMm3')
+    if (not isinstance(points,list) or not 3 <= len(points) <= 258 or
+            not all(isinstance(p,list) and len(p)==2 and all(map(finite_measurement,p)) and p[1]>=0 for p in points) or
+            not finite_measurement(volume) or volume<=0):
+        return False
+    integral = sum((y-x)*(r*r+r*s+s*s) for (x,r),(y,s) in zip(points,points[1:]+points[:1]))
+    return math.isclose(math.pi*abs(integral)/3,volume,rel_tol=1e-7,abs_tol=1e-6)
+
+
+def verified_reconstruction(args, data):
     if not isinstance(data, dict) or not all(isinstance(data.get(k), dict) for k in ('before', 'after')):
         return False
     original = data['before'].get('volumeMm3')
@@ -48,7 +115,19 @@ def verified_extrusion(args, data):
     delta = data.get('boxDeltaMm')
     if not all(map(finite_measurement, (original, rebuilt, overlap, delta))):
         return False
-    return (args.get('confirm') is True and data.get('engine') == 'brep_extrusion' and
+    if data.get('engine') == 'brep_revolution':
+        features = data.get('features')
+        if (not verified_meridian(data.get('revolution')) or not isinstance(features,list) or
+                len(features)!=1 or not isinstance(features[0],dict) or features[0].get('type')!='Revolution' or
+                not math.isclose(data['revolution']['volumeMm3'],original,rel_tol=1e-7,abs_tol=1e-6)):
+            return False
+    elif data.get('engine') == 'brep_extrusion':
+        cuts = data.get('revolvedCuts',[])
+        if not isinstance(cuts,list) or len(cuts)>16 or not all(map(verified_meridian,cuts)):
+            return False
+    else:
+        return False
+    return (args.get('confirm') is True and
             data.get('nativeFeatureWorks') is False and data.get('verified') is True and
             bool(data.get('document')) and data['document'] != args.get('document') and bool(data.get('features')) and
             original > 0 and rebuilt > 0 and 0 < overlap <= min(original, rebuilt) and 0 <= delta <= 1e-5 and
@@ -90,6 +169,8 @@ def action_evidence(case, calls):
                 refused.add(action)
         elif call.get('isError') is False and response.get('ok') is True:
             data = response.get('data') or {}
+            if case == 'tolerance' and action == 'solve' and not verified_tolerance(args,data):
+                return None
             if case == 'tolerance' and action == 'map':
                 if (not isinstance(data, dict) or data.get('nativeSolved') is not False or
                         data.get('nativeStudyCreated') is not False or data.get('engine') != 'dimxpert_assembly_projection' or
@@ -110,7 +191,7 @@ def action_evidence(case, calls):
                                 for h in data['holes'])):
                     return None
             if case == 'featureworks' and action == 'reconstruct':
-                if not verified_extrusion(args, response.get('data') or {}):
+                if not verified_reconstruction(args, response.get('data') or {}):
                     return None
             if case == 'scanto3d' and action == 'surface':
                 if args.get('output', 'report') == 'report':

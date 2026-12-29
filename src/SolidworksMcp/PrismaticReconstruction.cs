@@ -65,7 +65,7 @@ public sealed partial class SwWorker
             var surface = (ISurface)face.GetSurface();
             if (surface.IsPlane()) planes.Add((face,(double[])surface.PlaneParams));
             else if (surface.IsCylinder()) cylinders.Add((double[])surface.CylinderParams);
-            else throw new ArgumentException("只支持由平面和轴向圆柱面围成的直拉伸件。");
+            else throw new ArgumentException("仅支持轴向拉伸件及完整同轴圆柱、圆台和平端面构成的回转件。");
         }
         var box = metrics.BoxMm;
         foreach (int axis in new[]{2,1,0}.OrderBy(i => box[i+3]-box[i]))
@@ -176,13 +176,18 @@ public sealed partial class SwWorker
                 else source = Document(document!);
                 var body = SingleReconstructionBody(source);
                 var before = MeasureBody(body);
-                var levels = RecognizeLayers(body,before);
-                var section = levels[0].Section;
+                var revolution = RecognizeTurning(body,before);
+                var plate = revolution == null ? RecognizeBoredPlate(body,before) : null;
+                TurningProfile[] revolvedCuts = plate?.Cuts ?? [];
+                Level[] levels = revolution != null ? [] :
+                    plate != null ? [new(plate.Section)] : RecognizeLayers(body,before);
+                int axis = revolution?.Axis ?? levels[0].Section.Axis;
                 CornerFinish[] finishes = [];
                 if (levels.Length == 1 && levels[0].BlindDepthMm == null)
                 {
-                    (section,finishes) = RestoreCorners(section,before.BoxMm);
+                    var (section,restored) = RestoreCorners(levels[0].Section,before.BoxMm);
                     levels[0] = new(section);
+                    finishes = restored;
                 }
                 var template = App.GetDocumentTemplate(1,"",0,0,0);
                 Need(File.Exists(template), "未找到零件模板。");
@@ -192,6 +197,11 @@ public sealed partial class SwWorker
                 ownedDocuments.Add(created);
                 Need(Items(((IPartDoc)doc).GetBodies2(-1,false)).Length == 0, "零件模板已包含几何体。");
                 int expected = finishes.Length;
+                if (revolution != null)
+                {
+                    RebuildTurning(doc,created,revolution);
+                    expected++;
+                }
                 foreach (var level in levels)
                 {
                     var profile = level.Section;
@@ -199,12 +209,17 @@ public sealed partial class SwWorker
                     expected++;
                     if (profile.Loops.Length <= 1) continue;
                     var endFace = Items(SingleReconstructionBody(doc).GetFaces()).OfType<IFace2>()
-                        .Single(f => f.Normal is double[] { Length: >= 3 } n && n[section.Axis] > .999999999 &&
-                            Math.Abs(((double[])((ISurface)f.GetSurface()).PlaneParams)[section.Axis+3]*1000-profile.HighMm) < 1e-5);
+                        .Single(f => f.Normal is double[] { Length: >= 3 } n && n[axis] > .999999999 &&
+                            Math.Abs(((double[])((ISurface)f.GetSurface()).PlaneParams)[axis+3]*1000-profile.HighMm) < 1e-5);
                     RebuildSection(doc,created,profile,endFace,level.BlindDepthMm);
                     expected++;
                 }
-                foreach (var finish in finishes) RestoreEdge(doc,created,section,finish);
+                foreach (var cut in revolvedCuts)
+                {
+                    RebuildTurning(doc,created,cut,true);
+                    expected++;
+                }
+                foreach (var finish in finishes) RestoreEdge(doc,created,levels[0].Section,finish);
                 var result = SingleReconstructionBody(doc);
                 var after = MeasureBody(result);
                 int allocated = 0, released = 0;
@@ -229,10 +244,11 @@ public sealed partial class SwWorker
                 }
                 Document(created);
                 complete = true;
-                return new { action = "reconstruct", engine = "brep_extrusion", nativeFeatureWorks = false,
-                    document = created, sourceDocument = document, path, features, axis = "xyz"[section.Axis].ToString(),
-                    depthMm = levels[^1].Section.HighMm-section.LowMm, finishes,
-                    throughProfiles = levels.Where(l => l.BlindDepthMm == null).Sum(l => l.Section.Loops.Length-1),
+                return new { action = "reconstruct", engine = revolution == null ? "brep_extrusion" : "brep_revolution",
+                    nativeFeatureWorks = false, document = created, sourceDocument = document, path, features,
+                    axis = "xyz"[axis].ToString(), depthMm = before.BoxMm[axis+3]-before.BoxMm[axis], finishes, revolution, revolvedCuts,
+                    throughProfiles = levels.Where(l => l.BlindDepthMm == null).Sum(l => l.Section.Loops.Length-1)
+                        + revolvedCuts.Count(c => c.ThroughBore),
                     layers = levels.Select(l => new { l.Section.LowMm,l.Section.HighMm,
                         cutProfiles = l.Section.Loops.Length-1,l.BlindDepthMm }).ToArray(), before, after,
                     overlapMm3, differenceMm3, boxDeltaMm, verified = true, saved = false };

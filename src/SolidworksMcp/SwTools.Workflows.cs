@@ -7,12 +7,12 @@ namespace SolidworksMcp;
 
 public sealed partial class SwTools
 {
-    [McpServerTool(Name = "sw_tolanalyst_study"), Description("活动装配体用 load 加载 TolAnalyst，read 通过 COM 读取顶层零部件、配置与 DimXpert 特征。map 需要 fromFeature、toFeature、sequence 和 constraints，映射特征名@组件名，约束从后装组件指向先装组件，沿 axis=x/y/z 读装配投影极值（fromBound/toBound=min/max）与有符号距离，单位 mm。原厂研究枚举与 solve 未实现，solve 返回 FEATURE_NOT_IMPLEMENTED。独立公差链计算请用 sw_tolanalyst。")]
+    [McpServerTool(Name = "sw_tolanalyst_study"), Description("活动装配体用 load 加载 TolAnalyst，read 通过 COM 读取顶层零部件、配置与 DimXpert 特征，planeDimensions 列出候选的平面尺寸公差。map 需要 fromFeature、toFeature、sequence 和 constraints，映射特征名@组件名，约束从后装组件指向先装组件，沿 axis=x/y/z 读装配投影极值（fromBound/toBound=min/max）与有符号距离，单位 mm。solve 需先 load、confirm=true。沿测量轴求解 2..32 件串联的平行平面，基准件可在链中间，每个新组件与先装组件有一对重合面，每件两面间有直接 DimXpert 线性尺寸公差。调用本机 TolAnalyst 极值引擎，不含形位公差、浮动或原厂研究读写。独立公差链计算请用 sw_tolanalyst。")]
     public Task<CallToolResult> TolStudy(string document = "", string action = "read", string? fromFeature = null,
         string? toFeature = null, string fromBound = "max", string toBound = "max", string axis = "x",
         string[]? sequence = null, string[][]? constraints = null, bool confirm = false,
         CancellationToken ct = default) => DoAction("sw_tolanalyst_study", action, w =>
-            action == "map" ? w.MapTolerance(document,fromFeature,toFeature,fromBound,toBound,axis,sequence,constraints)
+            action is "map" or "solve" ? w.MapTolerance(document,fromFeature,toFeature,fromBound,toBound,axis,sequence,constraints,action=="solve",confirm)
                             : w.TolStudy(document, action), ct,
             quietEvents: action == "load");
 
@@ -32,7 +32,7 @@ public sealed partial class SwTools
         string mountMode = "fastener", string? shaft = null, CancellationToken ct = default) => Do(w => w.Toolbox(action, new(standard, query, offset, limit, item, size,
             lengthMm, display, choices, path, document, part, component, hole, seat, confirm, mountMode, shaft)), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_featureworks"), Description("read 读取零件 document 的实体指标、导入节点和已有特征。reconstruct 以 SOLIDWORKS B-Rep 独立重建 X/Y/Z 直拉伸、通孔、平底盲孔与连续单轮廓台阶（最多 16 层），单层矩形可还原平行于拉伸方向的等距 45° 倒角与圆角，document 或本地 Parasolid path 二选一，需 confirm=true。在新零件生成可编辑特征并核验交集、面积和尺寸，不保存。原厂 FeatureWorks 的 recognize 自动识别未实现，返回 FEATURE_NOT_IMPLEMENTED。")]
+    [McpServerTool(Name = "sw_featureworks"), Description("read 读取零件 document 的实体指标、导入节点和已有特征。reconstruct 以 SOLIDWORKS B-Rep 独立重建 X/Y/Z 直拉伸、通孔、平底盲孔与连续单轮廓台阶（最多 16 层），单层矩形可还原平行于拉伸方向的等距 45° 倒角与圆角。支持完整同轴阶梯轴、锥轴和套筒回转，以及多边形直板最多 16 个独立同向孔轴的沉头、台阶沉孔和直孔组合。document 或本地 Parasolid path 二选一，需 confirm=true。在新零件生成可编辑特征并核验交集、面积和尺寸，不保存。原厂 FeatureWorks 的 recognize 自动识别未实现，返回 FEATURE_NOT_IMPLEMENTED。")]
     public Task<CallToolResult> FeatureWorks(string action = "read", string? document = null, string? path = null,
         bool confirm = false, int timeoutSeconds = 120, CancellationToken ct = default) =>
         DoAction("sw_featureworks", action, w => w.FeatureWorks(action, document, path, confirm), ct, quietEvents: action == "reconstruct");
@@ -102,7 +102,7 @@ public sealed partial class SwTools
         bool confirm = false, CancellationToken ct = default) =>
         Do(w => w.Visualize(document, action, outputDirectory, width, height, passes, settings, confirm, ct), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_dfmxpress"), Description("DFMXpress。status（默认）检查安装与回调，load 加载插件。drill 给零件 document，读取已配置的简中或英文 DFMXpress 深径比上限，以实体几何独立核查完整圆柱孔段及 3 mm 孔径建议值，不运行原厂规则引擎。start、run、results、close 未实现，返回 FEATURE_NOT_IMPLEMENTED。独立规则检查请用 sw_dfm_check。")]
+    [McpServerTool(Name = "sw_dfmxpress"), Description("DFMXpress。status（默认）检查安装与回调，load 加载插件。drill 给零件 document，读取简中或英文 DFMXpress 配置，按实体几何独立检查深径比、3 mm 孔径建议、已启用的标准孔径、平底盲孔、斜孔口和单直边部分孔。查看 skippedCylinders 和 thresholds 判断覆盖范围，不运行原厂规则引擎。start、run、results、close 未实现，返回 FEATURE_NOT_IMPLEMENTED。独立规则检查请用 sw_dfm_check。")]
     public Task<CallToolResult> DfmXpress(string action = "status", string? document = null, string process = "current",
         bool confirm = false, CancellationToken ct = default) => DoAction("sw_dfmxpress", action, w =>
             action == "drill" ? w.CheckDrilling(document,process) : w.DfmXpress(action), ct,

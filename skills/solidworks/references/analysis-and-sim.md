@@ -8,9 +8,9 @@
 
 | 命令 | 核心能力 | 引擎与单位 |
 |---|---|---|
-| `sw inspect dfmxpress` | 探测和加载原厂插件 | `start/run/results/close` 未实现 |
+| `sw inspect dfmxpress` | 探测和加载插件，按配置独立检查孔段 | `start/run/results/close` 未实现 |
 | `sw inspect inspection` | 检验工程、特征提取和检验气泡 | Inspection 进程内操作 |
-| `sw inspect tol-study` | 加载插件，读取组件与 DimXpert 特征 | 原厂研究枚举与 `solve` 未实现 |
+| `sw inspect tol-study` | 装配投影、串联平面尺寸链求解 | `solve` 使用原厂极值引擎，单位 mm，不读写研究 |
 | `sw inspect dfm` | CNC / 注塑 / 钣金 / FDM 分工艺 检查（壁厚、深孔长径比、内圆角、拔模、拓扑缺陷） | 原生 B-rep + 射线（`mm` / `deg`） |
 | `sw inspect undercut` | 双向 `RayIntersections` 射线定量检测倒扣面、面积、滑块方向与 6 向候选开模评估 | 原生 B-rep（`mm²` / `deg`） |
 | `sw inspect symmetry` | 平面镜像重合体积对比与旋转对称检查（临时 `IBody2` 在 `finally` 释放，零污染） | 原生 B-rep（`mm³` / `mm`） |
@@ -101,7 +101,7 @@ sw inspect undercut --document <doc> --evaluate-candidate-directions true
 
 | 命令 | 作用 | 引擎与单位 |
 |---|---|---|
-| `sw sim plastics-study` | 加载插件，读取已有的网格、材料、阶段报告 | `prepare/mesh/run/finish` 未实现 |
+| `sw sim plastics-study` | 加载插件，读取已有算例，批量预检和隔离生成任务 | `prepare/mesh/run/finish` 未实现 |
 | `sw sim plastics` | 检索 `File.MAL` 材料库（CGS→SI）、执行 Fill / Pack / Cool / Warp 内置注塑估算；另支持 `prc_read` / `prc_sync` 配合 `--native-parameters` 按段与字段编号读取并生成修改后的 `.PRC` 副本（不改原文件、不自动求解） | `cross_wlf_heleshaw_native` / `.PRC` 副本读写（温度 `°C`、压力 `MPa`、几何 `mm`、时间 `s`，原生文件按字段定义） |
 | `sw sim costing` | 探测模板或核算机加工/钣金/注塑/铸造/3D打印/结构件单件与批量成本分解 | `sldcostingapi` / `brep_costing` |
 | `sw sim sustainability` | 探测 `SldGreen`/GaBi 并评估碳足迹、总能耗、酸化与富营养化四指标及材料对比 | `sustainability` / `lca_native` |

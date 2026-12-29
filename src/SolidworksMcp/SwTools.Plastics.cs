@@ -6,12 +6,24 @@ namespace SolidworksMcp;
 
 public sealed partial class SwTools
 {
-    [McpServerTool(Name = "sw_plastics_study"), Description("原厂 SOLIDWORKS Plastics。已保存零件用 load 加载插件，read 查看当前配置对应的算例、网格与材料，results 读取已有文件（stages=fp/fpw/cfpw）。preflight 预检已绑定算例的 PG3 体网格、材料、工艺字段和边界记录，返回 inputSha256，可传同名参数复核，不提交求解。read/results/preflight 可用本地 .sldprt 绝对路径 path 和配置名 configuration 替代 document 离线读取，需 .sync 绑定，文件不会被修改。检查 bound 和 completed，verifiedThisRun 始终为 false。prepare、mesh、run、finish 未实现，返回 FEATURE_NOT_IMPLEMENTED。独立工程估算请用 sw_plastics。")]
+    [McpServerTool(Name = "sw_plastics_study"), Description("原厂 SOLIDWORKS Plastics。已保存零件用 load 加载插件，read 查看当前配置对应的算例、网格与材料，results 读取已有文件（stages=fp/fpw/cfpw）。preflight 预检已绑定算例的 PG3 体网格、材料、工艺字段和边界记录，返回 inputSha256，可传同名参数复核，不提交求解。read/results/preflight 可用本地 .sldprt 绝对路径 path 和配置名 configuration 替代 document 离线读取，需 .sync 绑定，文件不会被修改。检查 bound 和 completed，verifiedThisRun 始终为 false。batch 传入 jobs 数组（1..32 项，每项 path、configuration，可选 stages 和 inputSha256）预检多工况。传回批次 inputSha256、新 outputDirectory 和 confirm=true 可生成独立 BatchSW 任务与输入文件，不修改全局队列或执行求解。prepare、mesh、run、finish 未实现，返回 FEATURE_NOT_IMPLEMENTED。独立工程估算请用 sw_plastics。")]
     public Task<CallToolResult> PlasticsStudy(string document = "", string action = "read", string stages = "cfpw",
         string? gate = null, string? channel = null, string polymer = "ABS / Generic ABS", string mold = "Steel - P20",
         bool reverse = false, string? inputSha256 = null, bool confirm = false, string? path = null,
-        string? configuration = null, CancellationToken ct = default)
+        string? configuration = null,
+        [Description("仅 batch。JSON 数组，每项需要 path 和 configuration，可选 stages=fp/fpw/cfpw 与单项 inputSha256。")]
+        System.Text.Json.JsonElement? jobs = null,
+        [Description("仅 batch。已有本地父目录下的新目录，需批次 inputSha256 和 confirm=true。省略时只做预检。")]
+        string? outputDirectory = null,
+        CancellationToken ct = default)
     {
+        if (action == "batch" || jobs.HasValue || outputDirectory != null)
+        {
+            if (ActionSupport.Rejection("sw_plastics_study", action) is { } denied)
+                return Reject(denied, nameof(PlasticsStudy));
+            return Do(_ => SwWorker.PlasticsBatch(document, action, path, configuration, stages, jobs,
+                inputSha256, outputDirectory, confirm), ct, outsideComQueue: true);
+        }
         if (path != null || configuration != null)
         {
             if (ActionSupport.Rejection("sw_plastics_study", action) is { } rejected)

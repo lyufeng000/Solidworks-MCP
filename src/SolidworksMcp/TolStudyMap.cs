@@ -17,7 +17,7 @@ public sealed partial class SwWorker
     // its referenced configuration. Never activate another configuration.
     [MethodImpl(MethodImplOptions.NoInlining)]
     object MapToleranceStudy(string document,string? fromFeature,string? toFeature,string fromBound,string toBound,
-        string axis,string[]? sequence,string[][]? constraints)
+        string axis,string[]? sequence,string[][]? constraints,bool solve=false)
     {
         int coordinate = axis switch { "x"=>0,"y"=>1,"z"=>2,_=>-1 };
         Need(coordinate>=0 && (fromBound is "min" or "max") && (toBound is "min" or "max"),
@@ -102,6 +102,9 @@ public sealed partial class SwWorker
         }
         double Bound(string key,string end)=>end=="min"?bindings[key].MinMm:bindings[key].MaxMm;
         double fromMm=Bound(fromFeature!,fromBound),toMm=Bound(toFeature!,toBound);
+        if (solve)
+            return SolveTolerance(document,sequence!,constraints!,fromFeature!,toFeature!,axis,coordinate,
+                index,bindings,fromMm,toMm);
         return new { action="map",document,sequence,constraints,fromFeature,toFeature,fromBound,toBound,axis,
             features=bindings.Values,faces=total,fromMm,toMm,signedDistanceMm=toMm-fromMm,
             nativeStudyCreated=false,nativeSolved=false,engine="dimxpert_assembly_projection" };

@@ -43,23 +43,25 @@
 |---|---|
 | 实验性 · 待复验 | 功能仍可调用。本轮缺少直接成功记录，使用前请先在样件上核对结果。 |
 | 部分实验性 | 标记只覆盖[具体动作或场景](docs/tools.md#实验性功能)。例如工程图的自动出图待复验，常规视图与标注保持原有用法。 |
-| 实验性 · 未实现 | 正式版 2.1.0 有 11 个动作暂不可用，当前开发版有 10 个。调用会在操作文档前返回 `FEATURE_NOT_IMPLEMENTED`，不会转为界面操作。 |
+| 实验性 · 未实现 | 正式版 2.1.0 有 11 个动作暂不可用，当前开发版有 9 个。调用会在操作文档前返回 `FEATURE_NOT_IMPLEMENTED`，不会转为界面操作。 |
 
 最后一次 SOLIDWORKS 2026 SP5.2 实机回归在提交 `ace106e` 上暂停。协议检查和 13 个原生专项通过，42 个工具至少有一次直接成功调用。另 49 个工具列为待复验。这个数字只反映该轮覆盖范围，同一工具的其他动作可能仍在实验中。**2.1.0 尚未完成全量实机验收。** 详见[验证记录](docs/verification.md)。
 
-**开发版新增五项实验性能力，正式版 2.1.0 暂不包含这些改动。**
+**开发版扩展了五个工具的实验性能力，正式版 2.1.0 暂不包含这些改动。**
 
 | CLI 动作 | 适用范围 |
 |---|---|
-| `sw feature recognize --action reconstruct` | 从单实体或本地 Parasolid 文件重建拉伸、台阶、平底盲孔和部分倒角、圆角。结果放在新零件中。 |
+| `sw feature recognize --action reconstruct` | 从单实体或本地 Parasolid 文件重建拉伸、台阶、回转件、复合沉孔和部分倒角、圆角。结果放在新零件中。 |
 | `sw feature scan --action surface` | 从矩形投影的开口网格拟合双三次 B 样条。给定公差时可按误差对规则网格分区并拼接，默认只预览。 |
 | `sw inspect tol-study --action map` | 验证装配顺序与 DimXpert 面引用，给出装配坐标下的名义投影距离。 |
-| `sw inspect dfmxpress --action drill` | 读取本机孔深径比配置，独立检查完整圆柱孔段，返回尺寸、面引用和违规项。 |
+| `sw inspect tol-study --action solve` | 用本机 TolAnalyst 原厂引擎求解 2–32 件串联的平面尺寸链。返回极限值、RSS 上下限和贡献项，不写入研究。 |
+| `sw inspect dfmxpress --action drill` | 独立检查孔径、深径比、平底、斜孔口、部分孔和本机标准孔径，返回尺寸、面引用和违规项。 |
 | `sw sim plastics-study --action preflight` | 预检已有算例的网格单元、材料和边界记录。支持按路径离线读取和复核输入哈希。 |
+| `sw sim plastics-study --action batch` | 预检 1–32 个工况，经确认在新目录生成各自的 BatchSW 任务和输入清单。不会自动提交求解。 |
 
-[输入约束和验收指标](docs/tools.md#原生专项验收)适用于当前源码。以上操作不会启动交互向导。装配投影、孔检查和算例预检均不执行原厂求解。
+[输入约束和验收指标](docs/tools.md#原生专项验收)适用于当前源码。以上操作不会启动交互向导。`solve` 仅计算直接标注的平面尺寸公差，不计形位公差、浮动或孔阵列。
 
-开发版仍禁用 Plastics 的算例准备、网格、运行与收尾，TolAnalyst 的原厂求解，DFMXpress 的启动、运行、取结果与关闭，以及 FeatureWorks 原厂自动识别。
+开发版仍禁用 Plastics 的算例准备、网格、运行与收尾，DFMXpress 的启动、运行、取结果与关闭，以及 FeatureWorks 原厂自动识别。
 
 使用 `sw doc capabilities` 查看 `data.experimental`，用 `data.actionSupport` 核对支持的动作。MCP 客户端可调用 `sw_capabilities` 或查看 `tools/list` 的说明。
 
@@ -309,7 +311,7 @@ CLI 业务请求默认等待 600 秒。Visualize 动画按每项 120 秒加每�
 
 先读[工程图、原生插件与事件](skills/solidworks/references/native-workflows.md)，再用 `sw schema <组> <命令>` 核对参数。本机插件、语言、许可、模型和版本影响可执行范围。工具数量只统计入口。
 
-- 工程图可创建剖视、局部视图及明细表，排版后添加技术要求和公差。DFMXpress 支持探测与加载，TolAnalyst 支持读取装配体 DimXpert 特征，Plastics 支持回读已有算例。
+- 工程图可创建剖视、局部视图及明细表，排版后添加技术要求和公差。开发版还支持 DFMXpress 孔规则检查、TolAnalyst 平面尺寸链求解和 Plastics 批处理文件生成。
 - CAM 支持技术数据库查刀、文档刀库、毛坯、工序、原生差异仿真和离线后处理。NC 文件须人工复核，禁止直接上机。
 - Flow 可从模板建工程、按面配置边界与目标、控制网格、求解并读回场数据。另有独立的估算命令。
 - Routing、Toolbox、ScanTo3D、FeatureWorks 和 Visualize 的输入、确认条件和回读要求各不相同。旧版 Motion 诊断与现代 Motion 算例使用不同接口。
@@ -361,7 +363,7 @@ sw select api-search --library camworks --query "ICWApp5 GetVersion"
 | `sketch` | `sw sketch dim-set` | `sw_dimension_set` | **实验性 · 待复验** 修改已有驱动尺寸数值并触发重建（`mm` / `deg`） |
 | `sketch` | `sw sketch fully-define` | `sw_sketch_fully_define` | 自动补齐欠约束草图尺寸与可选几何关系 |
 | `sketch` | `sw sketch end` | `sw_sketch_end` | 退出草图编辑并返回草图特征句柄（`feature.ref`） |
-| `feature` | `sw feature recognize` | `sw_featureworks` | **部分实验性** 读取特征，独立重建拉伸、台阶、盲孔及部分边缘特征，原厂 recognize 未实现 |
+| `feature` | `sw feature recognize` | `sw_featureworks` | **部分实验性** 读取特征，独立重建拉伸、回转件与复合孔，原厂 recognize 未实现 |
 | `feature` | `sw feature scan` | `sw_scanto3d` | **部分实验性** ScanTo3D 网格导入导出、规则拟合与自适应双三次曲面重建 |
 | `feature` | `sw feature list` | `sw_features` | **实验性 · 待复验** 读回特征树、子特征、驱动尺寸（含 `localName`）与重建错误 |
 | `feature` | `sw feature plane` | `sw_reference_plane` | **实验性 · 待复验** 相对基准面或平面面创建带偏置距离的参考基准面（`mm`） |
@@ -404,8 +406,8 @@ sw select api-search --library camworks --query "ICWApp5 GetVersion"
 | 分组 | CLI 命令 | 兼容旧名 | 核心能力与引擎 |
 |---|---|---|---|
 | `inspect` | `sw inspect inspection` | `sw_inspection_project` | **部分实验性** 创建 Inspection 项目、提取特征并生成气泡 |
-| `inspect` | `sw inspect dfmxpress` | `sw_dfmxpress` | **部分实验性** 加载 DFMXpress，按本机配置独立检查孔段，start/run/results/close 未实现 |
-| `inspect` | `sw inspect tol-study` | `sw_tolanalyst_study` | **部分实验性** 读取 DimXpert 特征并映射装配投影，solve 未实现 |
+| `inspect` | `sw inspect dfmxpress` | `sw_dfmxpress` | **部分实验性** 按 DFMXpress 配置独立检查孔径、孔口、孔底和部分孔，start/run/results/close 未实现 |
+| `inspect` | `sw inspect tol-study` | `sw_tolanalyst_study` | **部分实验性** 读取 DimXpert、映射装配投影，调用 TolAnalyst 原厂引擎求解串联平面尺寸链 |
 | `inspect` | `sw inspect dfm` | `sw_dfm_check` | **实验性 · 待复验** 工艺筛查（`cnc` / `injection_mold` / `sheet_metal` / `fdm`），`all` 只汇总跨工艺风险 |
 | `inspect` | `sw inspect undercut` | `sw_undercut_check` | **实验性 · 待复验** 双向 `RayIntersections` 射线定量检测倒扣与 6 向候选开模方向评估 |
 | `inspect` | `sw inspect symmetry` | `sw_symmetry_check` | **实验性 · 待复验** 平面镜像重合体积对比与旋转对称检查（临时副本零污染释放） |
@@ -423,7 +425,7 @@ sw select api-search --library camworks --query "ICWApp5 GetVersion"
 | `sim` | `sw sim flow-results` | `sw_flow_results` | **实验性 · 待复验** 读取 FLD 场量与目标历史、核对判据，提取测点和规则网格 |
 | `sim` | `sw sim flow-project` | `sw_flow_project` | **实验性 · 待复验** 用模板创建或克隆 Flow 工程，调整网格、边界和计算域 |
 | `sim` | `sw sim motion-legacy` | `sw_motion_legacy` | 读取旧版 Motion 运行对象、活动装配体和机构状态 |
-| `sim` | `sw sim plastics-study` | `sw_plastics_study` | **部分实验性** 按文档或离线路径预检和读取 Plastics 算例，prepare/mesh/run/finish 未实现 |
+| `sim` | `sw sim plastics-study` | `sw_plastics_study` | **部分实验性** 读取与预检算例，隔离生成 BatchSW 任务，prepare/mesh/run/finish 未实现 |
 | `sim` | `sw sim fea` | `sw_simulation` | **实验性 · 待复验** 读取 Simulation 算例列表、网格统计、材料、约束/载荷、云图与句柄 |
 | `sim` | `sw sim fea-setup` | `sw_simulation_setup` | **实验性 · 待复验** 创建/激活/删除静力、模态、屈曲、热算例并配置材料与边界 |
 | `sim` | `sw sim fea-run` | `sw_simulation_run` | **实验性 · 待复验** 划分网格（`solid`/`shell`/`beam`/`mixed`）并执行 FEA 求解 |

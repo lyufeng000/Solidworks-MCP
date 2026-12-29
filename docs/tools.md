@@ -38,33 +38,72 @@ Document Manager 的持证文件读写与缩略图需要有效许可。Bridge �
 | `sw_inspection_project` | `add` |
 | `sw_motion_setup` | `create`、`configure`、`activate`、`delete`、`delete_feature`。本轮调用过 `create_or_configure`。 |
 | `sw_routing` | `extend` |
-| `sw_featureworks` | `reconstruct`，开发版独立重建拉伸、台阶与边缘特征 |
+| `sw_featureworks` | `reconstruct`，开发版独立重建拉伸、回转件及复合孔 |
 | `sw_scanto3d` | `surface`，开发版拟合单片或多片连续双三次曲面 |
-| `sw_tolanalyst_study` | `map` 装配投影与引用映射 |
+| `sw_tolanalyst_study` | `map` 装配投影与引用映射，`solve` 原厂串联平面尺寸链求解 |
 | `sw_dfmxpress` | `drill` 独立孔段检查 |
-| `sw_plastics_study` | `preflight` 预检算例，`results` 读取已完成的原厂算例文件。原基线仅覆盖结果文件缺失场景，开发版另有离线读取专项。 |
+| `sw_plastics_study` | `batch` 生成批处理任务，`preflight` 预检算例，`results` 读取已完成的原厂算例文件。原基线仅覆盖结果文件缺失场景，开发版另有离线读取专项。 |
 
-`notImplementedActions` 列出下一节的 10 个实验性未实现动作。它们保持禁用。
+`notImplementedActions` 列出下一节的 9 个实验性未实现动作。它们保持禁用。
 
 ## 原生专项验收
 
-`sw_capabilities` 和 `sw_coverage` 返回的 `data.actionSupport` 列出下表中 5 个工具的支持范围。开发版的 10 个未实现动作均在进入 COM 队列前返回 `errorCode=FEATURE_NOT_IMPLEMENTED` 和 `sideEffects=false`。原有参数用于兼容旧客户端。直接成功调用按工具名去重，不能据此推断每种动作均已实现。
+`sw_capabilities` 和 `sw_coverage` 返回的 `data.actionSupport` 列出下表中 5 个工具的支持范围。开发版的 9 个未实现动作均在进入 COM 队列前返回 `errorCode=FEATURE_NOT_IMPLEMENTED` 和 `sideEffects=false`。原有参数用于兼容旧客户端。直接成功调用按工具名去重，不能据此推断每种动作均已实现。
 
 | 工具 | 可用动作 | 未实现的动作 |
 |---|---|---|
-| `sw_plastics_study` | `load`、`read`、`results`、`preflight`，只读已有算例，不能证明其为本次求解 | `prepare`、`mesh`、`run`、`finish` |
-| `sw_tolanalyst_study` | `load`、`read`、`map`，读取组件并映射 DimXpert 特征 | `solve`，也无法枚举原厂研究 |
+| `sw_plastics_study` | `load`、`read`、`results`、`preflight`、`batch`，读取已有算例和生成隔离任务 | `prepare`、`mesh`、`run`、`finish` |
+| `sw_tolanalyst_study` | `load`、`read`、`map`、`solve`，映射特征并求解平面尺寸链 | 不支持原厂研究枚举和保存 |
 | `sw_dfmxpress` | `status`、`load`、`drill` | `start`、`run`、`results`、`close` |
-| `sw_featureworks` | `read` 读取现有特征，`reconstruct` 独立重建轴向拉伸件 | `recognize` 原厂自动识别 |
+| `sw_featureworks` | `read` 读取现有特征，`reconstruct` 独立重建拉伸件、回转件和复合孔 | `recognize` 原厂自动识别 |
 | `sw_scanto3d` | `load`、`file`、`import`、`read`、`export`、`mesh`、`fit`、`surface` | 不支持原厂交互向导 |
 
-开发版提供两项基于几何数据的操作。正式版 2.1.0 没有这些能力。先用 `sw doc capabilities` 核对 `actionSupport`。
+以下为开发版功能。正式版 2.1.0 没有这些能力。先用 `sw doc capabilities` 核对 `actionSupport`。
 
 - `sw_scanto3d` 的 `surface` 从活动零件读取三角网格。选区需为单片、无孔、法向一致的开口网格，投影边界为矩形，至少 16 个顶点且两个方向的采样足够，最多 100000 个三角面。可传投影法向 `axis` 和从 0 开始的 `facetIndices`，不使用向导参数 `detail`。默认 `output=report` 只返回拟合数据。无公差时拟合单片。传入 `toleranceMm` 且单片超差时，规则行列网格可沿单元边界自动细分，最多 256 片。相邻片在公共节点处共享位置和一阶导数。查看 `fit.patchCount`、`fit.uCount`、`fit.vCount` 与 `fit.meshErrorBoundMm`。写入时传 `output=surface`、`confirm=true` 和正数 `toleranceMm`。拟合误差上界 `fit.meshErrorBoundMm` 按三角面内部插值偏差和顶点误差计算。原生面最近点距离 `maxNativeDistanceMm` 是抽样值。两者均须满足公差。新曲面位于当前零件中，请核对后保存。
-- `sw_featureworks` 的 `reconstruct` 要求 `confirm=true` 和活动零件 `document` 或本地 `.x_t` / `.x_b` 文件 `path`，二选一。入口仅接受沿 X、Y 或 Z 轴直拉伸的单实体，截面由直线、圆弧、整圆组成。按垂直于轴的平面分层，至多 16 层、累计 1000 条截面边。每层需有单个连续外轮廓。内轮廓可重建为贯穿或定深切除。单层矩形可还原平行于拉伸方向的等距 45° 倒角和圆角。`layers` 和 `finishes` 给出重建记录。返回 `engine=brep_extrusion`、`nativeFeatureWorks=false`，不恢复原设计尺寸、约束或历史。校验包括体积交集、表面积、包围盒和特征错误。成功后返回新零件的 `document`，源文件不变。拔模、分叉截面和交叉孔超出支持范围。
+- `sw_featureworks` 的 `reconstruct` 要求 `confirm=true` 和活动零件 `document` 或本地 `.x_t` / `.x_b` 文件 `path`，二选一。要求单实体，轴线平行于 X、Y 或 Z。直拉伸件的截面由直线、圆弧、整圆组成。按垂直于轴的平面分层，至多 16 层、累计 1000 条截面边。每层需有单个连续外轮廓。内轮廓可重建为贯穿或定深切除。单层矩形可还原平行于拉伸方向的等距 45° 倒角和圆角。`layers` 和 `finishes` 给出重建记录。直拉伸返回 `engine=brep_extrusion`。完整同轴的阶梯轴、锥轴和套筒可重建为单个回转特征，返回 `engine=brep_revolution`，`revolution.profileMm` 为轴向坐标与半径组成的闭合截面。多边形等截面直板可组合锥形沉头、台阶沉孔、通孔或盲孔，至少有一个多段或锥形孔，最多 16 个独立同向孔轴。每轴对应一次旋转切除，查看 `revolvedCuts`。这两条路径限 256 个面，暂不支持相交孔和部分回转。所有路径均返回 `nativeFeatureWorks=false`，不恢复原设计尺寸、约束或历史。校验包括体积交集、表面积、包围盒和特征错误。成功后返回新零件的 `document`，源文件不变。拔模、分叉截面和交叉孔超出支持范围。
 - `sw_tolanalyst_study` 的 `map` 输入 `sequence`（2–64 个顶层零件）及 `constraints`（1–192 个特征对）。特征写作 `特征名@组件名`，每对从后装组件指向先装组件。基准以外每个组件都要有约束，活动配置需与引用一致。用 `fromFeature`、`toFeature` 和 `axis=x/y/z` 指定测量，`fromBound`、`toBound` 可选 `min/max`，默认 `max`。逐面回读装配持久引用，最多 512 个面。`signedDistanceMm` 是终点减起点的投影差，不包含公差传播。映射只检查引用与次序，不验证配合自由度。
-- `sw_dfmxpress` 的 `drill` 要求零件 `document`，只读简体中文或英文 DFMXpress 配置。使用本机深径比阈值和 [3 mm 孔径建议值](https://help.solidworks.com/2024/English/SolidWorks/dfmxpress/c_rules_drill_depth-to-diameter_ratio.htm?id=3caad374449b40e0926ff1ebdf20f9e3)，独立检查两端为整圆的内圆柱段。每段列出直径、深度、深径比、持久引用和 `issues`。阶梯孔分段报告。相交孔、部分圆柱等可能无法判定，查看 `skippedCylinders`。配置缺失时报错，`nativeExecuted=false`。
+- `sw_tolanalyst_study` 的 `solve` 用 `load` 已加载的 TolAnalyst 和本机 `toleranceanalysisminmax.dll`。从 `read` 的 `planeDimensions` 取得候选面，按 `map` 格式传入测量、装配顺序和约束，另传 `confirm=true`。仅支持 2–32 个顶层零件组成的一条尺寸链。每个新组件与先装组件有一对反向重合的平面。每件要有一条直接连接两面的 DimXpert 线性公差尺寸，其上下限覆盖名义值。所有平面须垂直于同一测量轴，最坏状态下测量端点不能交叉。基准件可以位于链中间。结果包含 `dimensions`、原厂 `engineVersion`，以及 `result` 中的名义值、最小值、最大值、RSS 上下限（mm）和各面的百分比贡献。只计算尺寸公差，不包含形位公差、自由状态、浮动紧固件或孔阵列。调用原厂引擎在内存中计算，不枚举或保存装配体中的研究。核对 `nativeSolved=true` 与 `result.status=Successful`。详见[原厂对分析结果的说明](https://help.solidworks.com/2026/english/SolidWorks/tolanalyst/HIDD_DVE_TA_RESULT.htm?id=32.1.3.0)。
+- `sw_dfmxpress` 的 `drill` 要求零件 `document`，只读简体中文或英文 DFMXpress 配置。使用本机深径比阈值和 [3 mm 孔径建议值](https://help.solidworks.com/2024/English/SolidWorks/dfmxpress/c_rules_drill_depth-to-diameter_ratio.htm?id=3caad374449b40e0926ff1ebdf20f9e3)，独立检查内圆柱孔段。每段列出直径、中心深度 `depthMm`、最短及最长孔深、中心深径比、持久引用和 `issues`。阶梯孔分段报告。区分[平底盲孔](https://help.solidworks.com/2025/english/SolidWorks/dfmxpress/c_rules_drill_holes_with_flat_bottoms.htm)与台肩，按[斜孔口](https://help.solidworks.com/2026/English/SolidWorks/DFMXpress/c_rules_drill_hole_entry_exit_surfaces.htm)所在平面的法向计算偏角。对[单直边部分贯通孔](https://help.solidworks.com/2026/English/SolidWorks/DFMXpress/c_rules_drill_partial_holes.htm)计算截面保留面积，检查轴线是否压边。用本机启用的[标准孔径](https://help.solidworks.com/2026/english/SolidWorks/dfmxpress/r_standard_hole_sizes_db.htm)与公差查找邻近规格。查看 `skippedCylinders`、`thresholds.standardSizes.available` 和 `thresholds.partialAreaAvailable`，缺失可选数据时跳过对应规则。没有有效深径比配置时拒绝检查。`nativeExecuted=false`。
 - `sw_plastics_study` 的 `preflight` 接受已保存且无待保存修改的活动零件 `document`，或离线 `path` 加 `configuration`。校验 `.sync` 路径、PG3 与 BC3 计数、单元节点、四面体分解的有向体积、材料名称、PRC 工艺字段与浇口记录。`cfpw` 还要求冷却通道和入口。限已验证布局的 200301 版 PG3，四项比例均为 1，文件至多 128 MiB，节点、单元各至多 100 万。`geometry` 用文件坐标单位的三次方报告体积。`inputSha256` 标识当前算例输入文件，可在下次预检传入复核，不包含零件几何，不证明算例与最新几何同步。该检查不涵盖全网格自交、全部工艺合法性或求解许可。
+- `sw_plastics_study` 的 `batch` 传 `jobs` 数组，每项含本地零件绝对路径 `path`、配置 `configuration`，可选 `stages` 和单项 `inputSha256`。限 1–32 个工况，源文件合计至多 2 GiB，同一算例可用不同阶段。要求普通 PG3 体网格、无 PG3H / PG23 伴生网格、每段 PRC 的 31007 保压开关已开启。先预检，检查每项 `preflight`。批次摘要包含顺序、阶段、安装目录、零件与求解输入。用 `replay` 中的参数加 `confirm=true` 和新目录 `outputDirectory` 生成 `batch.json`、每项独立的 `SimpoeBatchSW.Job` 与 11 个输入文件。生成后不可直接移动任务目录，任务中含绝对路径。`cfpw` 的文件布局经真实任务比对，`fp`、`fpw` 来自静态映射。`staged=true` 仅表示文件就绪。该动作不提交[原厂批处理管理器](https://help.solidworks.com/2026/english/swplastics/r_batch_manager.htm?id=b466c960cb1642fc93171bfe3decb40d)，不写共享队列，`nativeSubmitted` 和 `verifiedThisRun` 均为 `false`。
+
+### 开发版调用示例
+
+在独立测试会话中打开官方 TolAnalyst 教程的齿轮箱装配体。先执行 `load` 和 `read`，按实际返回的组件名、平面名和文档句柄调整示例。这里以壳体为基准，测量两侧盖板的外表面距离。
+
+```json
+{
+  "action": "solve", "document": "<装配体句柄>", "confirm": true, "axis": "z",
+  "sequence": ["housing-1", "round cover plate-1", "round cover plate-2"],
+  "constraints": [
+    ["Plane1@round cover plate-1", "Plane4@housing-1"],
+    ["Plane1@round cover plate-2", "Plane6@housing-1"]
+  ],
+  "fromFeature": "Plane2@round cover plate-1",
+  "toFeature": "Plane2@round cover plate-2"
+}
+```
+
+将请求保存为 `study.json`，用 `sw inspect tol-study --json-file study.json` 调用。保持文档与句柄所在会话打开。
+
+Plastics 批处理采用两步确认。用实际路径与配置名替换占位符。检查第一步的 `jobs[].preflight` 和 `replay`，再决定是否写入新目录。批次摘要与单项摘要不能互换。
+
+```powershell
+$jobs = @(
+    @{path=$modelPath; configuration=$configuration; stages='cfpw'}
+    @{path=$modelPath; configuration=$configuration; stages='fp'}
+)
+$plan = sw sim plastics-study --action batch --jobs (ConvertTo-Json -InputObject $jobs -Compress) | ConvertFrom-Json
+if (-not $plan.ok) { throw $plan.error }
+$plan.data.jobs | Select-Object path,configuration,stages,preflight
+
+# 核对完成后单独运行下段，$newDirectory 为新的本地绝对路径。
+$request = $plan.data.replay
+$request | Add-Member -NotePropertyName outputDirectory -NotePropertyValue $newDirectory
+$request | Add-Member -NotePropertyName confirm -NotePropertyValue $true
+$request | ConvertTo-Json -Depth 8 -Compress | sw sim plastics-study --stdin
+```
 
 验收汇总的 `actionCoverage` 分列成功动作和确认拒绝的动作。禁止借助操作界面补齐测试。独立估算使用 `sw_plastics`、`sw_tolanalyst`、`sw_dfm_check`，报告应说明计算依据。
 
@@ -96,17 +135,17 @@ pwsh -NoProfile -File scripts/verify.ps1 -NativeDrawingTemplate <模板> -Output
 | `sw_inspection_project` | `sw inspect inspection` | 创建 Inspection 项目、提取特征并生成气泡 |
 | `sw_cam` | `sw sim cam` | 查 CAM 技术数据库、换刀、设置毛坯和工序、仿真过切与未切、离线后处理 |
 | `sw_visualize` | `sw view visualize` | 编辑 Visualize 外观/场景/灯光/相机，导出工程、图像和动画 |
-| `sw_dfmxpress` | `sw inspect dfmxpress` | 加载 DFMXpress，按本机配置独立检查孔段，start/run/results/close 未实现 |
+| `sw_dfmxpress` | `sw inspect dfmxpress` | 按 DFMXpress 配置独立检查孔径、孔口、孔底和部分孔，start/run/results/close 未实现 |
 | `sw_flow_feature` | `sw sim flow-feature` | 按面句柄添加 Flow 边界、局部网格和面目标 |
 | `sw_flow_results` | `sw sim flow-results` | 读取 FLD 场量与目标历史、核对判据，提取测点和规则网格 |
 | `sw_flow_project` | `sw sim flow-project` | 用模板创建或克隆 Flow 工程，调整网格、边界和计算域 |
 | `sw_routing` | `sw asm routing` | 管路、线束、连接点、导线自动布设和 PCF 导出 |
 | `sw_toolbox` | `sw asm toolbox` | Toolbox 标准与规格查询、独立配置、识别安装孔及自动配合 |
-| `sw_featureworks` | `sw feature recognize` | 读取实体，独立重建拉伸、台阶、盲孔及部分边缘特征，原厂 recognize 未实现 |
+| `sw_featureworks` | `sw feature recognize` | 读取实体，独立重建拉伸、回转件与复合孔，原厂 recognize 未实现 |
 | `sw_scanto3d` | `sw feature scan` | ScanTo3D 网格导入导出、规则拟合与自适应双三次曲面重建 |
 | `sw_motion_legacy` | `sw sim motion-legacy` | 读取旧版 Motion 运行对象、活动装配体和机构状态 |
-| `sw_tolanalyst_study` | `sw inspect tol-study` | 读取 DimXpert 特征并映射装配投影，solve 未实现 |
-| `sw_plastics_study` | `sw sim plastics-study` | 预检和读取已有 Plastics 算例，prepare/mesh/run/finish 未实现 |
+| `sw_tolanalyst_study` | `sw inspect tol-study` | 读取 DimXpert、映射装配投影，调用 TolAnalyst 原厂引擎求解串联平面尺寸链 |
+| `sw_plastics_study` | `sw sim plastics-study` | 预检和读取已有 Plastics 算例，生成隔离任务，prepare/mesh/run/finish 未实现 |
 | `sw_capabilities` | 无 | 统计、单位及调用规范 |
 | `sw_addins` | action=list, license?, plugin? | 查询和绑定已加载插件、probe 检查回调、load 加载 Inspection 或 Visualize、请求 Simulation 许可、管理 CAM |
 | `sw_api_search` | query, offset, limit, library? | 检索接口、属性、方法、枚举 |

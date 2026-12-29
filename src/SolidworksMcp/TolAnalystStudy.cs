@@ -23,6 +23,27 @@ public sealed partial class SwWorker
                 .ToArray();
         }
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static object[] PlaneDimensions(IComponent2 component)
+        {
+            if (component.GetModelDoc2() is not IModelDoc2 doc ||
+                doc.ConfigurationManager.ActiveConfiguration.Name != component.ReferencedConfiguration ||
+                doc.Extension.get_DimXpertManager(component.ReferencedConfiguration,false)?.DimXpertPart is not IDimXpertPart dx ||
+                component.Transform2 is not IMathTransform matrix) return [];
+            var transform=ReadAffineTransform(matrix);
+            var result=new List<object>();
+            string suffix="@"+component.Name2;
+            foreach (var dimension in Distances(dx))
+            {
+                if (!dimension.Eligible) continue;
+                var vector=transform.TransformVector(dimension.Direction);
+                int i=Array.FindIndex(vector,v=>Math.Abs(Math.Abs(v)-1)<1e-9);
+                if (i<0) continue;
+                result.Add(new { dimension.Annotation, origin=dimension.Origin+suffix, target=dimension.Target+suffix,
+                    axis="xyz"[i].ToString(),dimension.NominalMm,dimension.LowerMm,dimension.UpperMm });
+            }
+            return result.ToArray();
+        }
     }
 
     TolDimXpertFeatureSummary[] ReadAssemblyDimXpertFeatures(IComponent2 component)
@@ -33,10 +54,15 @@ public sealed partial class SwWorker
     }
 
     internal object MapTolerance(string document,string? fromFeature,string? toFeature,string fromBound,string toBound,
-        string axis,string[]? sequence,string[][]? constraints)
+        string axis,string[]? sequence,string[][]? constraints,bool solve,bool confirm)
     {
         Need(HasDimXpertInterop(), "需要 SolidWorks.Interop.swdimxpert.dll。");
-        return MapToleranceStudy(document,fromFeature,toFeature,fromBound,toBound,axis,sequence,constraints);
+        if (solve)
+        {
+            Need(confirm,"求解需要 confirm=true。");
+            Need(App.GetAddInObject(TaClsid)!=null, "请先在活动装配体执行 load，确认 TolAnalyst 已加载。");
+        }
+        return MapToleranceStudy(document,fromFeature,toFeature,fromBound,toBound,axis,sequence,constraints,solve);
     }
 
     internal object TolStudy(string document, string action)
@@ -62,6 +88,7 @@ public sealed partial class SwWorker
         return new { action, document, loaded = Loaded(), studyEnumerationImplemented = false,
             components = components.Values.Select(c => new {
                     name = c.Name2, path = c.GetPathName(), configuration = c.ReferencedConfiguration,
+                    planeDimensions = TolAnalystDimXpertBridge.PlaneDimensions(c),
                     features = ReadAssemblyDimXpertFeatures(c).Select(f => new { name = f.Name, type = f.Type,
                         feature = $"{f.Name}@{c.Name2}", faces = f.FaceCount }).ToArray()
                 }).ToArray() };

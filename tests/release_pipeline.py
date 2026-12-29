@@ -74,7 +74,7 @@ def main():
             cp = subprocess.run([sys.executable, str(root / "scripts" / script), "--results", str(base), *args],
                                 capture_output=True, text=True, encoding="utf8", errors="replace")
             if cp.returncode != expected:
-                raise AssertionError(cp.stderr)
+                raise AssertionError(cp.stderr or cp.stdout[-2000:] or f"{script} exited with {cp.returncode}")
 
         target = json.loads((binary.parent / 'sw-target.json').read_text(encoding='utf-8-sig'))
         native = json.loads((root / 'scripts/native-suites.json').read_text(encoding='utf8'))
@@ -127,6 +127,19 @@ def main():
                         entry['response']['data'].update(engine='dimxpert_assembly_projection',nativeSolved=False,
                             nativeStudyCreated=False,fromMm=1,toMm=3,signedDistanceMm=2,
                             features=[dict(faces=[dict(reference='synthetic')])])
+                    if tool == 'sw_tolanalyst_study' and op == 'solve':
+                        seq = ['base','other']
+                        entry['arguments'].update(confirm=True,sequence=seq)
+                        percent = [dict(component=name,feature='plane',percent=50) for name in seq]
+                        entry['response']['data'].update(engine='tolanalyst_minmax',nativeSolved=True,
+                            scope='serial_plane_dimensions',assembly='toleranceanalysisminmax',engineVersion='synthetic',
+                            includesGeometricTolerances=False,includesFloat=False,nativeStudyCreated=False,
+                            fromMm=0,toMm=4,sequence=seq,dimensions=[dict(component=name,annotation='size',
+                                lowerMm=1.5,nominalMm=2,upperMm=2.5,entry=dict(positionMm=i*2),
+                                exit=dict(positionMm=i*2+2)) for i,name in enumerate(seq)],
+                            result=dict(status='Successful',minimumMm=3,maximumMm=5,nominalMm=4,
+                                        rssMinimumMm=4-.5*2**.5,rssMaximumMm=4+.5*2**.5,
+                                        contributorsMinimum=percent,contributorsMaximum=percent))
                     if tool == 'sw_dfmxpress' and op == 'drill':
                         entry['response']['data'].update(engine='brep_drilling_rules',analysisVerified=False,
                             nativeExecuted=False,checkedSegments=1,holes=[dict(diameterMm=2,depthMm=20,ratio=10)])
@@ -243,6 +256,13 @@ def main():
             operation['response']['data'][key] = True
             reject({raw:fake})
         print("PASS independent measurements mislabeled as plugin execution rejected")
+        raw = 'native-tolerance/result.json'
+        for target in ('minimumMm','contributorsMaximum','rssMaximumMm'):
+            fake = read(raw)
+            op = next(row for row in fake['calls'] if row['arguments'].get('action')=='solve')
+            op['response']['data']['result'][target] = {'contributorsMaximum': [], 'minimumMm': 2.9, 'rssMaximumMm': 4.6}[target]
+            reject({raw: fake})
+        print("PASS invalid native tolerance bounds, RSS and contributors rejected")
         raw = 'native-scanto3d/result.json'
         for preview in (True, False):
             fake = read(raw)
@@ -255,7 +275,7 @@ def main():
         print("PASS preview-only or out-of-tolerance scan surfaces rejected")
         print("PASS missing rejections, unintended actions and side effects rejected")
         smoke = read('smoke/result.json')
-        reject({'smoke/result.json': dict(smoke, calls=smoke["calls"] + [call("sw_tolanalyst_study", " SOLVE ")])})
+        reject({'smoke/result.json': dict(smoke, calls=smoke["calls"] + [call("sw_plastics_study", " RUN ")])})
         reject({'smoke/result.json': dict(smoke, checks=smoke['checks'][:13] + [dict(passed=False)], functionalSuccess=True)})
         reject({'smoke/result.json': dict(smoke, success=False, functionalSuccess=True)})
         reject({'smoke/result.json': dict(smoke, checks=[])})

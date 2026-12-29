@@ -15,23 +15,36 @@ internal static class PlasticsProcessFile
         @"^\s*Strc=\s*(3100[1-4])\s+Matd=\s*0\s+Valu=\s*(-?\d+(?:\.\d+)?)\s+Sr1=\s*(\d+)\s+Sr2=\s*(\d+)\s*\|\s*edit\s*$",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
-    private static List<Dictionary<string, Cell>> Parse(string text)
+    private static List<Dictionary<string, Cell>> Parse(string text, bool requirePack = false)
     {
         var sections = new List<Dictionary<string, Cell>>();
         Dictionary<string, Cell>? current = null;
+        bool pack = false;
         int offset = 0;
         foreach (var line in text.Split('\n'))
         {
             if (line.Trim() == "[Flpk_ProcessData]" && current == null)
             {
                 current = new();
+                pack = false;
                 sections.Add(current);
             }
             else if (current != null)
             {
-                if (line.Trim() == "[EOF]") current = null;
+                if (line.Trim() == "[EOF]")
+                {
+                    if (requirePack && !pack) throw new InvalidDataException("批处理要求每个工艺段均开启保压开关 31007。");
+                    current = null;
+                }
                 else if (line.TrimStart().StartsWith('['))
                     throw new InvalidDataException("PRC 工艺段未结束。");
+                else if (requirePack && Regex.IsMatch(line, @"^\s*Strc=\s*31007\b"))
+                {
+                    if (pack || !Regex.IsMatch(line,
+                        @"^\s*Strc=\s*31007\s+Matd=\s*0\s+Valu=\s*1\s+Sr1=\s*0\s+Sr2=\s*0\s*\|\s*switch\b"))
+                        throw new InvalidDataException("批处理仅支持开启且唯一的 PRC 31007 保压开关。");
+                    pack = true;
+                }
                 else if (Regex.IsMatch(line, @"^\s*Strc=\s*3100[1-4]\b"))
                 {
                     var match = Scalar.Match(line);
@@ -51,7 +64,7 @@ internal static class PlasticsProcessFile
         return sections;
     }
 
-    internal static int ValidateSections(string text) => Parse(text).Count;
+    internal static int ValidateSections(string text, bool requirePack = false) => Parse(text, requirePack).Count;
 
     private static string FilePath(JsonElement input)
     {
