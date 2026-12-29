@@ -104,7 +104,7 @@ sw inspect undercut --document <doc> --evaluate-candidate-directions true
 | `sw sim plastics-study` | 加载插件，读取已有算例，批量预检和隔离生成任务 | `prepare/mesh/run/finish` 未实现 |
 | `sw sim plastics` | 检索 `File.MAL` 材料库（CGS→SI）、执行 Fill / Pack / Cool / Warp 内置注塑估算；另支持 `prc_read` / `prc_sync` 配合 `--native-parameters` 按段与字段编号读取并生成修改后的 `.PRC` 副本（不改原文件、不自动求解） | `cross_wlf_heleshaw_native` / `.PRC` 副本读写（温度 `°C`、压力 `MPa`、几何 `mm`、时间 `s`，原生文件按字段定义） |
 | `sw sim costing` | 探测模板或核算机加工/钣金/注塑/铸造/3D打印/结构件单件与批量成本分解 | `sldcostingapi` / `brep_costing` |
-| `sw sim sustainability` | 探测 `SldGreen`/GaBi 并评估碳足迹、总能耗、酸化与富营养化四指标及材料对比 | `sustainability` / `lca_native` |
+| `sw sim sustainability` | **实验性**。评估碳足迹、总能耗、酸化与富营养化。要求原厂结果时传 `--require-add-in true` | `sustainability_addin` 原厂结果 / `lca_native` 内置估算 |
 
 ## 3. 结果报告要求
 

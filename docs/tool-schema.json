@@ -125,7 +125,7 @@
     },
     {
       "name": "sw_capabilities",
-      "description": "读取本机接口库覆盖统计和单位约定；接口覆盖数不等于实测数。返回 experimental 中的实验性范围，未实现动作仍不可执行。",
+      "description": "读取本机接口库覆盖统计和单位约定；接口覆盖数不等于实测数。availability 提供 Document Manager 本机就绪状态，experimental 列出实验性范围。未实现动作仍不可执行。",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -3493,7 +3493,7 @@
     },
     {
       "name": "sw_sustainability",
-      "description": "【实验性·本轮待复验】SOLIDWORKS Sustainability 生命周期环保影响评估（LCA）：action=\"probe\" 探测 Sustainability（swGreenU.dll / GaBi LCA 引擎）与本地 materials process.dat 环境数据库状态；action=\"status\" 读取活动文档表面积、质量、材料及 Sustainability 插件就绪状态（Xpress 态保持 ready=false 但指明 nativeEngineReady=true）；action=\"analyze\" 当完整 Sustainability 插件许可可用时调用原生 GaBi API（engine=\"sustainability_addin\"），否则当 requireAddIn=false 时自动启用基于真实 B-rep 质量/表面积、.sldmat 材质（含 matid 中英文映射）与 SOLIDWORKS materials process.dat 工艺清单的内置 LCA 引擎（engine=\"lca_native\"），结合制造区域/工艺、涂装、运输里程（trainKm/truckKm/boatKm/planeKm）、使用寿命与报废回收比例，计算四大指标（carbonFootprintKgCo2e、totalEnergyMj、airAcidificationKgSo2e、waterEutrophicationKgPo4e）分阶段拆解、等体积替代材料减排对比及报告导出。reportPath 必须位于已有目录且文件不能存在。内置引擎支持 json/csv/xlsx/xml/gabi/docx/md。requireAddIn=true 仅支持原生 docx/xlsx/gabi。",
+      "description": "【实验性】SOLIDWORKS Sustainability 生命周期环保影响评估（LCA）：action=\"probe\" 探测 Sustainability（swGreenU.dll / GaBi LCA 引擎）与本地 materials process.dat 环境数据库状态；action=\"status\" 读取活动文档表面积、质量、材料及 Sustainability 插件就绪状态（Xpress 态保持 ready=false 但指明 nativeEngineReady=true）；action=\"analyze\" 当完整 Sustainability 插件许可可用时调用原生 GaBi API（engine=\"sustainability_addin\"），否则当 requireAddIn=false 时自动启用基于真实 B-rep 质量/表面积、.sldmat 材质（含 matid 中英文映射）与 SOLIDWORKS materials process.dat 工艺清单的内置 LCA 引擎（engine=\"lca_native\"），结合制造区域/工艺、涂装、运输里程（trainKm/truckKm/boatKm/planeKm）、使用寿命与报废回收比例，计算四大指标（carbonFootprintKgCo2e、totalEnergyMj、airAcidificationKgSo2e、waterEutrophicationKgPo4e）分阶段拆解、等体积替代材料减排对比及报告导出。reportPath 必须位于已有目录且文件不能存在。内置引擎支持 json/csv/xlsx/xml/gabi/docx/md。requireAddIn=true 仅支持原生 docx/xlsx/gabi。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4077,7 +4077,7 @@
     },
     {
       "name": "sw_coverage",
-      "description": "当前服务进程的工具发现和调用计数。返回成功不代表原生功能或工程结果已验收。返回 experimental 中的实验性范围，未实现动作仍不可执行。",
+      "description": "当前服务进程的工具发现和调用计数。返回成功不代表原生功能或工程结果已验收。availability 提供 Document Manager 本机就绪状态，experimental 列出实验性范围。未实现动作仍不可执行。",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -4600,7 +4600,7 @@
     },
     {
       "name": "sw_docmgr",
-      "description": "【实验性·本轮待复验】SwDocumentMgr 无头文档读写服务（独立于 SwWorker COM 队列，不启动 SLDWORKS.exe）。仅从环境变量 SW_DM_LICENSE_KEY 读取用户自带授权密钥。action=status（默认）查询注册、Interop 与密钥状态；read（需 path，可选 configuration、includeReferences、includeComponents、includeTables）无头读取文件版本/摘要、自定义属性、配置、质量属性、切割清单、外部引用、组件树与 BOM 表格；set_property/delete_property（需 path、propertyName、confirm=true 及可选 configuration、propertyValue、propertyType=text/number/yesno/date/equation）无头修改属性并保存；thumbnail（需 path、outputPath，拒绝覆盖）导出预览 PNG 缩略图。",
+      "description": "【缺少独立 API 许可时不可用】SwDocumentMgr 无头文档读写服务（独立于 SwWorker COM 队列，不启动 SLDWORKS.exe）。仅从环境变量 SW_DM_LICENSE_KEY 读取用户自带授权密钥。action=status（默认）查询注册、Interop 与密钥状态；read（需 path，可选 configuration、includeReferences、includeComponents、includeTables）无头读取文件版本/摘要、自定义属性、配置、质量属性、切割清单、外部引用、组件树与 BOM 表格；set_property/delete_property（需 path、propertyName、confirm=true 及可选 configuration、propertyValue、propertyType=text/number/yesno/date/equation）无头修改属性并保存；thumbnail（需 path、outputPath，拒绝覆盖）导出预览 PNG 缩略图。",
       "inputSchema": {
         "type": "object",
         "properties": {

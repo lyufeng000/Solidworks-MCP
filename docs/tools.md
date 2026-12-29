@@ -10,24 +10,27 @@
 
 ## 实验性功能
 
-`sw_capabilities` 和 `sw_coverage` 均返回 `data.experimental`。`evidenceCommit` 标明实机记录对应的源码提交。标记只改变功能说明，调用参数、许可要求、写入确认和错误保护保持原样。
+用 `sw_capabilities` 或 `sw_coverage` 查询工具状态。两者均返回 `data.availability` 和 `data.experimental`。标记不改变参数、许可要求、写入确认或错误保护。
+
+- **Document Manager 缺少独立 API 许可时不可用**。`data.availability.sw_docmgr` 返回 `available`、`licenseKeyConfigured` 和不可用时的 `reason`。环境就绪只表示已检测到组件和密钥配置，密钥有效性取决于实际调用。缺许可时仍可查询 `status`，读取返回 `available=false`，写入与缩略图导出被拒绝。
+- **Sustainability 为实验性功能**。`data.experimental.tools` 单独列出 `sw_sustainability`。要求原厂结果时传 `requireAddIn=true`，并检查 `engine` 是否为 `sustainability_addin`。
 
 ### 本轮待复验
 
-`pendingTools` 列出该轮缺少直接成功记录的 49 个工具，包括以往版本已有实测记录、本轮未跑到的工具。以下工具可以继续按原方式调用。
+`data.experimental.evidenceCommit` 指向历史基线 `ace106e`。2.2.2 将上述两个工具从 `pendingTools` 移出。其余 47 个工具沿用原有标记，已在 2.2.1 完成[指定用例复验](verification.md)。
 
 | CLI 分组 | 实验性 · 待复验 |
 |---|---|
 | `asm` | `sw_component_transform` |
-| `doc` | `sw_bridge`、`sw_docmgr` |
+| `doc` | `sw_bridge` |
 | `feature` | `sw_chamfer`、`sw_circular_pattern`、`sw_features`、`sw_fillet`、`sw_linear_pattern`、`sw_loft`、`sw_reference_plane`、`sw_revolve`、`sw_sweep` |
 | `inspect` | `sw_compare_documents`、`sw_curvature_check`、`sw_design_checker`、`sw_dfm_check`、`sw_dimxpert`、`sw_draft_analysis`、`sw_geometry_analysis`、`sw_hole_alignment`、`sw_symmetry_check`、`sw_thickness_analysis`、`sw_tolanalyst`、`sw_undercut_check` |
 | `select` | `sw_array_read`、`sw_reference_create`、`sw_reference_resolve`、`sw_select` |
-| `sim` | `sw_costing`、`sw_flow`、`sw_flow_feature`、`sw_flow_project`、`sw_flow_results`、`sw_flow_run`、`sw_flow_setup`、`sw_plastics`、`sw_simulation`、`sw_simulation_advanced`、`sw_simulation_results`、`sw_simulation_run`、`sw_simulation_setup`、`sw_sustainability` |
+| `sim` | `sw_costing`、`sw_flow`、`sw_flow_feature`、`sw_flow_project`、`sw_flow_results`、`sw_flow_run`、`sw_flow_setup`、`sw_plastics`、`sw_simulation`、`sw_simulation_advanced`、`sw_simulation_results`、`sw_simulation_run`、`sw_simulation_setup` |
 | `sketch` | `sw_dimension_add`、`sw_dimension_set`、`sw_sketch_relation`、`sw_sketch_spline` |
 | `view` | `sw_curve_check`、`sw_validate`、`sw_view_capture` |
 
-Document Manager 的持证文件读写与缩略图需要有效许可。Bridge 的撤销请求只能确认指令已提交。Utilities、Sustainability 和 Flow 请单独核对实际引擎与返回结果。算法估算、缺许可诊断和注册检查都不能代替原厂求解。
+Bridge 的撤销请求只能确认指令已提交。Utilities、Sustainability 和 Flow 请单独核对实际引擎与返回结果。算法估算、缺许可诊断和注册检查都不能代替原厂求解。
 
 ### 仅部分动作或场景待复验
 
@@ -131,7 +134,7 @@ pwsh -NoProfile -File scripts/verify.ps1 -NativeDrawingTemplate <模板> -Output
 | `sw_drawing` | `sw doc drawing` | 工程图视图、剖视、局部放大、自动排版、尺寸与 SW 2026 `auto_probe`/`auto_generate` 自动出图 |
 | `sw_drawing_annotation` | `sw doc drawing-annotation` | 明细表、技术要求与模型尺寸公差 |
 | `sw_events` | `sw doc events` | 订阅或读取应用、文档及可选活动视图事件 |
-| `sw_docmgr` | `sw doc headless` | SwDocumentMgr 无头文档属性、配置、引用、BOM 与缩略图读写（不启动 SW） |
+| `sw_docmgr` | `sw doc headless` | **缺少独立 API 许可时不可用**。查询状态、无头读写文档属性、查询配置与引用、导出缩略图 |
 | `sw_bridge` | `sw doc bridge` | Tier 3 统一常驻桥接器状态、进程内 B-Rep/装配位姿批读、事务撤销与跨重建内存态拓扑追踪 |
 | `sw_coverage` | `sw doc coverage` | 查询当前服务的工具调用成功与失败统计 |
 | `sw_inspection_project` | `sw inspect inspection` | 创建 Inspection 项目、提取特征并生成气泡 |
@@ -208,7 +211,7 @@ pwsh -NoProfile -File scripts/verify.ps1 -NativeDrawingTemplate <模板> -Output
 | `sw_hole_alignment` | document, maxDeviationMm=0.1, maxAngleDeg=0.5, searchRadiusMm?, maxAxialGapMm=100.0 | 装配体跨组件孔轴线同轴度与偏心偏差检查 |
 | `sw_curvature_check` | document, minAllowedRadiusMm=1.0, faceHandles?, samplesPerFace=32, concaveOnly=false | 曲面主曲率极值与最小加工圆角半径检查 |
 | `sw_costing` | document?, action=analyze, method=auto, templatePath?, materialClass?, materialName?, lotSize?, totalQuantity?, stockType?, ..., requireAddIn=false | 探测成本模板或核算机加工/钣金/注塑/铸造/3D打印/结构件单件总成本（支持原生与 `brep_costing` 双引擎） |
-| `sw_sustainability` | document=session, action=analyze, materialName?, materialClass?, ..., reportPath?, requireAddIn=false | 探测环境/读取状态或评估零件/装配体碳足迹、总能耗、酸化与富营养化（支持原生与 `lca_native` 双引擎） |
+| `sw_sustainability` | document=session, action=analyze, materialName?, materialClass?, ..., reportPath?, requireAddIn=false | **实验性**。探测环境、读取状态或评估零件和装配体的碳足迹、总能耗、酸化与富营养化 |
 | `sw_design_checker` | document=session, action=check, standardFile?, reportDir?, autoCorrect=false, reportFormat=xml, addToDesignBinder=false, overwriteReport=true, requireAddIn=false | 探测 `.swstd` / 内置标准并对活动文档执行合规检查（支持原生与 `native_standards` 双引擎） |
 | `sw_dimxpert` | document=active, action=inspect, configuration?, createSchema?, entities?, datumEntities?, partType?, toleranceType?, patternType?, gtolType?, toleranceMm?, datums?, ... | DimXpert 智能公差方案检视、`auto_scheme` 自动方案、基准/尺寸/形位公差插入、着色与导入导出 |
 | `sw_tolanalyst` | document=session, action=analyze, mode=1d, chain?, analysisDirection?, targetNominal?, targetTolerance?, specMin?, specMax?, sigmaLevel=3.0, benderFactor=1.5, unit=mm, configuration?, includeModelDimensions=true, includeMates=true, requireAddIn=false | 1D/3D 公差叠加分析（Worst-Case/RSS/MRSS/Cp/Cpk/DPMO）与模型 DimXpert/配合公差链提取 |
@@ -406,7 +409,7 @@ CLI 的 `require` 属于 `sw batch` 单个步骤，放在 `args` 外。它能在
 - **Costing 制造加工成本核算（`sw_costing`）**：
   - `action="templates"` 可在不启动 SW 的情况下探测 `SolidWorks.Interop.sldcostingapi` 加载状态、本机 `SolidWorksCosting` 运行时安装状态与 `.sldctm`/`.sldcts`/`.sldctc` 模板列表。
   - `action="analyze"` / `"status"` 对单实体/多实体零件及装配体执行机加工（`machining`/`machined_plate`）、钣金（`sheet_metal`）、注塑（`plastic`）、铸造（`casting`）、3D 打印（`printing_3d`/`3d_print`）或结构件（`structural`/`weldment`）成本核算：优先调用原生 `ICostManager`；当本机未安装 `SolidWorksCosting` 运行时且 `requireAddIn=false`（默认）时自动启用内置 B-rep 几何与 `.sldmat` 成本库计算引擎（`engine="brep_costing"`），返回单件总成本 `totalCostPerPart`、材料/加工/装夹与模具分摊及工序明细；传 `requireAddIn=true` 则严格要求原生插件并在缺失时立即抛出明确诊断异常。
-- **Sustainability 生命周期环保评估（`sw_sustainability`）**：
+- **Sustainability 生命周期环保评估（`sw_sustainability`，实验性）**
   - `action="probe"`（`document="session"`）可在不启动 SW 的情况下探测 `SldGreen`、`swGreenU.dll`/`swGreenTPU.dll` 与 GaBi LCA 引擎安装状态及 `materials process.dat`；`action="status"` 读取当前文档材料、质量/表面积与就绪诊断（仅含 SustainabilityXpress 时保持 `ready=false` 并暴露 `nativeEngineReady=true`）。
   - `action="analyze"` 优先调用完整 `swGreenU.dll` 插件（`engine="sustainability_addin"`）；不可用且 `requireAddIn=false`（默认）时平滑启用基于实测 B-rep 质量/表面积、`.sldmat` `matid` 中英文映射与 `materials process.dat` 的内置 LCA 引擎（`engine="lca_native"`），计算碳足迹（`carbonFootprintKgCo2e`）、总能耗（`totalEnergyMj`）、空气酸化（`airAcidificationKgSo2e`）与水体富营养化（`waterEutrophicationKgPo4e`）分阶段拆解、替代材料减排对比及报告导出；传 `requireAddIn=true` 时强制要求完整原生插件许可。
 - **Design Checker 标准合规检查（`sw_design_checker`）**：

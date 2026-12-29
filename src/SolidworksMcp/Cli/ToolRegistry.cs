@@ -438,7 +438,7 @@ internal static class ToolRegistry
                 ShortSummary: ExperimentalFeatures.Label(legacyName) + mapped.Summary,
                 Description: isCapture
                     ? "通过 SW API 输出模型标准视图并自动将 PNG 落盘到 --out（默认 %TEMP%\\sw-captures\\，可用 SW_CAPTURE_DIR 覆盖），stdout 仅返回精简 JSON（含 path、宽高、视图号与字节数），不输出 base64。view=1前/2后/3左/4右/5上/6下/7等轴测。"
-                    : desc,
+                    : ExperimentalFeatures.StatusLabel(legacyName) + desc,
                 ReadOnly: toolAttr.ReadOnly,
                 Destructive: toolAttr.Destructive,
                 Method: method,

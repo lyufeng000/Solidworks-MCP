@@ -7,7 +7,8 @@
 本分支的[工具契约](tool-schema.json)和 [Skill](modeling-skill.md)面向 2026。使用 2025 时以历史归档中的接口为准。现有调用可省略 `expectations` 与 `fdmProfile`。读取以下字段的程序须处理新状态。
 
 - `sw_document_open` 复用已打开的文档时要求读写模式一致。模式不符会报错，调用方应保留未保存的修改。
-- `sw_sustainability` 只向已有目录中的新文件写入报告。内置引擎支持 JSON、CSV、XLSX、XML、GaBi、DOCX、Markdown，强制原生模式支持 DOCX、XLSX、GaBi。
+- `sw_docmgr` 缺少独立 API 许可时不可用。用 `sw doc headless --action status` 检查 `available`。常规 `sw doc open` 不依赖这项许可。
+- `sw_sustainability` 标为实验性，只向已有目录中的新文件写入报告。内置引擎支持 JSON、CSV、XLSX、XML、GaBi、DOCX、Markdown，强制原生模式支持 DOCX、XLSX、GaBi。
 - 疲劳分析在已有多个事件时拒绝整体替换。只有确实需要追加时才传 `replaceEvents=false`。写入中断后须检查材料和事件状态。
 - 体积细分未收敛时，依赖该值的体积验收返回 `unknown`。网格体积无法可靠判断时不得把缺失读数当成零。
 - `sw_bridge` 的 `undo_step` 只报告撤销命令是否已提交。`undo_events` 的 `clear` 保留当前页之后的记录。
@@ -28,8 +29,8 @@
 在源码根目录用 PowerShell 7 执行以下示例。它不会替换旧命令入口或全局 Skill。通过绝对路径调用新版本可避免 PATH 顺序造成混淆。
 
 ```powershell
-$app = Join-Path $env:LOCALAPPDATA 'SolidworksCli\2.2.1\app'
-$bin = Join-Path $env:LOCALAPPDATA 'SolidworksCli\2.2.1\commands'
+$app = Join-Path $env:LOCALAPPDATA 'SolidworksCli\2.2.2\app'
+$bin = Join-Path $env:LOCALAPPDATA 'SolidworksCli\2.2.2\commands'
 .\scripts\install-cli.ps1 -TargetYear 2026 -AppDir $app -BinDir $bin -SkipSkillSync -SkipPathUpdate
 & (Join-Path $bin 'sw.exe') doctor
 ```

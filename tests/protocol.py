@@ -87,7 +87,7 @@ def main():
     c = Client(args.dll, args.output / "server.log", command=command)
     checks = []
     failure = None
-    expected_checks = 26
+    expected_checks = 28
     def check(name, value):
         checks.append({"name":name,"passed":bool(value)})
         if not value:
@@ -116,12 +116,24 @@ def main():
             "sw_featureworks": ["recognize"],
         }
         exp = cap["experimental"]
-        assert exp == c.tool("sw_coverage")["experimental"]
+        coverage = c.tool("sw_coverage")
+        assert exp == coverage["experimental"]
         assert exp["notImplementedActions"] == unsupported
         pending = set(exp["pendingTools"])
         partial = set(exp["pendingActions"]) | set(exp["pendingScenarios"]) | set(unsupported)
         assert not pending & partial and pending | partial <= tool_names
-        assert len(pending) == len(exp["pendingTools"]) == 49 and len(partial) == 10
+        assert len(pending) == len(exp["pendingTools"]) == 47 and len(partial) == 10
+        assert not (pending | partial) & {"sw_docmgr", "sw_sustainability"}
+        dm = c.tool("sw_docmgr", action="status")
+        status = cap["availability"]["sw_docmgr"]
+        check("Document Manager 可用性与许可诊断一致",
+              status == coverage["availability"]["sw_docmgr"]
+              and status == {k: dm[k] for k in ("available", "licenseKeyConfigured", "reason") if k in dm}
+              and (dm["licenseKeyConfigured"] or dm["available"] is False)
+              and tools_by_name["sw_docmgr"]["description"].startswith("【缺少独立 API 许可时不可用】"))
+        check("Sustainability 独立标为实验性",
+              exp["tools"] == ["sw_sustainability"]
+              and {n for n, t in tools_by_name.items() if t["description"].startswith("【实验性】")} == {"sw_sustainability"})
         for name,op in (("sw_plastics_study","preflight"),("sw_plastics_study","batch"),
                         ("sw_tolanalyst_study","map"),("sw_tolanalyst_study","solve"),("sw_dfmxpress","drill")):
             assert op in cap["actionSupport"][name]["implemented"] and op in exp["pendingActions"][name]

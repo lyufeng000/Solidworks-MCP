@@ -1,5 +1,10 @@
 # 变更记录
 
+## 2.2.2
+
+- Document Manager 缺少独立 API 许可时标记为不可用。`sw_capabilities` 和 `sw_coverage` 新增 `data.availability.sw_docmgr`，保留原有状态查询和文件保护。
+- Sustainability 单独标为实验性。调用后根据 `engine` 区分内置估算和原厂结果。其他工具的标记与调用方式保持不变。
+
 ## 2.2.1
 
 - 修复 SOLIDWORKS 2026 偶发把矩形调整为正方形的问题。`sw_sketch_entities` 创建矩形后核对边长，仅在空草图中修正新矩形内部冲突的等长关系。成功修正后返回 `correctedEqualLength=true`，无法确认时保留现场并报错。

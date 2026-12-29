@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/.NET-10%20Desktop-512BD4?style=flat-square" alt=".NET 10 Desktop" />
   <img src="https://img.shields.io/badge/Tools-91%20Commands%20%C2%B7%2010%20Groups-0F766E?style=flat-square" alt="91 Tools" />
   <img src="https://img.shields.io/badge/COM%20Catalog-Local%20Interop%20%2B%20TLB-1E293B?style=flat-square" alt="Local COM catalog" />
-  <img src="https://img.shields.io/badge/Version-2.2.1-315B8A?style=flat-square" alt="Version 2.2.1" />
+  <img src="https://img.shields.io/badge/Version-2.2.2-315B8A?style=flat-square" alt="Version 2.2.2" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-B91C1C?style=flat-square" alt="MITNC-1.0 License" /></a>
 </p>
 
@@ -37,15 +37,17 @@
 
 ## 实验性功能
 
-**2.2.1 源码版**面向 Windows x64 和已授权的 **SOLIDWORKS 2026**。保留原有 91 个工具的调用方式。升级前请检查原生插件动作。依赖鼠标、键盘或控件操作的旧路径已经移除。
+**2.2.2 源码版**面向 Windows x64 和已授权的 **SOLIDWORKS 2026**。保留原有 91 个工具的调用方式。升级前请检查原生插件动作。依赖鼠标、键盘或控件操作的旧路径已经移除。
 
 | 标记 | 使用建议 |
 |---|---|
-| 实验性 · 待复验 | 功能仍可调用。历史基线缺少直接成功记录，使用前请先在样件上核对结果。 |
+| 缺许可时不可用 | **Document Manager** 需要独立的 API 许可。用 `sw doc headless --action status` 检查。若 `available=false`，跳过无头读写与缩略图导出。常规打开和保存不受影响。 |
+| 实验性 | **Sustainability** 可用内置引擎估算环境影响。检查 `engine`，区分 `lca_native` 内置估算和 `sustainability_addin` 原厂结果。 |
+| 实验性 · 待复验 | 保留历史基线标记。请按[验证记录](docs/verification.md)核对具体用例。 |
 | 部分实验性 | 标记只覆盖[具体动作或场景](docs/tools.md#实验性功能)。例如工程图的自动出图待复验，常规视图与标注保持原有用法。 |
-| 实验性 · 未实现 | 2.2.1 有 9 个动作暂不可用，较 2.1.0 减少 2 个。调用会在操作文档前返回 `FEATURE_NOT_IMPLEMENTED`，不会转为界面操作。 |
+| 实验性 · 未实现 | 2.2.2 有 9 个动作暂不可用，较 2.1.0 减少 2 个。调用会在操作文档前返回 `FEATURE_NOT_IMPLEMENTED`，不会转为界面操作。 |
 
-实验性标记沿用提交 `ace106e` 的历史回归范围。当时有 42 个工具至少成功调用一次，另 49 个待复验。**2.2.1 尚未完成全量实机验收。** 专项通过只覆盖对应动作和样件。详见[验证记录](docs/verification.md)。
+2.2.1 针对历史清单中的 49 个工具做了专项复验，48 个通过所测业务用例，Document Manager 仅验证了缺许可时的保护。2.2.2 单独标明上述两项限制，保留其他工具原有标记。**2.2.2 尚未完成全量实机验收。**
 
 **2.2.1 修复了矩形偶发变成正方形的问题。** SOLIDWORKS 2026 有时会给新建矩形加上等长关系，即使草图显示完全约束，尺寸也可能有误。现在会核对四边长度。只有在空草图中能确认冲突来自新矩形自身时才自动修正，其他不符情况会报错。详见[草图检查](skills/solidworks/references/parts-and-batch.md)。
 
@@ -63,13 +65,13 @@
 
 [输入约束和验收指标](docs/tools.md#原生专项验收)适用于当前源码。以上操作不会启动交互向导。`solve` 仅计算直接标注的平面尺寸公差，不计形位公差、浮动或孔阵列。
 
-2.2.1 仍禁用 Plastics 的算例准备、网格、运行与收尾，DFMXpress 的启动、运行、取结果与关闭，以及 FeatureWorks 原厂自动识别。
+2.2.2 仍禁用 Plastics 的算例准备、网格、运行与收尾，DFMXpress 的启动、运行、取结果与关闭，以及 FeatureWorks 原厂自动识别。
 
 使用 `sw doc capabilities` 查看 `data.experimental`，用 `data.actionSupport` 核对支持的动作。MCP 客户端可调用 `sw_capabilities` 或查看 `tools/list` 的说明。
 
 ## 快速安装
 
-**2.2.1 源码安装**需要 PowerShell 7 和 .NET 10 SDK。如需保留现有版本，先按[并行安装说明](docs/compatibility.md)指定独立目录。仅在确实要安装到默认位置时，才在仓库根目录运行 `pwsh -NoProfile -File .\scripts\install-cli.ps1 -TargetYear 2026`。在线安装以 [Releases](https://github.com/lyufeng000/Solidworks-MCP/releases) 中实际提供的包为准。下文固定版本的命令以 2.1.0 为例。
+**2.2.2 源码安装**需要 PowerShell 7 和 .NET 10 SDK。如需保留现有版本，先按[并行安装说明](docs/compatibility.md)指定独立目录。仅在确实要安装到默认位置时，才在仓库根目录运行 `pwsh -NoProfile -File .\scripts\install-cli.ps1 -TargetYear 2026`。在线安装以 [Releases](https://github.com/lyufeng000/Solidworks-MCP/releases) 中实际提供的包为准。下文固定版本的命令以 2.1.0 为例。
 
 **只选一种方式。** 已装过 `sw` 的用户先运行 `sw doctor` 和 `sw skill status`。旧安装如果缺少文件归属清单，请先查阅[升级说明](docs/compatibility.md)。仅在对应年份的发行包可用时使用在线安装，源码构建不依赖该发行包。
 
@@ -344,7 +346,7 @@ sw select api-search --library camworks --query "ICWApp5 GetVersion"
 | `doc` | `sw doc drawing` | `sw_drawing` | **部分实验性** 工程图视图、剖视、局部放大、自动排版、尺寸与 SW 2026 `auto_probe`/`auto_generate` 自动出图 |
 | `doc` | `sw doc drawing-annotation` | `sw_drawing_annotation` | 明细表、技术要求与模型尺寸公差 |
 | `doc` | `sw doc events` | `sw_events` | 订阅或读取应用、文档及可选活动视图事件 |
-| `doc` | `sw doc headless` | `sw_docmgr` | **实验性 · 待复验** SwDocumentMgr 无头读取/写入属性、配置、引用、BOM 与预览 PNG（不启动 SW） |
+| `doc` | `sw doc headless` | `sw_docmgr` | **缺少独立 API 许可时不可用**。无头读写文档属性、查询配置、引用及 BOM，导出预览图。状态查询始终保留。 |
 | `doc` | `sw doc bridge` | `sw_bridge` | **实验性 · 待复验** Tier 3 统一常驻桥接器状态、进程内 B-Rep/装配位姿批读、事务撤销与跨重建内存态拓扑追踪 |
 | `doc` | `sw doc coverage` | `sw_coverage` | 查询当前服务的工具调用成功与失败统计 |
 | `doc` | `sw doc capabilities` | `sw_capabilities` | 查询能力规模、单位规范、目标版本兼容性与 Interop 加载统计 |
@@ -441,7 +443,7 @@ sw select api-search --library camworks --query "ICWApp5 GetVersion"
 | `sim` | `sw sim flow-run` | `sw_flow_run` | **实验性 · 待复验** 运行内置水热估算，或显式传 `--native-existing-project true` 求解已保存原生活动工程（两条路径隔离） |
 | `sim` | `sw sim plastics` | `sw_plastics` | **实验性 · 待复验** 检索 `File.MAL` 材料库、内置注塑估算，或通过 `prc_read` / `prc_sync` 读写 `.PRC` 工艺文件副本（不改原文件） |
 | `sim` | `sw sim costing` | `sw_costing` | **实验性 · 待复验** 机加工/钣金/注塑/铸造/3D打印/结构件成本分解（`sldcostingapi` / `brep_costing`） |
-| `sim` | `sw sim sustainability` | `sw_sustainability` | **实验性 · 待复验** 碳足迹、总能耗、酸化与富营养化四指标及材料对比（`sustainability` / `lca_native`） |
+| `sim` | `sw sim sustainability` | `sw_sustainability` | **实验性**。评估碳足迹、总能耗、酸化与富营养化，比较材料（`sustainability_addin` / `lca_native`） |
 
 </details>
 
