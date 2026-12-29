@@ -37,7 +37,7 @@
 
 ## 实验性功能
 
-**2.2.3 源码版**面向 Windows x64 和已授权的 **SOLIDWORKS 2026**。保留原有 91 个工具的调用方式。升级前请检查原生插件动作。依赖鼠标、键盘或控件操作的旧路径已经移除。
+**2.2.3**面向 Windows x64 和已授权的 **SOLIDWORKS 2026**。保留原有 91 个工具的调用方式。升级前请检查原生插件动作。依赖鼠标、键盘或控件操作的旧路径已经移除。
 
 | 标记 | 使用建议 |
 |---|---|
@@ -46,7 +46,7 @@
 | 部分实验性 | 标记只覆盖[具体动作或场景](docs/tools.md#实验性功能)。例如工程图的自动出图待复验，常规视图与标注保持原有用法。 |
 | 实验性 · 未实现 | 2.2.3 有 9 个动作暂不可用，较 2.1.0 减少 2 个。调用会在操作文档前返回 `FEATURE_NOT_IMPLEMENTED`，不会转为界面操作。 |
 
-**2.2.3 已移除 47 个工具的实验性标记。** 这些工具在 SOLIDWORKS 2026 SP5.2 上通过了 2.2.1 的指定用例，覆盖建模、装配、几何检查和仿真。详见[复验清单](docs/verification.md)。本次只更新标记，未改变调用参数或执行逻辑。2.2.3 尚未完成全量实机验收。
+**2.2.3 已移除 47 个工具的实验性标记。** 这些工具在 SOLIDWORKS 2026 SP5.2 上通过了 2.2.1 的指定用例，覆盖建模、装配、几何检查和仿真。详见[复验清单](docs/verification.md)。本次标记调整不改变调用参数或执行逻辑。请查阅[对应版本的发布说明](https://github.com/lyufeng000/Solidworks-MCP/releases/tag/v2.2.3)了解发行包的验证范围。
 
 **2.2.1 修复了矩形偶发变成正方形的问题。** SOLIDWORKS 2026 有时会给新建矩形加上等长关系，即使草图显示完全约束，尺寸也可能有误。现在会核对四边长度。只有在空草图中能确认冲突来自新矩形自身时才自动修正，其他不符情况会报错。详见[草图检查](skills/solidworks/references/parts-and-batch.md)。
 
@@ -70,7 +70,7 @@
 
 ## 快速安装
 
-**2.2.3 源码安装**需要 PowerShell 7 和 .NET 10 SDK。如需保留现有版本，先按[并行安装说明](docs/compatibility.md)指定独立目录。仅在确实要安装到默认位置时，才在仓库根目录运行 `pwsh -NoProfile -File .\scripts\install-cli.ps1 -TargetYear 2026`。在线安装以 [Releases](https://github.com/lyufeng000/Solidworks-MCP/releases) 中实际提供的包为准。下文固定版本的命令以 2.1.0 为例。
+**2.2.3 源码安装**需要 PowerShell 7 和 .NET 10 SDK。如需保留现有版本，先按[并行安装说明](docs/compatibility.md)指定独立目录。仅在确实要安装到默认位置时，才在仓库根目录运行 `pwsh -NoProfile -File .\scripts\install-cli.ps1 -TargetYear 2026`。在线安装以 [Releases](https://github.com/lyufeng000/Solidworks-MCP/releases) 中实际提供的包为准。下文固定版本的命令以 2.2.3 为例。
 
 **只选一种方式。** 已装过 `sw` 的用户先运行 `sw doctor` 和 `sw skill status`。旧安装如果缺少文件归属清单，请先查阅[升级说明](docs/compatibility.md)。仅在对应年份的发行包可用时使用在线安装，源码构建不依赖该发行包。
 
@@ -111,7 +111,7 @@ sw update plan
 sw update apply
 ```
 
-- **选择版本**　默认检查 GitHub Releases 的 `stable` 渠道，只选 SW 2026 包。本机有 .NET 10 Desktop x64 时优先 `lite`，否则使用 `standalone`。支持 `--version v2.1.0`。无匹配包时保留现有版本。
+- **选择版本**　默认检查 GitHub Releases 的 `stable` 渠道，只选 SW 2026 包。本机有 .NET 10 Desktop x64 时优先 `lite`，否则使用 `standalone`。支持 `--version v2.2.3`。无匹配包时保留现有版本。
 - **保护会话**　发现目标目录的 MCP、Daemon 或 CLI 仍在运行时，返回 `wait_until_idle`。在工作结束、宿主断开旧会话后重试。更新器不会关闭 SOLIDWORKS、重写 PATH 或编辑宿主配置。
 - **切换与回滚**　新版本单独安装。通过文件、运行时、Skill 和 MCP 握手及工具清单检查后，原子替换固定启动器的 `sw.cfg`。切换后自检失败会恢复原配置和本次同步的受管 Skill。使用 `sw update rollback` 手动回退，`sw update history` 查看记录。回退后更新策略转为 `manual`。
 - **重新连接**　让宿主使用固定 `sw.exe` 和参数 `mcp`，切换后重新连接。直接指定旧 DLL 的配置会继续使用旧版。外部插件、链接目录和本地修改的 Skill 保持原样。
@@ -119,7 +119,7 @@ sw update apply
 
 **从 2.0.0 或更早版本升级**　从可信的 [Releases](https://github.com/lyufeng000/Solidworks-MCP/releases) 获取 2.1.0 或更高版本的 `update.ps1` 并校验摘要，也可用新版 Skill 中的同名脚本。先执行 `pwsh -NoProfile -File .\update.ps1 status`。受管安装可执行 `pwsh -NoProfile -File .\update.ps1 apply`。缺少清单时先核对[迁移条件](docs/compatibility.md#旧安装缺少受管清单时)，确认来源可信后才加 `-Migrate`。
 
-**离线更新**　保留发行包原文件名和同目录的 `.zip.sha256`，再用 `sw update apply --from-zip .\SolidworksCli-v2.1.0-sw2026-win-x64-lite.zip`。可用 `--expected-sha256` 指定从独立可信渠道核对过的摘要。相同下载渠道的哈希仅用于完整性校验。更多信息见[更新、修复与恢复](skills/solidworks/references/installation.md#更新与恢复)。
+**离线更新**　保留发行包原文件名和同目录的 `.zip.sha256`，再用 `sw update apply --from-zip .\SolidworksCli-v2.2.3-sw2026-win-x64-lite.zip`。可用 `--expected-sha256` 指定从独立可信渠道核对过的摘要。相同下载渠道的哈希仅用于完整性校验。更多信息见[更新、修复与恢复](skills/solidworks/references/installation.md#更新与恢复)。
 
 ### 更新外部 Skill 与其他安装方式
 
@@ -132,7 +132,7 @@ sw update apply
 初次安装时，从 [Releases](https://github.com/lyufeng000/Solidworks-MCP/releases) 取得 `install-remote.ps1`。核对来源和 SHA-256 后，在下载目录运行下列命令。
 
 ```powershell
-pwsh -NoProfile -File .\install-remote.ps1 -Version v2.1.0
+pwsh -NoProfile -File .\install-remote.ps1 -Version v2.2.3
 ```
 
 **离线安装**时，从 [Releases](https://github.com/lyufeng000/Solidworks-MCP/releases) 下载 `standalone` 包，核对校验值后解压。双击 `install.cmd` 安装，双击 `uninstall.cmd` 卸载。已装 .NET 10 Desktop Runtime 的电脑也可选 `lite`。

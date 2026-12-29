@@ -21,7 +21,7 @@ pwsh -NoProfile -File .\scripts\setup.ps1 -Check -Json
 ```powershell
 pwsh -NoProfile -File .\scripts\setup.ps1 -Install -Json
 # 需要固定年份或指定包时二选一
-pwsh -NoProfile -File .\scripts\setup.ps1 -Install -TargetYear 2026 -Version v2.1.0 -Json
+pwsh -NoProfile -File .\scripts\setup.ps1 -Install -TargetYear 2026 -Version v2.2.3 -Json
 pwsh -NoProfile -File .\scripts\setup.ps1 -Install -FromZip <本地发行包.zip> -Json
 ```
 
@@ -61,9 +61,9 @@ sw update history
 
 ```powershell
 pwsh -NoProfile -File .\scripts\update.ps1 status
-pwsh -NoProfile -File .\scripts\update.ps1 plan -FromZip .\SolidworksCli-v2.1.0-sw2026-win-x64-lite.zip
+pwsh -NoProfile -File .\scripts\update.ps1 plan -FromZip .\SolidworksCli-v2.2.3-sw2026-win-x64-lite.zip
 # 仅对已获授权且来源可信的无清单安装加 -Migrate
-pwsh -NoProfile -File .\scripts\update.ps1 apply -Migrate -FromZip .\SolidworksCli-v2.1.0-sw2026-win-x64-lite.zip
+pwsh -NoProfile -File .\scripts\update.ps1 apply -Migrate -FromZip .\SolidworksCli-v2.2.3-sw2026-win-x64-lite.zip
 ```
 
 独立脚本不会替换原 `sw.exe`。旧版缺少清单时，必须核对 `sw.cfg`、启动器副本、程序集、目标年份和内置 Skill。入口来源不明确、链接路径、跨年或文件不匹配时换用新的空目录并行安装。禁止删除未知文件或根据相似文件名自动接管。`-Migrate` 只用于显式迁移。若回退后旧 CLI 没有更新命令，继续使用独立脚本。
@@ -71,7 +71,7 @@ pwsh -NoProfile -File .\scripts\update.ps1 apply -Migrate -FromZip .\SolidworksC
 ### 管理版本
 
 - 从 GitHub Releases 最近 100 条记录中选择兼容的最高版本。`stable` 只选正式版本。`--channel beta` 和 `--channel nightly` 分别识别预发布标签 `vX.Y.Z-beta.N`、`vX.Y.Z-nightly.N`。这些渠道须有对应包和摘要。用 `sw update policy --channel stable` 恢复稳定渠道。
-- `sw update apply --version v2.1.0` 固定版本。默认优先使用本机 .NET 10 Desktop x64，缺失时用 `standalone`。可用 `--mode standalone` 指定。用户提供独立可信 SHA-256 时加 `--expected-sha256`。若摘要不一致，停止并报告。
+- `sw update apply --version v2.2.3` 固定版本。默认优先使用本机 .NET 10 Desktop x64，缺失时用 `standalone`。可用 `--mode standalone` 指定。用户提供独立可信 SHA-256 时加 `--expected-sha256`。若摘要不一致，停止并报告。
 - 每个固定命令目录旁边的 `<BinDir>.sw-update` 保存受管版本和更新记录。切换只原子替换 `sw.cfg`。安装根目录中的其他配置和模型留在原路径，额外文件不会自动迁入新版本。只同步与原内置 Skill 内容一致且有有效收据的宿主副本。自定义副本指定 `--skill-target <绝对目录>`。加 `--skip-skill` 跳过。`skippedSkills` 对应的外部、链接或已修改副本由原工具维护。
 - `sw update rollback` 切回上一版并恢复本次同步的 Skill。回退后策略设为 `manual`。`sw update cleanup` 只清理更新器创建且未修改的闲置版本，保留当前、上一版、原始安装和用户文件。
 - `sw update repair` 将同版本重新安装到新目录。CLI 无法启动时执行 `pwsh -NoProfile -File .\scripts\update.ps1 repair`。入口、安装清单或配置已损坏且无法验证归属时，改用全新目录安装。不要在原目录强制覆盖。
