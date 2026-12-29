@@ -18,6 +18,26 @@ from flow_native import (close_test_sw, copy_samples, launch_normal_sw, list_sw_
 from mcp_client import Client
 
 
+def anchored_rectangle(c, doc, shapes):
+    # AddToDB avoids automatic inference while drawing. Constrain the first
+    # corner to the document origin explicitly before automatic dimensioning.
+    result = c.tool("sw_sketch_entities", document=doc, entities=shapes, inferRelations=False)
+
+    def call(handle, interface, member):
+        c.tool("sw_api_describe", type=interface, member=member)
+        return c.tool("sw_api_invoke", handle=handle, interfaceName=interface,
+                      member=member, expectedDocument=doc, arguments={})["value"]
+
+    first = result["entities"][0]["objects"][0]["ref"]
+    corner = call(first, "ISketchLine", "GetStartPoint2")["ref"]
+    origin = next(f["handle"] for f in c.tool("sw_features", document=doc)
+                  if f["type"] == "OriginProfileFeature")
+    datum = call(origin, "IFeature", "GetSpecificFeature2")["ref"]
+    point = call(datum, "ISketch", "GetSketchPoints2")[0]["ref"]
+    c.tool("sw_sketch_relation", document=doc, entities=[corner, point], relation="sgCOINCIDENT")
+    assert c.tool("sw_sketch_fully_define", document=doc)["constrainedStatus"] == 3
+
+
 def plate(c, folder, owned, cam, hole=False, radius=6, filename="Plate"):
     doc = c.tool("sw_document_new", kind="part", keepCam=cam)["document"]
     owned.append(doc)
@@ -26,13 +46,14 @@ def plate(c, folder, owned, cam, hole=False, radius=6, filename="Plate"):
     shapes = [{"kind": "rectangle", "start": [0, 0], "end": [100, 60]}]
     if cam or hole:
         shapes.append({"kind": "circle", "center": [35, 20], "radiusMm": radius})
-    c.tool("sw_sketch_entities", document=doc, entities=shapes)
-    assert c.tool("sw_sketch_fully_define", document=doc)["constrainedStatus"] == 3
+    anchored_rectangle(c, doc, shapes)
     sketch = c.tool("sw_sketch_end", document=doc)["feature"]["ref"]
     result = c.tool("sw_extrude", document=doc, sketch=sketch, depthMm=20, name="Plate")
     assert result["validation"]["rebuild"]
     expected = (6000 - (radius**2 * math.pi if cam or hole else 0)) * 20
     assert math.isclose(result["validation"]["volumeMm3"], expected, rel_tol=1e-7)
+    assert result["validation"]["allSketchesFullyConstrained"]
+    assert math.dist(result["validation"]["combinedBoxMm"], [0, 0, 0, 100, 60, 20]) < 1e-6
     c.tool("sw_document_save", document=doc, path=str(folder / (filename + ".SLDPRT")))
     return doc
 
@@ -1186,10 +1207,7 @@ def plastics(c,folder,owned):
     doc = c.tool("sw_document_new",kind="part")["document"]
     owned.append(doc)
     c.tool("sw_sketch_begin",document=doc)
-    # Anchor a corner at the datum. The centered rectangle can be left
-    # underconstrained and shrink to 14 x 14 during native auto-dimensioning.
-    c.tool("sw_sketch_entities",document=doc,entities=[{"kind":"rectangle","start":[0,0],"end":[20,14]}])
-    assert c.tool("sw_sketch_fully_define",document=doc)["constrainedStatus"] == 3
+    anchored_rectangle(c, doc, [{"kind": "rectangle", "start": [0, 0], "end": [20, 14]}])
     sk = c.tool("sw_sketch_end",document=doc)["feature"]["ref"]
     part = c.tool("sw_extrude",document=doc,sketch=sk,depthMm=2,name="Cavity")
     assert math.isclose(part["validation"]["volumeMm3"],560.,abs_tol=1e-6)

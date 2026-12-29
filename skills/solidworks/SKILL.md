@@ -4,7 +4,7 @@ description: 使用本机 `sw` CLI（极速薄客户端 + 热命名管道守护�
 metadata:
   compatibility: Windows x64, SOLIDWORKS 2026 and matching sw CLI. Use PowerShell 7 x64 for updates.
   author: lyufeng000
-  version: "2.1.0"
+  version: "2.2.0"
 ---
 
 # SOLIDWORKS 建模与工程分析（CLI 工作流）
@@ -23,6 +23,8 @@ pwsh -NoProfile -File "<skill-dir>\scripts\setup.ps1" -Check -Json
 - 每次会话首次使用已安装的 2.1.0 及以上 CLI 时，运行一次 `sw update agent`。用户要求离线或仅做本机检查时跳过。默认 `notify` 最多每 24 小时查一次远端。仅当 `nextAction=apply_update` 时提示当前版本和兼容版本。更新无需阻塞原任务。
 - 用户明确要求更新时先运行 `sw update plan`，确认目标符合请求后运行 `sw update apply`。仅在用户明确授权持续自动维护后使用 `auto`。不要自动接管无清单安装、改动外部 Skill 或启用测试渠道。
 - `wait_until_idle` 表示有活动进程。保留会话，空闲时重试。更新失败时核实原版本可用再继续，报告失败原因。`requiresMcpReconnect=true` 时提醒用户重连，说明直接指定旧 DLL 的配置不会跟随切换。不要通过界面操作进行更新。
+
+使用 2.2.0 的原生专项扩展前，用 `sw doc capabilities` 核对 `actionSupport`。TolAnalyst 的 `solve` 只支持串联平面尺寸链。Plastics 的 `batch` 只生成任务文件。仅凭任务文件、预检通过或已有结果，不能报告本轮求解成功。详见[原生工作流](references/native-workflows.md)。
 
 ## 1. 三层渐进式命令探索（零 Daemon 冷开销）
 

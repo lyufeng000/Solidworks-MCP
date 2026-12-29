@@ -38,17 +38,17 @@ Document Manager 的持证文件读写与缩略图需要有效许可。Bridge �
 | `sw_inspection_project` | `add` |
 | `sw_motion_setup` | `create`、`configure`、`activate`、`delete`、`delete_feature`。本轮调用过 `create_or_configure`。 |
 | `sw_routing` | `extend` |
-| `sw_featureworks` | `reconstruct`，开发版独立重建拉伸、回转件及复合孔 |
-| `sw_scanto3d` | `surface`，开发版拟合单片或多片连续双三次曲面 |
+| `sw_featureworks` | `reconstruct`，2.2.0 独立重建拉伸、回转件及复合孔 |
+| `sw_scanto3d` | `surface`，2.2.0 拟合单片或多片连续双三次曲面 |
 | `sw_tolanalyst_study` | `map` 装配投影与引用映射，`solve` 原厂串联平面尺寸链求解 |
 | `sw_dfmxpress` | `drill` 独立孔段检查 |
-| `sw_plastics_study` | `batch` 生成批处理任务，`preflight` 预检算例，`results` 读取已完成的原厂算例文件。原基线仅覆盖结果文件缺失场景，开发版另有离线读取专项。 |
+| `sw_plastics_study` | `batch` 生成批处理任务，`preflight` 预检算例，`results` 读取已完成的原厂算例文件。原基线仅覆盖结果文件缺失场景，2.2.0 另有离线读取专项。 |
 
 `notImplementedActions` 列出下一节的 9 个实验性未实现动作。它们保持禁用。
 
 ## 原生专项验收
 
-`sw_capabilities` 和 `sw_coverage` 返回的 `data.actionSupport` 列出下表中 5 个工具的支持范围。开发版的 9 个未实现动作均在进入 COM 队列前返回 `errorCode=FEATURE_NOT_IMPLEMENTED` 和 `sideEffects=false`。原有参数用于兼容旧客户端。直接成功调用按工具名去重，不能据此推断每种动作均已实现。
+`sw_capabilities` 和 `sw_coverage` 返回的 `data.actionSupport` 列出下表中 5 个工具的支持范围。2.2.0 的 9 个未实现动作均在进入 COM 队列前返回 `errorCode=FEATURE_NOT_IMPLEMENTED` 和 `sideEffects=false`。原有参数用于兼容旧客户端。直接成功调用按工具名去重，不能据此推断每种动作均已实现。
 
 | 工具 | 可用动作 | 未实现的动作 |
 |---|---|---|
@@ -58,7 +58,7 @@ Document Manager 的持证文件读写与缩略图需要有效许可。Bridge �
 | `sw_featureworks` | `read` 读取现有特征，`reconstruct` 独立重建拉伸件、回转件和复合孔 | `recognize` 原厂自动识别 |
 | `sw_scanto3d` | `load`、`file`、`import`、`read`、`export`、`mesh`、`fit`、`surface` | 不支持原厂交互向导 |
 
-以下为开发版功能。正式版 2.1.0 没有这些能力。先用 `sw doc capabilities` 核对 `actionSupport`。
+以下为 2.2.0 新增的实验性功能。先用 `sw doc capabilities` 核对 `actionSupport`。
 
 - `sw_scanto3d` 的 `surface` 从活动零件读取三角网格。选区需为单片、无孔、法向一致的开口网格，投影边界为矩形，至少 16 个顶点且两个方向的采样足够，最多 100000 个三角面。可传投影法向 `axis` 和从 0 开始的 `facetIndices`，不使用向导参数 `detail`。默认 `output=report` 只返回拟合数据。无公差时拟合单片。传入 `toleranceMm` 且单片超差时，规则行列网格可沿单元边界自动细分，最多 256 片。相邻片在公共节点处共享位置和一阶导数。查看 `fit.patchCount`、`fit.uCount`、`fit.vCount` 与 `fit.meshErrorBoundMm`。写入时传 `output=surface`、`confirm=true` 和正数 `toleranceMm`。拟合误差上界 `fit.meshErrorBoundMm` 按三角面内部插值偏差和顶点误差计算。原生面最近点距离 `maxNativeDistanceMm` 是抽样值。两者均须满足公差。新曲面位于当前零件中，请核对后保存。
 - `sw_featureworks` 的 `reconstruct` 要求 `confirm=true` 和活动零件 `document` 或本地 `.x_t` / `.x_b` 文件 `path`，二选一。要求单实体，轴线平行于 X、Y 或 Z。直拉伸件的截面由直线、圆弧、整圆组成。按垂直于轴的平面分层，至多 16 层、累计 1000 条截面边。每层需有单个连续外轮廓。内轮廓可重建为贯穿或定深切除。单层矩形可还原平行于拉伸方向的等距 45° 倒角和圆角。`layers` 和 `finishes` 给出重建记录。直拉伸返回 `engine=brep_extrusion`。完整同轴的阶梯轴、锥轴和套筒可重建为单个回转特征，返回 `engine=brep_revolution`，`revolution.profileMm` 为轴向坐标与半径组成的闭合截面。多边形等截面直板可组合锥形沉头、台阶沉孔、通孔或盲孔，至少有一个多段或锥形孔，最多 16 个独立同向孔轴。每轴对应一次旋转切除，查看 `revolvedCuts`。这两条路径限 256 个面，暂不支持相交孔和部分回转。所有路径均返回 `nativeFeatureWorks=false`，不恢复原设计尺寸、约束或历史。校验包括体积交集、表面积、包围盒和特征错误。成功后返回新零件的 `document`，源文件不变。拔模、分叉截面和交叉孔超出支持范围。
@@ -68,7 +68,7 @@ Document Manager 的持证文件读写与缩略图需要有效许可。Bridge �
 - `sw_plastics_study` 的 `preflight` 接受已保存且无待保存修改的活动零件 `document`，或离线 `path` 加 `configuration`。校验 `.sync` 路径、PG3 与 BC3 计数、单元节点、四面体分解的有向体积、材料名称、PRC 工艺字段与浇口记录。`cfpw` 还要求冷却通道和入口。限已验证布局的 200301 版 PG3，四项比例均为 1，文件至多 128 MiB，节点、单元各至多 100 万。`geometry` 用文件坐标单位的三次方报告体积。`inputSha256` 标识当前算例输入文件，可在下次预检传入复核，不包含零件几何，不证明算例与最新几何同步。该检查不涵盖全网格自交、全部工艺合法性或求解许可。
 - `sw_plastics_study` 的 `batch` 传 `jobs` 数组，每项含本地零件绝对路径 `path`、配置 `configuration`，可选 `stages` 和单项 `inputSha256`。限 1–32 个工况，源文件合计至多 2 GiB，同一算例可用不同阶段。要求普通 PG3 体网格、无 PG3H / PG23 伴生网格、每段 PRC 的 31007 保压开关已开启。先预检，检查每项 `preflight`。批次摘要包含顺序、阶段、安装目录、零件与求解输入。用 `replay` 中的参数加 `confirm=true` 和新目录 `outputDirectory` 生成 `batch.json`、每项独立的 `SimpoeBatchSW.Job` 与 11 个输入文件。生成后不可直接移动任务目录，任务中含绝对路径。`cfpw` 的文件布局经真实任务比对，`fp`、`fpw` 来自静态映射。`staged=true` 仅表示文件就绪。该动作不提交[原厂批处理管理器](https://help.solidworks.com/2026/english/swplastics/r_batch_manager.htm?id=b466c960cb1642fc93171bfe3decb40d)，不写共享队列，`nativeSubmitted` 和 `verifiedThisRun` 均为 `false`。
 
-### 开发版调用示例
+### 2.2.0 调用示例
 
 在独立测试会话中打开官方 TolAnalyst 教程的齿轮箱装配体。先执行 `load` 和 `read`，按实际返回的组件名、平面名和文档句柄调整示例。这里以壳体为基准，测量两侧盖板的外表面距离。
 
@@ -420,7 +420,7 @@ CLI 的 `require` 属于 `sw batch` 单个步骤，放在 `args` 外。它能在
 ## Flow Simulation CFD 与 Plastics 注塑仿真工具
 
 - **Flow** 用 `sw_flow_project` 从模板创建或从现有工程克隆，用 `sw_flow_feature` 指定面、边界、网格和目标。`sw_flow_results` 从 FLD 获取测点、历史及规则采样。会话项目只用于内置估算。原生求解须选择已有工程，详见 [运行限制](compatibility.md)。
-- **Plastics** 支持安装探测、材料查询和工程估算。温度、压力、几何、时间分别使用 °C、MPa、mm、s。`sw_plastics` 的严格模式拒绝将估算当作原厂结果。`sw_plastics_study` 可加载插件并读取已有算例。开发版 `read` / `results` / `preflight` 也可仅传本地零件绝对路径 `path` 和 `configuration` 离线读取，不能同时传 `document`。读取前后核对 `.sync` 绑定，按 `fp`、`fpw` 或 `cfpw` 隔离各阶段的报告、错误与指标。历史结果的 `verifiedThisRun` 始终为 `false`。
+- **Plastics** 支持安装探测、材料查询和工程估算。温度、压力、几何、时间分别使用 °C、MPa、mm、s。`sw_plastics` 的严格模式拒绝将估算当作原厂结果。`sw_plastics_study` 可加载插件并读取已有算例。2.2.0 的 `read` / `results` / `preflight` 也可仅传本地零件绝对路径 `path` 和 `configuration` 离线读取，不能同时传 `document`。读取前后核对 `.sync` 绑定，按 `fp`、`fpw` 或 `cfpw` 隔离各阶段的报告、错误与指标。历史结果的 `verifiedThisRun` 始终为 `false`。
 
 ## DFM 可制造性、脱模倒扣与对称性检查工具
 

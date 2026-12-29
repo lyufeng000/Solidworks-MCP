@@ -14,8 +14,10 @@
 2. 按草图局部坐标创建图元（`sw sketch entities` / `sw sketch spline`），精确批量绘制可传 `--infer-relations false` 关闭自动捕捉推理；随后先施加几何关系（`sw sketch relation`），再加驱动尺寸（`sw sketch dim-add`）。
 3. 常用几何关系：线用 `sgHORIZONTAL2D` / `sgVERTICAL2D`；点用 `sgHORIZONTALPOINTS2D` / `sgVERTICALPOINTS2D`；变截面导引点与曲线用 `sgATPIERCE`（`swConstraintType_ATPIERCE=40`）。
 4. 常用 `dimensionType`：11 水平、12 垂直、5 半径、6 直径（读回原生 `systemValue` 按 m/rad 解释；`positionMm` 仅是标注文字位置）。
-5. 设计要求完全定义时核对 `constrainedStatus=3`；`sw sketch fully-define` 仅为辅助，必须读回核查原点定位，严禁用全体 `sgFIXED` 掩盖欠约束。
+5. 设计要求完全定义时核对 `constrainedStatus=3`。`sw sketch fully-define` 只辅助补齐尺寸，仍需回读原点定位、实际边长和实体包围盒。严禁用全体 `sgFIXED` 掩盖欠约束。
 6. 用 `sw sketch end` 返回的**草图特征**句柄做拉伸/旋转，不把草图线段句柄当作轮廓特征。
+
+以原点为基准的矩形若出现意外等长关系，建图时可传 `--infer-relations false`。用 `ISketchLine.GetStartPoint2` 找到首角，核对坐标。显式添加该点与文档原点的 `sgCOINCIDENT` 关系，再补齐尺寸。
 
 ## 3. `sw batch` 声明式批处理实战
 
