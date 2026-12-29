@@ -126,7 +126,19 @@ internal static class SwMcpRunner
         builder.Services.AddMcpServer(options =>
         {
             options.ServerInfo = new() { Name = "SolidworksMcp", Version = CliApp.ProductVersion };
-        }).WithStreamServerTransport(Console.OpenStandardInput(), output).WithTools<SwTools>();
+        }).WithStreamServerTransport(Console.OpenStandardInput(), output)
+          .WithTools<SwTools>()
+          .WithRequestFilters(filters => filters.AddListToolsFilter(next => async (context, ct) =>
+          {
+              var result = await next(context, ct);
+              foreach (var tool in result.Tools)
+              {
+                  var label = ExperimentalFeatures.Label(tool.Name);
+                  if (label.Length > 0 && tool.Description?.StartsWith(label, StringComparison.Ordinal) != true)
+                      tool.Description = label + tool.Description;
+              }
+              return result;
+          }));
         await builder.Build().RunAsync();
         return CliExitCodes.Ok;
     }

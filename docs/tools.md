@@ -6,6 +6,42 @@
 
 成功时返回 `ok=true` 和 `data`。失败时返回 `ok=false` 和 `error`，并设置 MCP `isError=true`。按返回内容检查 `errorCode`、`type`、`hresult` 和 `recovery`。
 
+## 实验性功能
+
+`sw_capabilities` 和 `sw_coverage` 均返回 `data.experimental`。`evidenceCommit` 标明实机记录对应的源码提交。标记只改变功能说明，调用参数、许可要求、写入确认和错误保护保持原样。
+
+### 本轮待复验
+
+`pendingTools` 列出该轮缺少直接成功记录的 49 个工具，包括以往版本已有实测记录、本轮未跑到的工具。以下工具可以继续按原方式调用。
+
+| CLI 分组 | 实验性 · 待复验 |
+|---|---|
+| `asm` | `sw_component_transform` |
+| `doc` | `sw_bridge`、`sw_docmgr` |
+| `feature` | `sw_chamfer`、`sw_circular_pattern`、`sw_features`、`sw_fillet`、`sw_linear_pattern`、`sw_loft`、`sw_reference_plane`、`sw_revolve`、`sw_sweep` |
+| `inspect` | `sw_compare_documents`、`sw_curvature_check`、`sw_design_checker`、`sw_dfm_check`、`sw_dimxpert`、`sw_draft_analysis`、`sw_geometry_analysis`、`sw_hole_alignment`、`sw_symmetry_check`、`sw_thickness_analysis`、`sw_tolanalyst`、`sw_undercut_check` |
+| `select` | `sw_array_read`、`sw_reference_create`、`sw_reference_resolve`、`sw_select` |
+| `sim` | `sw_costing`、`sw_flow`、`sw_flow_feature`、`sw_flow_project`、`sw_flow_results`、`sw_flow_run`、`sw_flow_setup`、`sw_plastics`、`sw_simulation`、`sw_simulation_advanced`、`sw_simulation_results`、`sw_simulation_run`、`sw_simulation_setup`、`sw_sustainability` |
+| `sketch` | `sw_dimension_add`、`sw_dimension_set`、`sw_sketch_relation`、`sw_sketch_spline` |
+| `view` | `sw_curve_check`、`sw_validate`、`sw_view_capture` |
+
+Document Manager 的持证文件读写与缩略图需要有效许可。Bridge 的撤销请求只能确认指令已提交。Utilities、Sustainability 和 Flow 请单独核对实际引擎与返回结果。算法估算、缺许可诊断和注册检查都不能代替原厂求解。
+
+### 仅部分动作或场景待复验
+
+`pendingActions` 与 `pendingScenarios` 只标记下列范围。同一工具的其他操作不随之改变。
+
+| 工具 | 实验性范围 |
+|---|---|
+| `sw_addins` | `cam`、`simulation`、`pause_cam` |
+| `sw_drawing` | `auto_probe`、`auto_generate` |
+| `sw_inspection_project` | `add` |
+| `sw_motion_setup` | `create`、`configure`、`activate`、`delete`、`delete_feature`。本轮调用过 `create_or_configure`。 |
+| `sw_routing` | `extend` |
+| `sw_plastics_study` | `results` 读取已完成的原厂算例文件。本轮实机只验证了结果文件缺失时不会误报成功。 |
+
+`notImplementedActions` 列出下一节的 11 个实验性未实现动作。它们保持禁用。
+
 ## 原生专项验收
 
 `sw_capabilities` 和 `sw_coverage` 返回的 `data.actionSupport` 列出下表中 5 个工具的支持范围。11 个未实现动作均在进入 COM 队列前返回 `errorCode=FEATURE_NOT_IMPLEMENTED` 和 `sideEffects=false`。原有参数用于兼容旧客户端。直接成功调用按工具名去重，不能据此推断每种动作均已实现。

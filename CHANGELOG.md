@@ -1,6 +1,9 @@
 # 变更记录
 
-## 1.2.0
+## 2.0.0
+
+- 标记实验性功能。49 项工具本轮待复验，另外 10 项工具仅部分动作或场景属于实验性范围。MCP 工具说明、CLI 帮助和 `data.experimental` 均可查询。详见[范围清单](docs/tools.md#实验性功能)和[验证记录](docs/verification.md)。
+- 升级前请核对 11 个未实现的原生动作。通用 COM 调用拒绝界面控制和宏。CLI 批处理在启动守护进程前检查明确指定的受限动作。
 
 - 业务操作和验收不再使用鼠标、键盘、屏幕识别、控件操作或自动确认弹窗。新增 `actionSupport` 和 `FEATURE_NOT_IMPLEMENTED`，按[具体动作](docs/tools.md#原生专项验收)区分插件加载、可用功能和未实现项。
 - 通过进程内桥接读取 ScanTo3D 网格，导出 STL、OBJ、XYZ、WRL 或 3DS。Routing 直接使用步路 API。原生类型库目录加入只读的 SimpoeWrapper 元数据。

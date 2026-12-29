@@ -12,13 +12,14 @@
   <img src="https://img.shields.io/badge/.NET-10%20Desktop-512BD4?style=flat-square" alt=".NET 10 Desktop" />
   <img src="https://img.shields.io/badge/Tools-91%20Commands%20%C2%B7%2010%20Groups-0F766E?style=flat-square" alt="91 Tools" />
   <img src="https://img.shields.io/badge/COM%20Catalog-Local%20Interop%20%2B%20TLB-1E293B?style=flat-square" alt="Local COM catalog" />
-  <img src="https://img.shields.io/badge/Version-1.2.0-315B8A?style=flat-square" alt="Version 1.2.0" />
+  <img src="https://img.shields.io/badge/Version-2.0.0-315B8A?style=flat-square" alt="Version 2.0.0" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-B91C1C?style=flat-square" alt="MITNC-1.0 License" /></a>
 </p>
 
 <p>
   <a href="#架构演进">架构演进</a> &nbsp;·&nbsp;
   <a href="#系统架构">系统架构</a> &nbsp;·&nbsp;
+  <a href="#实验性功能">实验性功能</a> &nbsp;·&nbsp;
   <a href="#快速安装">快速安装</a> &nbsp;·&nbsp;
   <a href="#快速上手">快速上手</a> &nbsp;·&nbsp;
   <a href="#能力体系">能力体系</a> &nbsp;·&nbsp;
@@ -34,9 +35,25 @@
 
 本项目使用本机 SOLIDWORKS、模板和许可证，不随包分发专有 Interop。帮助与搜索命令不会启动 SOLIDWORKS。传统 MCP 客户端可通过 `sw mcp` [接入](AGENT_DEPLOYMENT.md)。
 
+## 实验性功能
+
+**2.0.0 源码版**面向 Windows x64 和已授权的 **SOLIDWORKS 2026**。保留 91 个工具的命令、参数和调用方式。升级前请检查原生插件动作。依赖鼠标、键盘或控件操作的旧路径已经移除。
+
+| 标记 | 使用建议 |
+|---|---|
+| 实验性 · 待复验 | 功能仍可调用。本轮缺少直接成功记录，使用前请先在样件上核对结果。 |
+| 部分实验性 | 标记只覆盖[具体动作或场景](docs/tools.md#实验性功能)。例如工程图的自动出图待复验，常规视图与标注保持原有用法。 |
+| 实验性 · 未实现 | 11 个动作暂不可用。调用会在操作文档前返回 `FEATURE_NOT_IMPLEMENTED`，不会转为界面操作。 |
+
+最后一次 SOLIDWORKS 2026 SP5.2 实机回归在提交 `ace106e` 上暂停。协议检查和 13 个原生专项通过，42 个工具至少有一次直接成功调用。另 49 个工具列为待复验。这个数字只反映该轮覆盖范围，同一工具的其他动作可能仍在实验中。**2.0.0 尚未完成全量实机验收。** 详见[验证记录](docs/verification.md)。
+
+Plastics 的算例准备、网格、运行与收尾，TolAnalyst 的原厂求解，DFMXpress 的启动、运行、取结果与关闭，FeatureWorks 的自动识别，以及 ScanTo3D 的自动曲面向导均未实现。已有资料读取、独立估算和规则几何拟合保留各自的适用范围。
+
+使用 `sw doc capabilities` 查看 `data.experimental`，用 `data.actionSupport` 核对支持的动作。MCP 客户端可调用 `sw_capabilities` 或查看 `tools/list` 的说明。
+
 ## 快速安装
 
-当前主线 `1.2.0` 面向 Windows x64 和已授权的 **SOLIDWORKS 2026 / 91 项工具**。工具数表示接口范围。构建和实机验收状态见[验证记录](docs/verification.md)。
+**2.0.0 源码安装**需要 PowerShell 7 和 .NET 10 SDK。在仓库根目录运行 `pwsh -NoProfile -File .\scripts\install-cli.ps1 -TargetYear 2026`。如果 [Releases](https://github.com/lyufeng000/Solidworks-MCP/releases) 中还没有对应年份的 2.0.0 安装包，请使用源码安装。
 
 **只选一种方式。** 已装过 `sw` 的用户先运行 `sw doctor` 和 `sw skill status`。旧安装如果缺少文件归属清单，请先查阅[升级说明](docs/compatibility.md)。仅在对应年份的发行包可用时使用在线安装，源码构建不依赖该发行包。
 
@@ -80,12 +97,6 @@ irm https://raw.githubusercontent.com/lyufeng000/Solidworks-MCP/main/scripts/ins
 ```
 
 **离线安装**时，从 [Releases](https://github.com/lyufeng000/Solidworks-MCP/releases) 下载 `standalone` 包，核对校验值后解压。双击 `install.cmd` 安装，双击 `uninstall.cmd` 卸载。已装 .NET 10 Desktop Runtime 的电脑也可选 `lite`。
-
-**源码安装**需要 .NET 10 SDK。在仓库根目录运行以下命令。
-
-```powershell
-.\scripts\install-cli.ps1 -TargetYear 2026
-```
 
 已有外部工具管理的 Skill 时，加 `-SkipSkillSync` 只装 CLI。使用本地 ZIP 时，参见[安装脚本说明](skills/solidworks/references/installation.md)。
 
@@ -292,14 +303,14 @@ sw select api-search --library camworks --query "ICWApp5 GetVersion"
 
 | 分组 | CLI 命令 | 兼容旧名 | 能力说明 |
 |---|---|---|---|
-| `doc` | `sw doc drawing` | `sw_drawing` | 工程图视图、剖视、局部放大、自动排版、尺寸与 SW 2026 `auto_probe`/`auto_generate` 自动出图 |
+| `doc` | `sw doc drawing` | `sw_drawing` | **部分实验性** 工程图视图、剖视、局部放大、自动排版、尺寸与 SW 2026 `auto_probe`/`auto_generate` 自动出图 |
 | `doc` | `sw doc drawing-annotation` | `sw_drawing_annotation` | 明细表、技术要求与模型尺寸公差 |
 | `doc` | `sw doc events` | `sw_events` | 订阅或读取应用、文档及可选活动视图事件 |
-| `doc` | `sw doc headless` | `sw_docmgr` | SwDocumentMgr 无头读取/写入属性、配置、引用、BOM 与预览 PNG（不启动 SW） |
-| `doc` | `sw doc bridge` | `sw_bridge` | Tier 3 统一常驻桥接器状态、进程内 B-Rep/装配位姿批读、事务撤销与跨重建内存态拓扑追踪 |
+| `doc` | `sw doc headless` | `sw_docmgr` | **实验性 · 待复验** SwDocumentMgr 无头读取/写入属性、配置、引用、BOM 与预览 PNG（不启动 SW） |
+| `doc` | `sw doc bridge` | `sw_bridge` | **实验性 · 待复验** Tier 3 统一常驻桥接器状态、进程内 B-Rep/装配位姿批读、事务撤销与跨重建内存态拓扑追踪 |
 | `doc` | `sw doc coverage` | `sw_coverage` | 查询当前服务的工具调用成功与失败统计 |
 | `doc` | `sw doc capabilities` | `sw_capabilities` | 查询能力规模、单位规范、目标版本兼容性与 Interop 加载统计 |
-| `doc` | `sw doc addins` | `sw_addins` | 查询或绑定插件、选择 Simulation 许可、读取 CAM 版本与控制临时停用 |
+| `doc` | `sw doc addins` | `sw_addins` | **部分实验性** 查询或绑定插件、选择 Simulation 许可、读取 CAM 版本与控制临时停用 |
 | `doc` | `sw doc connect` | `sw_connect` | 按 ROT/Z-order 连接已有 SW（跳过空窗口）或按需启动新实例 |
 | `doc` | `sw doc status` | `sw_session_status` | 绕过 COM 队列只读查看 SW 进程列表（`allProcesses`）与弹窗状态 |
 | `doc` | `sw doc list` | `sw_documents` | 列出当前打开文档、活动状态、`activeSketch` 与 `selectionCount` |
@@ -310,44 +321,44 @@ sw select api-search --library camworks --query "ICWApp5 GetVersion"
 | `doc` | `sw doc close` | `sw_document_close` | 关闭文档释放文件锁；`--release-process true` 仅尝试退出本会话启动的空闲 SW 实例 |
 | `sketch` | `sw sketch begin` | `sw_sketch_begin` | 在指定基准面或平面上开启二维草图编辑 |
 | `sketch` | `sw sketch entities` | `sw_sketch_entities` | 创建直线、中心线、矩形、圆与圆弧（`mm`，支持 `--infer-relations false` 关闭自动推理） |
-| `sketch` | `sw sketch spline` | `sw_sketch_spline` | 创建二维三次 B-spline，校验节点矢量并读回真实形状（`mm`） |
-| `sketch` | `sw sketch relation` | `sw_sketch_relation` | 添加水平/竖直/重合/相切/穿透（`sgATPIERCE`）等几何关系 |
-| `sketch` | `sw sketch dim-add` | `sw_dimension_add` | 创建驱动尺寸并返回全名与 `localName`（`mm` / `deg`） |
-| `sketch` | `sw sketch dim-set` | `sw_dimension_set` | 修改已有驱动尺寸数值并触发重建（`mm` / `deg`） |
+| `sketch` | `sw sketch spline` | `sw_sketch_spline` | **实验性 · 待复验** 创建二维三次 B-spline，校验节点矢量并读回真实形状（`mm`） |
+| `sketch` | `sw sketch relation` | `sw_sketch_relation` | **实验性 · 待复验** 添加水平/竖直/重合/相切/穿透（`sgATPIERCE`）等几何关系 |
+| `sketch` | `sw sketch dim-add` | `sw_dimension_add` | **实验性 · 待复验** 创建驱动尺寸并返回全名与 `localName`（`mm` / `deg`） |
+| `sketch` | `sw sketch dim-set` | `sw_dimension_set` | **实验性 · 待复验** 修改已有驱动尺寸数值并触发重建（`mm` / `deg`） |
 | `sketch` | `sw sketch fully-define` | `sw_sketch_fully_define` | 自动补齐欠约束草图尺寸与可选几何关系 |
 | `sketch` | `sw sketch end` | `sw_sketch_end` | 退出草图编辑并返回草图特征句柄（`feature.ref`） |
-| `feature` | `sw feature recognize` | `sw_featureworks` | 读取零件实体与已有特征，FeatureWorks recognize 未实现 |
-| `feature` | `sw feature scan` | `sw_scanto3d` | ScanTo3D 网格导入导出与规则拟合，surface 向导未实现 |
-| `feature` | `sw feature list` | `sw_features` | 读回特征树、子特征、驱动尺寸（含 `localName`）与重建错误 |
-| `feature` | `sw feature plane` | `sw_reference_plane` | 相对基准面或平面面创建带偏置距离的参考基准面（`mm`） |
+| `feature` | `sw feature recognize` | `sw_featureworks` | **部分实验性** 读取零件实体与已有特征，FeatureWorks recognize 未实现 |
+| `feature` | `sw feature scan` | `sw_scanto3d` | **部分实验性** ScanTo3D 网格导入导出与规则拟合，surface 向导未实现 |
+| `feature` | `sw feature list` | `sw_features` | **实验性 · 待复验** 读回特征树、子特征、驱动尺寸（含 `localName`）与重建错误 |
+| `feature` | `sw feature plane` | `sw_reference_plane` | **实验性 · 待复验** 相对基准面或平面面创建带偏置距离的参考基准面（`mm`） |
 | `feature` | `sw feature extrude` | `sw_extrude` | 创建拉伸凸台或拉伸切除（`mm`） |
-| `feature` | `sw feature revolve` | `sw_revolve` | 绕指定轴线创建旋转实体或旋转切除（`deg`） |
-| `feature` | `sw feature fillet` | `sw_fillet` | 对选中边线创建统一半径圆角（`mm`） |
-| `feature` | `sw feature chamfer` | `sw_chamfer` | 对选中边线创建距离-角度倒角（`mm` / `deg`） |
-| `feature` | `sw feature linear-pattern` | `sw_linear_pattern` | 创建一维或二维线性特征阵列（`mm`） |
-| `feature` | `sw feature circular-pattern` | `sw_circular_pattern` | 绕基准轴创建圆周特征阵列（`deg`） |
-| `feature` | `sw feature sweep` | `sw_sweep` | 创建扫描特征，支持 `native` / `analytic` / `polynomial` 扭转构造 |
-| `feature` | `sw feature loft` | `sw_loft` | 创建整体放样、逐段放样（`sectionwise`）或 `analytic` 解析构造 |
-| `asm` | `sw asm routing` | `sw_routing` | 管路、线束、连接点、导线自动布设和 PCF 导出 |
+| `feature` | `sw feature revolve` | `sw_revolve` | **实验性 · 待复验** 绕指定轴线创建旋转实体或旋转切除（`deg`） |
+| `feature` | `sw feature fillet` | `sw_fillet` | **实验性 · 待复验** 对选中边线创建统一半径圆角（`mm`） |
+| `feature` | `sw feature chamfer` | `sw_chamfer` | **实验性 · 待复验** 对选中边线创建距离-角度倒角（`mm` / `deg`） |
+| `feature` | `sw feature linear-pattern` | `sw_linear_pattern` | **实验性 · 待复验** 创建一维或二维线性特征阵列（`mm`） |
+| `feature` | `sw feature circular-pattern` | `sw_circular_pattern` | **实验性 · 待复验** 绕基准轴创建圆周特征阵列（`deg`） |
+| `feature` | `sw feature sweep` | `sw_sweep` | **实验性 · 待复验** 创建扫描特征，支持 `native` / `analytic` / `polynomial` 扭转构造 |
+| `feature` | `sw feature loft` | `sw_loft` | **实验性 · 待复验** 创建整体放样、逐段放样（`sectionwise`）或 `analytic` 解析构造 |
+| `asm` | `sw asm routing` | `sw_routing` | **部分实验性** 管路、线束、连接点、导线自动布设和 PCF 导出 |
 | `asm` | `sw asm toolbox` | `sw_toolbox` | Toolbox 标准与规格查询、独立配置、识别安装孔及自动配合 |
 | `asm` | `sw asm add` | `sw_component_add` | 向装配体插入零件/子装配并按平移与固定选项定位（`mm`） |
 | `asm` | `sw asm list` | `sw_components` | 读取装配体组件列表、固定状态、真实约束状态与变换矩阵 |
-| `asm` | `sw asm transform` | `sw_component_transform` | 设置组件平移与旋转变换矩阵并读回验证（`mm`） |
+| `asm` | `sw asm transform` | `sw_component_transform` | **实验性 · 待复验** 设置组件平移与旋转变换矩阵并读回验证（`mm`） |
 | `asm` | `sw asm entity` | `sw_component_entity` | 将源零件几何实体映射至装配体对应组件实例上下文句柄 |
 | `asm` | `sw asm mate` | `sw_mate_add` | 添加重合/同心（含锁转）/垂直/平行/相切/距离（含反转）/角度配合 |
 | `asm` | `sw asm interference` | `sw_interference` | 核对当前配置、组件清单、干涉体积（`mm³`）、解析完整性及指定实例间隙 |
 | `view` | `sw view visualize` | `sw_visualize` | 编辑 Visualize 外观/场景/灯光/相机，导出工程、图像和动画 |
-| `view` | `sw view capture` | `sw_view_capture` | 捕获标准视角/等轴测视图并落盘 PNG，stdout 仅输出精简 JSON |
+| `view` | `sw view capture` | `sw_view_capture` | **实验性 · 待复验** 捕获标准视角/等轴测视图并落盘 PNG，stdout 仅输出精简 JSON |
 | `view` | `sw view geometry` | `sw_geometry` | 分页枚举零件实体、面或边线，读取面积、法向与拓扑信息 |
-| `view` | `sw view validate` | `sw_validate` | 重建、草图分类、配置与单位、体积估计、整体极值包围盒，可按目标核对关键尺寸和孔位 |
-| `view` | `sw view curve-check` | `sw_curve_check` | 只读采样计算裁剪草图曲线到实体边或面的最大偏差距离（`mm`） |
-| `select` | `sw select select`（快捷 `sw select`） | `sw_select` | 设置/追加选择集，或 `--read-only true` 读回用户鼠标选中实体 |
-| `select` | `sw select ref-create` | `sw_reference_create` | 从对象句柄生成跨会话持久引用 Base64 |
-| `select` | `sw select ref-resolve` | `sw_reference_resolve` | 将持久引用 Base64 还原为当前文档内 COM 对象句柄 |
+| `view` | `sw view validate` | `sw_validate` | **实验性 · 待复验** 重建、草图分类、配置与单位、体积估计、整体极值包围盒，可按目标核对关键尺寸和孔位 |
+| `view` | `sw view curve-check` | `sw_curve_check` | **实验性 · 待复验** 只读采样计算裁剪草图曲线到实体边或面的最大偏差距离（`mm`） |
+| `select` | `sw select select`（快捷 `sw select`） | `sw_select` | **实验性 · 待复验** 设置/追加选择集，或 `--read-only true` 读回用户鼠标选中实体 |
+| `select` | `sw select ref-create` | `sw_reference_create` | **实验性 · 待复验** 从对象句柄生成跨会话持久引用 Base64 |
+| `select` | `sw select ref-resolve` | `sw_reference_resolve` | **实验性 · 待复验** 将持久引用 Base64 还原为当前文档内 COM 对象句柄 |
 | `select` | `sw select api-search` | `sw_api_search` | 分页检索主 API 与七大官方分析插件接口、方法、属性与枚举 |
 | `select` | `sw select api-describe` | `sw_api_describe` | 获取接口/枚举完整成员签名、参数类型、out/ref 标记与官方文档链接 |
 | `select` | `sw select api-invoke` | `sw_api_invoke` | 调用受限 COM 方法或读写属性（SI 单位） |
-| `select` | `sw select array-read` | `sw_array_read` | 分页读取超过 200 项的数组返回句柄 |
+| `select` | `sw select array-read` | `sw_array_read` | **实验性 · 待复验** 分页读取超过 200 项的数组返回句柄 |
 
 </details>
 
@@ -358,41 +369,41 @@ sw select api-search --library camworks --query "ICWApp5 GetVersion"
 
 | 分组 | CLI 命令 | 兼容旧名 | 核心能力与引擎 |
 |---|---|---|---|
-| `inspect` | `sw inspect inspection` | `sw_inspection_project` | 创建 Inspection 项目、提取特征并生成气泡 |
-| `inspect` | `sw inspect dfmxpress` | `sw_dfmxpress` | 探测与加载 DFMXpress，start/run/results/close 未实现 |
-| `inspect` | `sw inspect tol-study` | `sw_tolanalyst_study` | 加载 TolAnalyst 并读取组件与 DimXpert 特征，solve 未实现 |
-| `inspect` | `sw inspect dfm` | `sw_dfm_check` | 工艺筛查（`cnc` / `injection_mold` / `sheet_metal` / `fdm`），`all` 只汇总跨工艺风险 |
-| `inspect` | `sw inspect undercut` | `sw_undercut_check` | 双向 `RayIntersections` 射线定量检测倒扣与 6 向候选开模方向评估 |
-| `inspect` | `sw inspect symmetry` | `sw_symmetry_check` | 平面镜像重合体积对比与旋转对称检查（临时副本零污染释放） |
-| `inspect` | `sw inspect geometry-analysis` | `sw_geometry_analysis` | 短边、小面、狭长银面、刀刃边/尖角顶点与拓扑故障（`utilities_addin` / `brep_native`） |
-| `inspect` | `sw inspect thickness` | `sw_thickness_analysis` | 零件薄壁/厚壁分布与临界风险面识别（`utilities_addin` / `brep_native`） |
-| `inspect` | `sw inspect compare` | `sw_compare_documents` | 双打开零件特征差异与公共/新增/切除体积差异（`utilities_addin` / `brep_native`） |
-| `inspect` | `sw inspect draft` | `sw_draft_analysis` | 按脱模方向分类正拔模、负拔模、需拔模竖直壁与跨立面 |
-| `inspect` | `sw inspect hole-alignment` | `sw_hole_alignment` | 装配体跨组件孔轴线同轴度、偏心偏差与轴向间距检查 |
-| `inspect` | `sw inspect curvature` | `sw_curvature_check` | 曲面主曲率极值、高斯/平均曲率与最小可加工圆角半径检查 |
-| `inspect` | `sw inspect design-checker` | `sw_design_checker` | 核查单位/草图/特征/属性/工程图并导出报告（`dsgnchk` / `native_standards`） |
-| `inspect` | `sw inspect dimxpert` | `sw_dimxpert` | DimXpert `inspect` / `auto_scheme` 自动尺寸方案、基准与形位公差标注 |
-| `inspect` | `sw inspect tolanalyst` | `sw_tolanalyst` | 1D/3D 公差叠加，区分合成偏差与上界、分布模型及良率估计 |
+| `inspect` | `sw inspect inspection` | `sw_inspection_project` | **部分实验性** 创建 Inspection 项目、提取特征并生成气泡 |
+| `inspect` | `sw inspect dfmxpress` | `sw_dfmxpress` | **部分实验性** 探测与加载 DFMXpress，start/run/results/close 未实现 |
+| `inspect` | `sw inspect tol-study` | `sw_tolanalyst_study` | **部分实验性** 加载 TolAnalyst 并读取组件与 DimXpert 特征，solve 未实现 |
+| `inspect` | `sw inspect dfm` | `sw_dfm_check` | **实验性 · 待复验** 工艺筛查（`cnc` / `injection_mold` / `sheet_metal` / `fdm`），`all` 只汇总跨工艺风险 |
+| `inspect` | `sw inspect undercut` | `sw_undercut_check` | **实验性 · 待复验** 双向 `RayIntersections` 射线定量检测倒扣与 6 向候选开模方向评估 |
+| `inspect` | `sw inspect symmetry` | `sw_symmetry_check` | **实验性 · 待复验** 平面镜像重合体积对比与旋转对称检查（临时副本零污染释放） |
+| `inspect` | `sw inspect geometry-analysis` | `sw_geometry_analysis` | **实验性 · 待复验** 短边、小面、狭长银面、刀刃边/尖角顶点与拓扑故障（`utilities_addin` / `brep_native`） |
+| `inspect` | `sw inspect thickness` | `sw_thickness_analysis` | **实验性 · 待复验** 零件薄壁/厚壁分布与临界风险面识别（`utilities_addin` / `brep_native`） |
+| `inspect` | `sw inspect compare` | `sw_compare_documents` | **实验性 · 待复验** 双打开零件特征差异与公共/新增/切除体积差异（`utilities_addin` / `brep_native`） |
+| `inspect` | `sw inspect draft` | `sw_draft_analysis` | **实验性 · 待复验** 按脱模方向分类正拔模、负拔模、需拔模竖直壁与跨立面 |
+| `inspect` | `sw inspect hole-alignment` | `sw_hole_alignment` | **实验性 · 待复验** 装配体跨组件孔轴线同轴度、偏心偏差与轴向间距检查 |
+| `inspect` | `sw inspect curvature` | `sw_curvature_check` | **实验性 · 待复验** 曲面主曲率极值、高斯/平均曲率与最小可加工圆角半径检查 |
+| `inspect` | `sw inspect design-checker` | `sw_design_checker` | **实验性 · 待复验** 核查单位/草图/特征/属性/工程图并导出报告（`dsgnchk` / `native_standards`） |
+| `inspect` | `sw inspect dimxpert` | `sw_dimxpert` | **实验性 · 待复验** DimXpert `inspect` / `auto_scheme` 自动尺寸方案、基准与形位公差标注 |
+| `inspect` | `sw inspect tolanalyst` | `sw_tolanalyst` | **实验性 · 待复验** 1D/3D 公差叠加，区分合成偏差与上界、分布模型及良率估计 |
 | `sim` | `sw sim cam` | `sw_cam` | 查 CAM 技术数据库、换刀、设置毛坯和工序、仿真过切与未切、离线后处理 |
-| `sim` | `sw sim flow-feature` | `sw_flow_feature` | 按面句柄添加 Flow 边界、局部网格和面目标 |
-| `sim` | `sw sim flow-results` | `sw_flow_results` | 读取 FLD 场量与目标历史、核对判据，提取测点和规则网格 |
-| `sim` | `sw sim flow-project` | `sw_flow_project` | 用模板创建或克隆 Flow 工程，调整网格、边界和计算域 |
+| `sim` | `sw sim flow-feature` | `sw_flow_feature` | **实验性 · 待复验** 按面句柄添加 Flow 边界、局部网格和面目标 |
+| `sim` | `sw sim flow-results` | `sw_flow_results` | **实验性 · 待复验** 读取 FLD 场量与目标历史、核对判据，提取测点和规则网格 |
+| `sim` | `sw sim flow-project` | `sw_flow_project` | **实验性 · 待复验** 用模板创建或克隆 Flow 工程，调整网格、边界和计算域 |
 | `sim` | `sw sim motion-legacy` | `sw_motion_legacy` | 读取旧版 Motion 运行对象、活动装配体和机构状态 |
-| `sim` | `sw sim plastics-study` | `sw_plastics_study` | 加载 Plastics 并读取已有算例，prepare/mesh/run/finish 未实现 |
-| `sim` | `sw sim fea` | `sw_simulation` | 读取 Simulation 算例列表、网格统计、材料、约束/载荷、云图与句柄 |
-| `sim` | `sw sim fea-setup` | `sw_simulation_setup` | 创建/激活/删除静力、模态、屈曲、热算例并配置材料与边界 |
-| `sim` | `sw sim fea-run` | `sw_simulation_run` | 划分网格（`solid`/`shell`/`beam`/`mixed`）并执行 FEA 求解 |
-| `sim` | `sw sim fea-results` | `sw_simulation_results` | 读取应力/位移/应变/安全系数/支反力/模态/屈曲/温度并激活云图 |
-| `sim` | `sw sim fea-advanced` | `sw_simulation_advanced` | 跌落、非线性、动力学、疲劳、压力容器、拓扑与设计优化 7 类高级算例 |
+| `sim` | `sw sim plastics-study` | `sw_plastics_study` | **部分实验性** 加载 Plastics 并读取已有算例，prepare/mesh/run/finish 未实现 |
+| `sim` | `sw sim fea` | `sw_simulation` | **实验性 · 待复验** 读取 Simulation 算例列表、网格统计、材料、约束/载荷、云图与句柄 |
+| `sim` | `sw sim fea-setup` | `sw_simulation_setup` | **实验性 · 待复验** 创建/激活/删除静力、模态、屈曲、热算例并配置材料与边界 |
+| `sim` | `sw sim fea-run` | `sw_simulation_run` | **实验性 · 待复验** 划分网格（`solid`/`shell`/`beam`/`mixed`）并执行 FEA 求解 |
+| `sim` | `sw sim fea-results` | `sw_simulation_results` | **实验性 · 待复验** 读取应力/位移/应变/安全系数/支反力/模态/屈曲/温度并激活云图 |
+| `sim` | `sw sim fea-advanced` | `sw_simulation_advanced` | **实验性 · 待复验** 跌落、非线性、动力学、疲劳、压力容器、拓扑与设计优化 7 类高级算例 |
 | `sim` | `sw sim motion` | `sw_motion` | 读取装配体运动算例类型、时长、帧率、特征元素与句柄 |
-| `sim` | `sw sim motion-setup` | `sw_motion_setup` | 配置 Animation / Basic / Analysis 及马达、引力、弹簧、阻尼、接触与外力 |
+| `sim` | `sw sim motion-setup` | `sw_motion_setup` | **部分实验性** 配置 Animation / Basic / Analysis 及马达、引力、弹簧、阻尼、接触与外力 |
 | `sim` | `sw sim motion-run` | `sw_motion_run` | 求解并提取位移、质心、速度、加速度、力矩、功率与支反力时序 |
-| `sim` | `sw sim flow` | `sw_flow` | 管理会话水热估算项目，或通过 `native_read` / `native_sync` 读写并回读原生工程参数（全 SI） |
-| `sim` | `sw sim flow-setup` | `sw_flow_setup` | 设置会话边界、工程目标与网格偏好（仅用于会话估算，不生成实际 CFD 网格） |
-| `sim` | `sw sim flow-run` | `sw_flow_run` | 运行内置水热估算，或显式传 `--native-existing-project true` 求解已保存原生活动工程（两条路径隔离） |
-| `sim` | `sw sim plastics` | `sw_plastics` | 检索 `File.MAL` 材料库、内置注塑估算，或通过 `prc_read` / `prc_sync` 读写 `.PRC` 工艺文件副本（不改原文件） |
-| `sim` | `sw sim costing` | `sw_costing` | 机加工/钣金/注塑/铸造/3D打印/结构件成本分解（`sldcostingapi` / `brep_costing`） |
-| `sim` | `sw sim sustainability` | `sw_sustainability` | 碳足迹、总能耗、酸化与富营养化四指标及材料对比（`sustainability` / `lca_native`） |
+| `sim` | `sw sim flow` | `sw_flow` | **实验性 · 待复验** 管理会话水热估算项目，或通过 `native_read` / `native_sync` 读写并回读原生工程参数（全 SI） |
+| `sim` | `sw sim flow-setup` | `sw_flow_setup` | **实验性 · 待复验** 设置会话边界、工程目标与网格偏好（仅用于会话估算，不生成实际 CFD 网格） |
+| `sim` | `sw sim flow-run` | `sw_flow_run` | **实验性 · 待复验** 运行内置水热估算，或显式传 `--native-existing-project true` 求解已保存原生活动工程（两条路径隔离） |
+| `sim` | `sw sim plastics` | `sw_plastics` | **实验性 · 待复验** 检索 `File.MAL` 材料库、内置注塑估算，或通过 `prc_read` / `prc_sync` 读写 `.PRC` 工艺文件副本（不改原文件） |
+| `sim` | `sw sim costing` | `sw_costing` | **实验性 · 待复验** 机加工/钣金/注塑/铸造/3D打印/结构件成本分解（`sldcostingapi` / `brep_costing`） |
+| `sim` | `sw sim sustainability` | `sw_sustainability` | **实验性 · 待复验** 碳足迹、总能耗、酸化与富营养化四指标及材料对比（`sustainability` / `lca_native`） |
 
 </details>
 

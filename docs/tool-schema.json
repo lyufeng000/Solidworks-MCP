@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "sw_costing",
-      "description": "SOLIDWORKS Costing 制造与加工成本分析：支持探测本机可用成本模板与插件状态（action=templates）、执行成本核算（action=analyze）及读取已有核算结果（action=status）。支持 auto/machining/machined_plate/sheet_metal/plastic/casting/printing_3d/3d_print/structural/weldment 制造工艺、模板路径 templatePath、材料类别与牌号（materialClass/materialName）、批量与生产总数（lotSize/totalQuantity）、毛坯/坯料类型（block/plate/cylinder/custom/bounding_box/flat_pattern/custom_size/custom_area）、费率 shopRate、模具费 moldCost、周期 cycleTimeSec、3D打印填充率 percentInfill 及加价比例 markupPercent/markupType。优先调用原生 ICostManager 插件；当本机未安装 Costing 插件且 requireAddIn=false（默认）时自动启用内置 B-rep 几何与材料数据库成本计算引擎（engine=\"brep_costing\"），传 requireAddIn=true 可强制要求原生插件。",
+      "description": "【实验性·本轮待复验】SOLIDWORKS Costing 制造与加工成本分析：支持探测本机可用成本模板与插件状态（action=templates）、执行成本核算（action=analyze）及读取已有核算结果（action=status）。支持 auto/machining/machined_plate/sheet_metal/plastic/casting/printing_3d/3d_print/structural/weldment 制造工艺、模板路径 templatePath、材料类别与牌号（materialClass/materialName）、批量与生产总数（lotSize/totalQuantity）、毛坯/坯料类型（block/plate/cylinder/custom/bounding_box/flat_pattern/custom_size/custom_area）、费率 shopRate、模具费 moldCost、周期 cycleTimeSec、3D打印填充率 percentInfill 及加价比例 markupPercent/markupType。优先调用原生 ICostManager 插件；当本机未安装 Costing 插件且 requireAddIn=false（默认）时自动启用内置 B-rep 几何与材料数据库成本计算引擎（engine=\"brep_costing\"），传 requireAddIn=true 可强制要求原生插件。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -125,7 +125,7 @@
     },
     {
       "name": "sw_capabilities",
-      "description": "读取本机接口库覆盖统计和单位约定；接口覆盖数不等于实测数。",
+      "description": "读取本机接口库覆盖统计和单位约定；接口覆盖数不等于实测数。返回 experimental 中的实验性范围，未实现动作仍不可执行。",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -136,7 +136,7 @@
     },
     {
       "name": "sw_addins",
-      "description": "列出本机注册插件以及连接实例的 Simulation 命令和 CAM 状态。action=list 只读。probe 逐项检查注册插件的回调。load 显式加载 plugin=inspection/visualize。action=bind 通过 plugin 指定已注册插件的 CLSID/ProgID，获取已加载对象句柄。action=cam 查询已加载的 CAM 版本。action=simulation 通过原生命令请求 license=standard/professional/premium/designer，可能占用网络许可，不提交求解。action=pause_cam/restore_cam 在 SOLIDWORKS 2026 空实例中临时停用或恢复 CAM。",
+      "description": "【实验性范围 · cam/simulation/pause_cam 待复验】列出本机注册插件以及连接实例的 Simulation 命令和 CAM 状态。action=list 只读。probe 逐项检查注册插件的回调。load 显式加载 plugin=inspection/visualize。action=bind 通过 plugin 指定已注册插件的 CLSID/ProgID，获取已加载对象句柄。action=cam 查询已加载的 CAM 版本。action=simulation 通过原生命令请求 license=standard/professional/premium/designer，可能占用网络许可，不提交求解。action=pause_cam/restore_cam 在 SOLIDWORKS 2026 空实例中临时停用或恢复 CAM。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -260,7 +260,7 @@
     },
     {
       "name": "sw_array_read",
-      "description": "分页读取超过 200 项的 API 返回数组，避免大量几何对象截断。",
+      "description": "【实验性·本轮待复验】分页读取超过 200 项的 API 返回数组，避免大量几何对象截断。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -459,7 +459,7 @@
     },
     {
       "name": "sw_features",
-      "description": "读取包含子特征的特征树、错误码、草图约束状态、尺寸名称和原生 SI 数值。",
+      "description": "【实验性·本轮待复验】读取包含子特征的特征树、错误码、草图约束状态、尺寸名称和原生 SI 数值。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -477,7 +477,7 @@
     },
     {
       "name": "sw_select",
-      "description": "读取或设置模型选择集。readOnly=true 时只读获取用户当前在 SW 界面中鼠标选中的实体（面/边/特征/草图段/尺寸等），返回可直接用于后续建模工具的 entity 句柄、点击坐标 clickPointMm 与几何摘要（不要求先清空或重选）；readOnly=false 时使用 entities 精确设置或清空选择，支持 mark 与 append。装配面/边必须使用装配上下文对象。",
+      "description": "【实验性·本轮待复验】读取或设置模型选择集。readOnly=true 时只读获取用户当前在 SW 界面中鼠标选中的实体（面/边/特征/草图段/尺寸等），返回可直接用于后续建模工具的 entity 句柄、点击坐标 clickPointMm 与几何摘要（不要求先清空或重选）；readOnly=false 时使用 entities 精确设置或清空选择，支持 mark 与 append。装配面/边必须使用装配上下文对象。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -517,7 +517,7 @@
     },
     {
       "name": "sw_reference_create",
-      "description": "创建面、边等对象的持久引用，供模型保存后跨会话恢复；拓扑变化可能令其失效。",
+      "description": "【实验性·本轮待复验】创建面、边等对象的持久引用，供模型保存后跨会话恢复；拓扑变化可能令其失效。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -539,7 +539,7 @@
     },
     {
       "name": "sw_reference_resolve",
-      "description": "在明确的目标文档中恢复 base64 持久引用；检查错误码，不猜测替代实体。",
+      "description": "【实验性·本轮待复验】在明确的目标文档中恢复 base64 持久引用；检查错误码，不猜测替代实体。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -612,7 +612,7 @@
     },
     {
       "name": "sw_sketch_spline",
-      "description": "在活动二维草图创建三次非有理 B-spline；controlPointsMm 是局部 [x,y] 控制点，knots 可省略以生成夹持均匀节点。逐点读回核对形状。fixedShape 默认 false；true 显式固定控制多边形定义的曲线，其他几何仍需设计约束。",
+      "description": "【实验性·本轮待复验】在活动二维草图创建三次非有理 B-spline；controlPointsMm 是局部 [x,y] 控制点，knots 可省略以生成夹持均匀节点。逐点读回核对形状。fixedShape 默认 false；true 显式固定控制多边形定义的曲线，其他几何仍需设计约束。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -651,7 +651,7 @@
     },
     {
       "name": "sw_sketch_relation",
-      "description": "对实体添加明确几何关系。线使用 sgHORIZONTAL2D/sgVERTICAL2D；两点使用 sgHORIZONTALPOINTS2D/sgVERTICALPOINTS2D（旧名 sgVERTPOINTS2D 自动兼容）。另支持 sgCOINCIDENT/sgATPIERCE/sgPARALLEL/sgPERPENDICULAR/sgTANGENT/sgCONCENTRIC/sgSAMELENGTH/sgSYMMETRIC/sgFIXED。需核对关系对象和求解结果，不用全部固定代替设计约束。",
+      "description": "【实验性·本轮待复验】对实体添加明确几何关系。线使用 sgHORIZONTAL2D/sgVERTICAL2D；两点使用 sgHORIZONTALPOINTS2D/sgVERTICALPOINTS2D（旧名 sgVERTPOINTS2D 自动兼容）。另支持 sgCOINCIDENT/sgATPIERCE/sgPARALLEL/sgPERPENDICULAR/sgTANGENT/sgCONCENTRIC/sgSAMELENGTH/sgSYMMETRIC/sgFIXED。需核对关系对象和求解结果，不用全部固定代替设计约束。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -677,7 +677,7 @@
     },
     {
       "name": "sw_dimension_add",
-      "description": "为选择实体添加驱动尺寸并读回。dimensionType=-1 自动，11 水平，12 垂直，5 半径，6 直径。positionMm=[x,y,z]；value 配合 unit=mm/m/deg/rad。返回 name 全名及 localName 文档内名称；后者可在文件保存改名后用于 sw_dimension_set。实际类型以 displayType 为准。",
+      "description": "【实验性·本轮待复验】为选择实体添加驱动尺寸并读回。dimensionType=-1 自动，11 水平，12 垂直，5 半径，6 直径。positionMm=[x,y,z]；value 配合 unit=mm/m/deg/rad。返回 name 全名及 localName 文档内名称；后者可在文件保存改名后用于 sw_dimension_set。实际类型以 displayType 为准。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -718,7 +718,7 @@
     },
     {
       "name": "sw_dimension_set",
-      "description": "按 sw_features 返回的尺寸全名修改驱动值，并重建和验证。方程驱动/参考尺寸可能拒绝写入。",
+      "description": "【实验性·本轮待复验】按 sw_features 返回的尺寸全名修改驱动值，并重建和验证。方程驱动/参考尺寸可能拒绝写入。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -858,7 +858,7 @@
     },
     {
       "name": "sw_validate",
-      "description": "强制重建，报告特征/草图错误、实体数、体积 mm³、极值包围盒 mm；检查解析导引和受控扭转的持久输入一致性。precise=true 对完整同轴圆锥/圆柱，或裁剪边界可核实的非有理多项式曲面使用实际边界积分，返回 volumeIntegration；其他复杂边界尝试周期面细分并返回 volumeRefinement。nativeVolumeMm3 始终保留原始读数；precise=false 只读原始估计。报告当前配置、单位和有效驱动草图状态。expectations 可指定零件 solidBodies、configuration、boxMm/boxToleranceMm、volumeMm3/volumeToleranceMm3、dimensions、holeCount、holes，逐项返回 acceptance。装配报告有效组件及约束状态。细分未收敛时体积验收为 unknown。数值收敛不保证任意形状的误差，交付需独立 STEP 和边界验算。",
+      "description": "【实验性·本轮待复验】强制重建，报告特征/草图错误、实体数、体积 mm³、极值包围盒 mm；检查解析导引和受控扭转的持久输入一致性。precise=true 对完整同轴圆锥/圆柱，或裁剪边界可核实的非有理多项式曲面使用实际边界积分，返回 volumeIntegration；其他复杂边界尝试周期面细分并返回 volumeRefinement。nativeVolumeMm3 始终保留原始读数；precise=false 只读原始估计。报告当前配置、单位和有效驱动草图状态。expectations 可指定零件 solidBodies、configuration、boxMm/boxToleranceMm、volumeMm3/volumeToleranceMm3、dimensions、holeCount、holes，逐项返回 acceptance。装配报告有效组件及约束状态。细分未收敛时体积验收为 unknown。数值收敛不保证任意形状的误差，交付需独立 STEP 和边界验算。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -939,7 +939,7 @@
     },
     {
       "name": "sw_component_transform",
-      "description": "设置浮动组件精确位置并重建读回；translationMm 为 mm，rotation 为 SW 格式的 3×3 右手正交矩阵，默认单位阵。配合覆盖或固定组件会返回错误。",
+      "description": "【实验性·本轮待复验】设置浮动组件精确位置并重建读回；translationMm 为 mm，rotation 为 SW 格式的 3×3 右手正交矩阵，默认单位阵。配合覆盖或固定组件会返回错误。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1044,7 +1044,7 @@
     },
     {
       "name": "sw_fillet",
-      "description": "为明确边句柄创建统一半径圆角，radiusMm 单位 mm；切线传播开启。返回重建和几何验证。",
+      "description": "【实验性·本轮待复验】为明确边句柄创建统一半径圆角，radiusMm 单位 mm；切线传播开启。返回重建和几何验证。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1077,7 +1077,7 @@
     },
     {
       "name": "sw_chamfer",
-      "description": "为明确边句柄创建距离-角度倒角，widthMm 为 mm，angleDeg 为度。",
+      "description": "【实验性·本轮待复验】为明确边句柄创建距离-角度倒角，widthMm 为 mm，angleDeg 为度。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1114,7 +1114,7 @@
     },
     {
       "name": "sw_revolve",
-      "description": "按草图特征和轴实体句柄创建实体旋转/旋转切除，axis 通常是草图中心线，angleDeg 范围 (0,360]。",
+      "description": "【实验性·本轮待复验】按草图特征和轴实体句柄创建实体旋转/旋转切除，axis 通常是草图中心线，angleDeg 范围 (0,360]。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1152,7 +1152,7 @@
     },
     {
       "name": "sw_reference_plane",
-      "description": "在零件中相对平面面/基准面创建偏置基准面，offsetMm>0，reverse 翻转偏置方向。返回可用于 sw_sketch_begin.support 的 feature。需要以草图坐标变换或面位置验证实际方向。",
+      "description": "【实验性·本轮待复验】在零件中相对平面面/基准面创建偏置基准面，offsetMm>0，reverse 翻转偏置方向。返回可用于 sw_sketch_begin.support 的 feature。需要以草图坐标变换或面位置验证实际方向。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1186,7 +1186,7 @@
     },
     {
       "name": "sw_linear_pattern",
-      "description": "零件特征线性阵列；features 为种子特征句柄，direction 为直边/草图线/轴句柄。count 包含种子，spacingMm 为相邻间距。可指定 direction2、count2、spacing2Mm 创建完整二维阵列。geometryPattern 默认 false。返回重建、约束与体积报告；必须核对实际实例位置。",
+      "description": "【实验性·本轮待复验】零件特征线性阵列；features 为种子特征句柄，direction 为直边/草图线/轴句柄。count 包含种子，spacingMm 为相邻间距。可指定 direction2、count2、spacing2Mm 创建完整二维阵列。geometryPattern 默认 false。返回重建、约束与体积报告；必须核对实际实例位置。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1254,7 +1254,7 @@
     },
     {
       "name": "sw_circular_pattern",
-      "description": "零件特征圆周阵列；axis 为圆柱面/基准轴/直线轴实体句柄，count 包含种子。equalSpacing=true 时 angleDeg 为分布总角度，360 为完整均布圈；false 时为相邻项角度且不得重叠一圈。必须核对实际孔位及数量。",
+      "description": "【实验性·本轮待复验】零件特征圆周阵列；axis 为圆柱面/基准轴/直线轴实体句柄，count 包含种子。equalSpacing=true 时 angleDeg 为分布总角度，360 为完整均布圈；false 时为相邻项角度且不得重叠一圈。必须核对实际孔位及数量。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1307,7 +1307,7 @@
     },
     {
       "name": "sw_sweep",
-      "description": "实体扫描。mode=native 默认原生 Sweep，profile 与 diameterMm 二选一；支持 cut/merge/guides，变截面用 Pierce 驱动。twistAngleDeg 在 [-360,360]，非零原生恒定扭转须显式截面且无 guides；原生转角精度需要独立检查。mode=analytic：首实体、完全定义圆截面+直线路径+单条内侧圆弧，按关联母线旋转。mode=polynomial：首实体、完全定义矩形+从中心出发的垂直直线路径、非零扭转角；按固定误差预算生成多项式 BaseBody，源输入变化后须在新零件重新生成，校验及保存会检查持久输入一致性。两种替代模式均要求 cut=false/merge=true，返回 nativeInterpolation=false；polynomial 不接受 guides。必须检查体积、边界和独立 STEP。",
+      "description": "【实验性·本轮待复验】实体扫描。mode=native 默认原生 Sweep，profile 与 diameterMm 二选一；支持 cut/merge/guides，变截面用 Pierce 驱动。twistAngleDeg 在 [-360,360]，非零原生恒定扭转须显式截面且无 guides；原生转角精度需要独立检查。mode=analytic：首实体、完全定义圆截面+直线路径+单条内侧圆弧，按关联母线旋转。mode=polynomial：首实体、完全定义矩形+从中心出发的垂直直线路径、非零扭转角；按固定误差预算生成多项式 BaseBody，源输入变化后须在新零件重新生成，校验及保存会检查持久输入一致性。两种替代模式均要求 cut=false/merge=true，返回 nativeInterpolation=false；polynomial 不接受 guides。必须检查体积、边界和独立 STEP。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1376,7 +1376,7 @@
     },
     {
       "name": "sw_loft",
-      "description": "实体放样。mode=smooth 默认原生 Blend；sectionwise 对相邻截面逐段放样，要求 merge=true、closed=false、无 guides。smooth 的 guideInfluence=0下一导引/1下一尖角/2下一边/3全局。mode=analytic 显式解析至面拉伸：仅支持首实体、全部输入完全定义、cut=false/merge=true/guideInfluence=0；开口为两个矩形+四条成对平移圆弧；closed=true 为至少三个径向矩形+上下内外四整圆。全部输入必须几何一致，否则拒绝；保留关联草图和持久输入检查，不冒充原生 Blend。返回实际 algorithm/nativeInterpolation。",
+      "description": "【实验性·本轮待复验】实体放样。mode=smooth 默认原生 Blend；sectionwise 对相邻截面逐段放样，要求 merge=true、closed=false、无 guides。smooth 的 guideInfluence=0下一导引/1下一尖角/2下一边/3全局。mode=analytic 显式解析至面拉伸：仅支持首实体、全部输入完全定义、cut=false/merge=true/guideInfluence=0；开口为两个矩形+四条成对平移圆弧；closed=true 为至少三个径向矩形+上下内外四整圆。全部输入必须几何一致，否则拒绝；保留关联草图和持久输入检查，不冒充原生 Blend。返回实际 algorithm/nativeInterpolation。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1438,7 +1438,7 @@
     },
     {
       "name": "sw_curve_check",
-      "description": "检查草图直线/圆/圆弧/样条到零件实体边界的采样偏差。sketches 为已结束草图特征，忽略构造线；target=edges 检查实体边，faces 检查裁剪面。默认每段 33 点、toleranceMm=1e-6；返回最大偏差、最差点、最近边界点和 sampledDeviationWithinTolerance。不适用于内部中心路径。使用真实裁剪参数范围，采样通过不是全区间误差证明。",
+      "description": "【实验性·本轮待复验】检查草图直线/圆/圆弧/样条到零件实体边界的采样偏差。sketches 为已结束草图特征，忽略构造线；target=edges 检查实体边，faces 检查裁剪面。默认每段 33 点、toleranceMm=1e-6；返回最大偏差、最差点、最近边界点和 sampledDeviationWithinTolerance。不适用于内部中心路径。使用真实裁剪参数范围，采样通过不是全区间误差证明。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1501,7 +1501,7 @@
     },
     {
       "name": "sw_view_capture",
-      "description": "通过 SW API 输出模型标准视图并返回 MCP PNG 图像，供 Agent 视觉核验。path 为不存在的 .bmp 绝对路径；view=1前/2后/3左/4右/5上/6下/7等轴测。会改变当前视图。",
+      "description": "【实验性·本轮待复验】通过 SW API 输出模型标准视图并返回 MCP PNG 图像，供 Agent 视觉核验。path 为不存在的 .bmp 绝对路径；view=1前/2后/3左/4右/5上/6下/7等轴测。会改变当前视图。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1532,7 +1532,7 @@
     },
     {
       "name": "sw_simulation",
-      "description": "读取 SOLIDWORKS Simulation 算例、网格、材料、约束、载荷与结果云图状态，并返回可传入 sw_api_invoke 的 ICosmosWorks/ICWStudy 句柄。",
+      "description": "【实验性·本轮待复验】读取 SOLIDWORKS Simulation 算例、网格、材料、约束、载荷与结果云图状态，并返回可传入 sw_api_invoke 的 ICosmosWorks/ICWStudy 句柄。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1557,7 +1557,7 @@
     },
     {
       "name": "sw_simulation_setup",
-      "description": "创建、配置、激活或删除 SOLIDWORKS Simulation 算例并设置材料（库材料或各向同性自定义）、约束（fixed/immovable/symmetric/roller/hinge/reference）及载荷（force/torque/pressure/gravity/temperature/convection）。action=create/configure/activate/delete/delete_load_or_restraint；支持 analysisType/meshType/itemName/modeCount/steadyState。",
+      "description": "【实验性·本轮待复验】创建、配置、激活或删除 SOLIDWORKS Simulation 算例并设置材料（库材料或各向同性自定义）、约束（fixed/immovable/symmetric/roller/hinge/reference）及载荷（force/torque/pressure/gravity/temperature/convection）。action=create/configure/activate/delete/delete_load_or_restraint；支持 analysisType/meshType/itemName/modeCount/steadyState。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1615,7 +1615,7 @@
     },
     {
       "name": "sw_simulation_run",
-      "description": "生成 Simulation 网格并运行算例求解（static/frequency/buckling/thermal 等），返回单元/节点数、最差雅可比比率、求解耗时与可用结果云图名称。",
+      "description": "【实验性·本轮待复验】生成 Simulation 网格并运行算例求解（static/frequency/buckling/thermal 等），返回单元/节点数、最差雅可比比率、求解耗时与可用结果云图名称。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1663,7 +1663,7 @@
     },
     {
       "name": "sw_simulation_results",
-      "description": "读取 Simulation 算例结果：结构应力/位移/应变/安全系数/指定实体支反力、模态频率与质量参与率、屈曲载荷因子及热稳态温度与热通量；可选 activatePlot 激活云图供 sw_view_capture 截图。",
+      "description": "【实验性·本轮待复验】读取 Simulation 算例结果：结构应力/位移/应变/安全系数/指定实体支反力、模态频率与质量参与率、屈曲载荷因子及热稳态温度与热通量；可选 activatePlot 激活云图供 sw_view_capture 截图。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1724,7 +1724,7 @@
     },
     {
       "name": "sw_design_checker",
-      "description": "SOLIDWORKS Design Checker 标准合规检查：action=\"standards\" 返回内置工程检查标准清单（ISO/GB/ANSI/可制造性检查）并探测本机 Design Checker 插件及 .swstd 标准文件（document 可传 \"session\"）；action=\"check\" 当原生 Design Checker 插件可用时调用 dsgnchku.dll 执行 RunDesignCheck5（engine=\"design_checker_addin\"），否则当 requireAddIn=false 时自动启用内置 B-rep/文档/工程图规范引擎（engine=\"native_standards\"）对活动零件/装配体/工程图逐项核查（单位制、材料与质量属性、草图约束、特征错误/压缩、自定义属性、B-rep 几何 Check3、装配体欠定义/报错组件、工程图视图/比例/尺寸/投影角），支持输出 xml/json 检查报告（reportDir/reportFormat）及安全 autoCorrect，返回 Critical/High/Medium/Low 统计、failedCheckCount/failedItemCount 与修复建议；requireAddIn=true 时强制要求原生插件。",
+      "description": "【实验性·本轮待复验】SOLIDWORKS Design Checker 标准合规检查：action=\"standards\" 返回内置工程检查标准清单（ISO/GB/ANSI/可制造性检查）并探测本机 Design Checker 插件及 .swstd 标准文件（document 可传 \"session\"）；action=\"check\" 当原生 Design Checker 插件可用时调用 dsgnchku.dll 执行 RunDesignCheck5（engine=\"design_checker_addin\"），否则当 requireAddIn=false 时自动启用内置 B-rep/文档/工程图规范引擎（engine=\"native_standards\"）对活动零件/装配体/工程图逐项核查（单位制、材料与质量属性、草图约束、特征错误/压缩、自定义属性、B-rep 几何 Check3、装配体欠定义/报错组件、工程图视图/比例/尺寸/投影角），支持输出 xml/json 检查报告（reportDir/reportFormat）及安全 autoCorrect，返回 Critical/High/Medium/Low 统计、failedCheckCount/failedItemCount 与修复建议；requireAddIn=true 时强制要求原生插件。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1775,7 +1775,7 @@
     },
     {
       "name": "sw_dfm_check",
-      "description": "纯原生 SOLIDWORKS B-rep 几何与射线可制造性（DFM）全面检查：支持 mode=all/cnc/injection_mold/sheet_metal/fdm 工艺模式与自适应/自定义阈值，基于面内向法线射线投射评估真实壁厚分布（minWallThicknessMm/maxWallThicknessMm）、CNC 内圆角半径与深窄型腔深径比（minInternalRadiusMm/maxPocketDepthRatio）、小孔径与孔长径比（minHoleDiameterMm/maxHoleDepthDiameterRatio）、薄筋/薄立壁/细长凸台高厚比、尖角/零厚度边/狭长面与内核 Check3 拓扑缺陷、拔模角不足（minDraftAngleDeg）、脱模倒扣与钣金折弯半径比（minBendRadiusRatio）及孔边距（minHoleEdgeDistanceRatio），all 仅作跨工艺提示，manufacturable=null。fdm 用 pullDirection 指定成形方向，fdmProfile 可含用户提供的 buildVolumeMm、marginMm、rotationsDeg、lineWidthMm、minPerimeters、maxOverhangDeg、fit，未给打印尺寸时包络 unknown，不自动拆件。返回 pass/warning/fail/unknown/notApplicable 检查项、涉事面/边句柄及可执行改进建议。",
+      "description": "【实验性·本轮待复验】纯原生 SOLIDWORKS B-rep 几何与射线可制造性（DFM）全面检查：支持 mode=all/cnc/injection_mold/sheet_metal/fdm 工艺模式与自适应/自定义阈值，基于面内向法线射线投射评估真实壁厚分布（minWallThicknessMm/maxWallThicknessMm）、CNC 内圆角半径与深窄型腔深径比（minInternalRadiusMm/maxPocketDepthRatio）、小孔径与孔长径比（minHoleDiameterMm/maxHoleDepthDiameterRatio）、薄筋/薄立壁/细长凸台高厚比、尖角/零厚度边/狭长面与内核 Check3 拓扑缺陷、拔模角不足（minDraftAngleDeg）、脱模倒扣与钣金折弯半径比（minBendRadiusRatio）及孔边距（minHoleEdgeDistanceRatio），all 仅作跨工艺提示，manufacturable=null。fdm 用 pullDirection 指定成形方向，fdmProfile 可含用户提供的 buildVolumeMm、marginMm、rotationsDeg、lineWidthMm、minPerimeters、maxOverhangDeg、fit，未给打印尺寸时包络 unknown，不自动拆件。返回 pass/warning/fail/unknown/notApplicable 检查项、涉事面/边句柄及可执行改进建议。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1885,7 +1885,7 @@
     },
     {
       "name": "sw_undercut_check",
-      "description": "精确脱模倒扣与分型面检查：针对指定脱模/开模方向 pullDirection（默认 [0,1,0]，也可传 directionEntity 基准面/平面面/直边/轴句柄及 flipDirection），沿 +pull 与 -pull 双向发射原生 RayIntersections 采样射线并结合表面法向点积 dot(n, pull) 与最小拔模角 minDraftAngleDeg（deg，默认 0.5°），严格区分正拔模面、负拔模面、零拔模垂直面、侧抽芯/内倒扣面与跨模（Straddle）面，返回倒扣面数量、倒扣表面积与投影面积（mm²）、滑块建议方向、拔模角分布直方图及分型建议；设 evaluateCandidateDirections=true 可同步评估 6 个正交候选开模方向。",
+      "description": "【实验性·本轮待复验】精确脱模倒扣与分型面检查：针对指定脱模/开模方向 pullDirection（默认 [0,1,0]，也可传 directionEntity 基准面/平面面/直边/轴句柄及 flipDirection），沿 +pull 与 -pull 双向发射原生 RayIntersections 采样射线并结合表面法向点积 dot(n, pull) 与最小拔模角 minDraftAngleDeg（deg，默认 0.5°），严格区分正拔模面、负拔模面、零拔模垂直面、侧抽芯/内倒扣面与跨模（Straddle）面，返回倒扣面数量、倒扣表面积与投影面积（mm²）、滑块建议方向、拔模角分布直方图及分型建议；设 evaluateCandidateDirections=true 可同步评估 6 个正交候选开模方向。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1936,7 +1936,7 @@
     },
     {
       "name": "sw_symmetry_check",
-      "description": "高精度零件几何与拓扑对称性检查：支持指定基准平面 plane=XY/YZ/XZ/auto（或 planeEntity 基准面/平面面句柄、自定义 planeOriginMm + planeNormal，默认 auto 自动扫描原点三平面及包围盒中心对称面），使用隔离内存临时副本 IBody2.Copy/ApplyTransform 镜像求交体积对比与面拓扑采样配对，并在 finally 严格释放所有临时 COM 对象、绝不修改特征树或保存状态；支持按需检测旋转对称性（checkRotational/rotationalOrders/rotationAxisOriginMm/rotationAxis）。返回体积对称率（symmetricVolume / totalVolume）、对称与非对称面数/面积/句柄及质心偏离平面距离（mm）。",
+      "description": "【实验性·本轮待复验】高精度零件几何与拓扑对称性检查：支持指定基准平面 plane=XY/YZ/XZ/auto（或 planeEntity 基准面/平面面句柄、自定义 planeOriginMm + planeNormal，默认 auto 自动扫描原点三平面及包围盒中心对称面），使用隔离内存临时副本 IBody2.Copy/ApplyTransform 镜像求交体积对比与面拓扑采样配对，并在 finally 严格释放所有临时 COM 对象、绝不修改特征树或保存状态；支持按需检测旋转对称性（checkRotational/rotationalOrders/rotationAxisOriginMm/rotationAxis）。返回体积对称率（symmetricVolume / totalVolume）、对称与非对称面数/面积/句柄及质心偏离平面距离（mm）。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2030,7 +2030,7 @@
     },
     {
       "name": "sw_dimxpert",
-      "description": "DimXpert 智能公差与基准管理（需 SolidWorks.Interop.swdimxpert.dll）：action 支持 inspect/list（检视方案、特征、基准、尺寸公差、几何公差、块公差，默认）、auto_scheme（自动生成 DimXpert 公差方案，partType=prismatic|turned、toleranceType=geometric|plus_minus、patternType=linear|polar）、insert_datum（创建基准特征）、insert_size（创建尺寸公差）、insert_location（创建定位尺寸）、insert_basic（创建基本尺寸）、insert_angle（创建角度尺寸）、insert_pattern（创建阵列公差）、insert_gtol（创建形位公差，gtolType=position|perpendicularity|parallelism|flatness|straightness|circularity|cylindricity|surface_profile|line_profile|angularity|symmetry|concentricity|circular_runout|total_runout）、delete_all/clear（清理当前配置全部 DimXpert 公差）、show_tolerance_status（显示/隐藏公差状态着色）、import_scheme（导入公差方案）、configure_schema（设置方案名称/描述/树显示方式）。长度参数以 mm 为单位，内部自动换算 SOLIDWORKS SI（m/rad）。",
+      "description": "【实验性·本轮待复验】DimXpert 智能公差与基准管理（需 SolidWorks.Interop.swdimxpert.dll）：action 支持 inspect/list（检视方案、特征、基准、尺寸公差、几何公差、块公差，默认）、auto_scheme（自动生成 DimXpert 公差方案，partType=prismatic|turned、toleranceType=geometric|plus_minus、patternType=linear|polar）、insert_datum（创建基准特征）、insert_size（创建尺寸公差）、insert_location（创建定位尺寸）、insert_basic（创建基本尺寸）、insert_angle（创建角度尺寸）、insert_pattern（创建阵列公差）、insert_gtol（创建形位公差，gtolType=position|perpendicularity|parallelism|flatness|straightness|circularity|cylindricity|surface_profile|line_profile|angularity|symmetry|concentricity|circular_runout|total_runout）、delete_all/clear（清理当前配置全部 DimXpert 公差）、show_tolerance_status（显示/隐藏公差状态着色）、import_scheme（导入公差方案）、configure_schema（设置方案名称/描述/树显示方式）。长度参数以 mm 为单位，内部自动换算 SOLIDWORKS SI（m/rad）。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2277,7 +2277,7 @@
     },
     {
       "name": "sw_tolanalyst",
-      "description": "TolAnalyst 公差叠加分析（1D/3D Worst-Case 最坏情况、RSS 统计法、Modified RSS、Cp/Cpk/DPMO 设计推算与良率方法 yieldMethod，三维超过 16 个独立变化项仅提供包络上界、各尺寸公差灵敏度与方差贡献占比）：action 支持 analyze/stackup/solve（默认）、extract/inspect_chain（从模型 DimXpert/驱动尺寸/装配体配合提取候选公差链）、probe/status（探测 TolAnalyst 插件与模型公差源）。探测原生 TolAnalyst 插件。当前仅支持内置公差链模型（engine=\"tolerance_chain_native\"）；可从模型自动读取，或通过 chain 传入显式公差链（含 name、nominal、plusTol/minusTol/plusMinus/upperLimit/lowerLimit、sign/sensitivity、direction[3]、geoTol、bonusTol、distribution=normal|uniform|triangular、sigmaLevel、cpk），默认长度单位 mm（可选 unit=mm|m|um|deg|rad）并在结果中附带 SI 换算值；requireAddIn=true 且原生插件不可用时抛出明确诊断异常。",
+      "description": "【实验性·本轮待复验】TolAnalyst 公差叠加分析（1D/3D Worst-Case 最坏情况、RSS 统计法、Modified RSS、Cp/Cpk/DPMO 设计推算与良率方法 yieldMethod，三维超过 16 个独立变化项仅提供包络上界、各尺寸公差灵敏度与方差贡献占比）：action 支持 analyze/stackup/solve（默认）、extract/inspect_chain（从模型 DimXpert/驱动尺寸/装配体配合提取候选公差链）、probe/status（探测 TolAnalyst 插件与模型公差源）。探测原生 TolAnalyst 插件。当前仅支持内置公差链模型（engine=\"tolerance_chain_native\"）；可从模型自动读取，或通过 chain 传入显式公差链（含 name、nominal、plusTol/minusTol/plusMinus/upperLimit/lowerLimit、sign/sensitivity、direction[3]、geoTol、bonusTol、distribution=normal|uniform|triangular、sigmaLevel、cpk），默认长度单位 mm（可选 unit=mm|m|um|deg|rad）并在结果中附带 SI 换算值；requireAddIn=true 且原生插件不可用时抛出明确诊断异常。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2370,7 +2370,7 @@
     },
     {
       "name": "sw_flow",
-      "description": "管理并配置 SOLIDWORKS Flow Simulation（CFD）算例与向导参数。支持 action='status'|'list'|'create'|'configure'|'create_or_configure'|'activate'|'delete'|'fluids'；可设置流动类型 analysisType='internal'|'external'（内部流/外部流）、流体介质 fluid（Air/Water/Nitrogen/Oxygen/CO2/Helium/Hydrogen/Steam/Water-Glycol 50%/Engine Oil 等）、流态 flowType='laminar'|'turbulent'|'both'、固体热传导 heatConduction（可选 defaultSolid）、辐射 radiation、重力 gravity 与 gravityVector（m/s²）、旋转参考系 rotation 与 angularVelocityRadS（rad/s）、壁面粗糙度 wallRoughnessUm（μm，内部自动换算 SI m）、参考压力 referencePressurePa（Pa）与参考温度 referenceTemperatureK（K）、初始/来流速度 velocityX/velocityY/velocityZ（m/s）。会话配置只供内置估算。原生操作需 requireAddIn=true 与明确的 document。native_read 读取活动工程，native_sync 仅修改 nativeParameters 指定的字段并回读，不保存或求解。",
+      "description": "【实验性·本轮待复验】管理并配置 SOLIDWORKS Flow Simulation（CFD）算例与向导参数。支持 action='status'|'list'|'create'|'configure'|'create_or_configure'|'activate'|'delete'|'fluids'；可设置流动类型 analysisType='internal'|'external'（内部流/外部流）、流体介质 fluid（Air/Water/Nitrogen/Oxygen/CO2/Helium/Hydrogen/Steam/Water-Glycol 50%/Engine Oil 等）、流态 flowType='laminar'|'turbulent'|'both'、固体热传导 heatConduction（可选 defaultSolid）、辐射 radiation、重力 gravity 与 gravityVector（m/s²）、旋转参考系 rotation 与 angularVelocityRadS（rad/s）、壁面粗糙度 wallRoughnessUm（μm，内部自动换算 SI m）、参考压力 referencePressurePa（Pa）与参考温度 referenceTemperatureK（K）、初始/来流速度 velocityX/velocityY/velocityZ（m/s）。会话配置只供内置估算。原生操作需 requireAddIn=true 与明确的 document。native_read 读取活动工程，native_sync 仅修改 nativeParameters 指定的字段并回读，不保存或求解。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2487,7 +2487,7 @@
     },
     {
       "name": "sw_flow_setup",
-      "description": "配置 Flow Simulation 算例的边界条件、工程目标（Goals）与计算网格（全 SI 单位）。支持 action='list'|'add_bc'|'clear_bc'|'add_goal'|'clear_goals'|'mesh'|'clear'。add_bc 的 itemType 支持：inlet_mass_flow（kg/s）、inlet_volume_flow（m³/s）、inlet_velocity（m/s）、outlet_mass_flow（kg/s）、outlet_volume_flow（m³/s）、outlet_velocity（m/s）、static_pressure（Pa）、total_pressure（Pa）、environment_pressure（Pa）、real_wall、ideal_wall、heat_flux（W/m²）、total_heat_flow（W）、wall_temperature（K）、convection_wall（需传 heatTransferCoeffWPerM2K [W/(m²·K)] 与 externalTemperatureK [K]）、symmetry；可通过 faceIds 绑定拓扑面句柄。add_goal 的 itemType 支持 global_goal / surface_goal / volume_goal，goalParameter 支持 static_pressure / pressure_drop / total_pressure / velocity / velocity_x / velocity_y / velocity_z / temperature / wall_temperature / mass_flow / volume_flow / heat_transfer_rate / heat_flux / heat_transfer_coefficient / reynolds_number / nusselt_number / prandtl_number / force 等，goalCalcType 支持 average / min / max / bulk_average / integral。mesh 操作支持全局网格精细度 meshLevel（1..7）、minGapSizeM（m）、minWallThicknessM（m）、fluidRefinement（0..7）、solidRefinement（0..7）。仅用于会话估算，不生成实际网格。requireAddIn=true 将拒绝未验证的原生同步。",
+      "description": "【实验性·本轮待复验】配置 Flow Simulation 算例的边界条件、工程目标（Goals）与计算网格（全 SI 单位）。支持 action='list'|'add_bc'|'clear_bc'|'add_goal'|'clear_goals'|'mesh'|'clear'。add_bc 的 itemType 支持：inlet_mass_flow（kg/s）、inlet_volume_flow（m³/s）、inlet_velocity（m/s）、outlet_mass_flow（kg/s）、outlet_volume_flow（m³/s）、outlet_velocity（m/s）、static_pressure（Pa）、total_pressure（Pa）、environment_pressure（Pa）、real_wall、ideal_wall、heat_flux（W/m²）、total_heat_flow（W）、wall_temperature（K）、convection_wall（需传 heatTransferCoeffWPerM2K [W/(m²·K)] 与 externalTemperatureK [K]）、symmetry；可通过 faceIds 绑定拓扑面句柄。add_goal 的 itemType 支持 global_goal / surface_goal / volume_goal，goalParameter 支持 static_pressure / pressure_drop / total_pressure / velocity / velocity_x / velocity_y / velocity_z / temperature / wall_temperature / mass_flow / volume_flow / heat_transfer_rate / heat_flux / heat_transfer_coefficient / reynolds_number / nusselt_number / prandtl_number / force 等，goalCalcType 支持 average / min / max / bulk_average / integral。mesh 操作支持全局网格精细度 meshLevel（1..7）、minGapSizeM（m）、minWallThicknessM（m）、fluidRefinement（0..7）、solidRefinement（0..7）。仅用于会话估算，不生成实际网格。requireAddIn=true 将拒绝未验证的原生同步。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2610,7 +2610,7 @@
     },
     {
       "name": "sw_flow_run",
-      "description": "默认运行内置水力热工估算，始终重测几何，不生成 CFD 网格。检查 converged、stopReason 和残差。仅 nativeExistingProject=true 且 requireAddIn=true、明确指定 projectName 时求解已保存文档中匹配的原生活动工程。原生模式仅用工程自身设置，不使用会话估算参数；无法核实的压降、均值与收敛性为 null。",
+      "description": "【实验性·本轮待复验】默认运行内置水力热工估算，始终重测几何，不生成 CFD 网格。检查 converged、stopReason 和残差。仅 nativeExistingProject=true 且 requireAddIn=true、明确指定 projectName 时求解已保存文档中匹配的原生活动工程。原生模式仅用工程自身设置，不使用会话估算参数；无法核实的压降、均值与收敛性为 null。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2667,7 +2667,7 @@
     },
     {
       "name": "sw_geometry_analysis",
-      "description": "几何缺陷与制造隐患分析（SOLIDWORKS Utilities IGeometryAnalysis + 原生 B-rep 拓扑扫描）：按最短边长 shortEdgeMm（mm）、最小面面积 smallFaceMm2（mm²）、狭长银面宽度 sliverFaceMm（mm）、刀刃边/尖角顶点阈值 knifeAngleDeg（deg）及内核 Check3 拓扑故障检测零件中的问题面、边、顶点句柄与数量统计。",
+      "description": "【实验性·本轮待复验】几何缺陷与制造隐患分析（SOLIDWORKS Utilities IGeometryAnalysis + 原生 B-rep 拓扑扫描）：按最短边长 shortEdgeMm（mm）、最小面面积 smallFaceMm2（mm²）、狭长银面宽度 sliverFaceMm（mm）、刀刃边/尖角顶点阈值 knifeAngleDeg（deg）及内核 Check3 拓扑故障检测零件中的问题面、边、顶点句柄与数量统计。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2712,7 +2712,7 @@
     },
     {
       "name": "sw_thickness_analysis",
-      "description": "零件壁厚与薄壁/厚壁风险分析（SOLIDWORKS Utilities IThicknessAnalysis + 面内向法线射线投射 RayIntersections）：支持 mode=thin/thick/both、目标壁厚阈值 targetThicknessMm（mm）、厚壁上限 thickLimitMm（mm，默认 1.5×targetThicknessMm）与采样分辨率 resolution=low/medium/high，返回最小/最大/面积加权平均壁厚（mm）、厚度分布区间、薄壁/厚壁风险面句柄及关联特征名。顶层数值来自射线分析。原生状态见 nativeStatus，mode=both 时分别检查 utilitiesReport.thin 和 utilitiesReport.thick。reportPath 指定报告目录，reportEntry 是实际入口。原生检查遇到 12015 或数据异常时，每种模式最多调用 8 次（含首次），达到上限仍失败时返回错误和 retryExhausted=true。requireAddIn=true 时未核验通过会报错。",
+      "description": "【实验性·本轮待复验】零件壁厚与薄壁/厚壁风险分析（SOLIDWORKS Utilities IThicknessAnalysis + 面内向法线射线投射 RayIntersections）：支持 mode=thin/thick/both、目标壁厚阈值 targetThicknessMm（mm）、厚壁上限 thickLimitMm（mm，默认 1.5×targetThicknessMm）与采样分辨率 resolution=low/medium/high，返回最小/最大/面积加权平均壁厚（mm）、厚度分布区间、薄壁/厚壁风险面句柄及关联特征名。顶层数值来自射线分析。原生状态见 nativeStatus，mode=both 时分别检查 utilitiesReport.thin 和 utilitiesReport.thick。reportPath 指定报告目录，reportEntry 是实际入口。原生检查遇到 12015 或数据异常时，每种模式最多调用 8 次（含首次），达到上限仍失败时返回错误和 retryExhausted=true。requireAddIn=true 时未核验通过会报错。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2767,7 +2767,7 @@
     },
     {
       "name": "sw_compare_documents",
-      "description": "双零件特征与三维几何体积对比（SOLIDWORKS Utilities ICompareFeature/ICompareGeometry + 特征树参数对比与 Parasolid 实体布尔交差）：对比两个已打开零件文档 document1 与 document2，返回新增/删除/修改特征及驱动尺寸变化（mm/deg），以及公共体积、新增体积、切除体积（mm³）和表面积差异（mm²）。原生对比需要两个已保存的零件。报告文件入口见 utilitiesReport.featureReportPath 和 geometryReportPath。requireAddIn=true 时不接受跳过或失败的原生检查。",
+      "description": "【实验性·本轮待复验】双零件特征与三维几何体积对比（SOLIDWORKS Utilities ICompareFeature/ICompareGeometry + 特征树参数对比与 Parasolid 实体布尔交差）：对比两个已打开零件文档 document1 与 document2，返回新增/删除/修改特征及驱动尺寸变化（mm/deg），以及公共体积、新增体积、切除体积（mm³）和表面积差异（mm²）。原生对比需要两个已保存的零件。报告文件入口见 utilitiesReport.featureReportPath 和 geometryReportPath。requireAddIn=true 时不接受跳过或失败的原生检查。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2804,7 +2804,7 @@
     },
     {
       "name": "sw_draft_analysis",
-      "description": "拔模与开模方向分析：输入脱模方向参考实体 directionEntity（基准面/平面面/直边/基准轴句柄，或显式方向向量 pullDirection=[x,y,z]）、翻转开关 flipDirection 与要求最小拔模角 draftAngleDeg（deg，默认 1.0°），对零件所有实体面结合解析曲面与表面法向采样计算真实最小/最大拔模角，严格分类为 positive（正拔模）、negative（负拔模）、requiresDraft（需拔模竖直壁/拔模不足）和 straddle（正负跨立面/潜在底切），返回每类面数量、总面积（mm²）及面句柄列表。",
+      "description": "【实验性·本轮待复验】拔模与开模方向分析：输入脱模方向参考实体 directionEntity（基准面/平面面/直边/基准轴句柄，或显式方向向量 pullDirection=[x,y,z]）、翻转开关 flipDirection 与要求最小拔模角 draftAngleDeg（deg，默认 1.0°），对零件所有实体面结合解析曲面与表面法向采样计算真实最小/最大拔模角，严格分类为 positive（正拔模）、negative（负拔模）、requiresDraft（需拔模竖直壁/拔模不足）和 straddle（正负跨立面/潜在底切），返回每类面数量、总面积（mm²）及面句柄列表。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2847,7 +2847,7 @@
     },
     {
       "name": "sw_hole_alignment",
-      "description": "装配体孔对齐与同轴偏心检查：自动提取装配体各零件中的圆柱孔/圆锥孔/沉头孔内腔轴线并转换至装配根坐标系，按最大允许中心偏心阈值 maxDeviationMm（mm，默认 0.1）与最大轴线夹角阈值 maxAngleDeg（deg，默认 0.5）匹配跨组件对应孔对，返回未对齐孔对、中心偏心距 deviationMm（mm）、轴线夹角 axisAngleDeg（deg）及装配上下文面句柄与组件句柄。",
+      "description": "【实验性·本轮待复验】装配体孔对齐与同轴偏心检查：自动提取装配体各零件中的圆柱孔/圆锥孔/沉头孔内腔轴线并转换至装配根坐标系，按最大允许中心偏心阈值 maxDeviationMm（mm，默认 0.1）与最大轴线夹角阈值 maxAngleDeg（deg，默认 0.5）匹配跨组件对应孔对，返回未对齐孔对、中心偏心距 deviationMm（mm）、轴线夹角 axisAngleDeg（deg）及装配上下文面句柄与组件句柄。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2884,7 +2884,7 @@
     },
     {
       "name": "sw_curvature_check",
-      "description": "曲面主曲率与最小加工圆角半径检查：对零件全部面或指定 faceHandles 结合 ISurface.EvaluateAtPoint 与 FindMinimumRadius 计算主曲率 k1/k2（1/mm）、最小曲率半径 minRadiusMm（mm）、高斯曲率（1/mm²）与平均曲率（1/mm）极值，识别小于刀具/工艺最小半径阈值 minAllowedRadiusMm（mm，默认 1.0；concaveOnly=true 仅检查内凹圆角/凹槽）的过急弯曲面并返回面句柄与极值点坐标。",
+      "description": "【实验性·本轮待复验】曲面主曲率与最小加工圆角半径检查：对零件全部面或指定 faceHandles 结合 ISurface.EvaluateAtPoint 与 FindMinimumRadius 计算主曲率 k1/k2（1/mm）、最小曲率半径 minRadiusMm（mm）、高斯曲率（1/mm²）与平均曲率（1/mm）极值，识别小于刀具/工艺最小半径阈值 minAllowedRadiusMm（mm，默认 1.0；concaveOnly=true 仅检查内凹圆角/凹槽）的过急弯曲面并返回面句柄与极值点坐标。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2952,7 +2952,7 @@
     },
     {
       "name": "sw_motion_setup",
-      "description": "创建、激活、配置或删除装配体运动算例（action=create/configure/create_or_configure/activate/delete/delete_feature），配置算例类型 studyType=animation/basic_motion/motion_analysis（Motion Analysis 多体动力学模式自动加载 cmotionsw.dll 插件）、总时长 durationSec（s）、帧率 fps、3D 接触精度与积分器选项 options，并添加运动特征：motors（旋转/线性马达：kind='rotary'|'linear'，entity 驱动几何句柄，profile='constant'|'oscillating'|'distance'|'expression'，speedRpm 或 speedMmPerSec 等）、gravity（引力：axis='X'|'Y'|'Z' 或 reference 几何句柄，reverse，strengthMS2 或 strengthMmPerSec2）、springs（弹簧：kind='linear'|'torsional'，endpoints 双端点句柄，stiffnessNPerMm/freeLengthMm 或 stiffnessNmPerDeg/freeAngleDeg）、dampers（阻尼器：kind='linear'|'torsional'，endpoints 双端点句柄，dampingNPerMmPerSec 或 dampingNmPerDegPerSec）、contacts（3D 实体接触：components 组件句柄数组或自动全组件，material/friction/restitutionCoeff/stiffnessNPerMm）、forces（外力/扭矩：kind='force'|'torque'，entity 作用位置，valueN 或 valueNm）。",
+      "description": "【实验性范围 · create/configure/activate/delete/delete_feature 待复验】创建、激活、配置或删除装配体运动算例（action=create/configure/create_or_configure/activate/delete/delete_feature），配置算例类型 studyType=animation/basic_motion/motion_analysis（Motion Analysis 多体动力学模式自动加载 cmotionsw.dll 插件）、总时长 durationSec（s）、帧率 fps、3D 接触精度与积分器选项 options，并添加运动特征：motors（旋转/线性马达：kind='rotary'|'linear'，entity 驱动几何句柄，profile='constant'|'oscillating'|'distance'|'expression'，speedRpm 或 speedMmPerSec 等）、gravity（引力：axis='X'|'Y'|'Z' 或 reference 几何句柄，reverse，strengthMS2 或 strengthMmPerSec2）、springs（弹簧：kind='linear'|'torsional'，endpoints 双端点句柄，stiffnessNPerMm/freeLengthMm 或 stiffnessNmPerDeg/freeAngleDeg）、dampers（阻尼器：kind='linear'|'torsional'，endpoints 双端点句柄，dampingNPerMmPerSec 或 dampingNmPerDegPerSec）、contacts（3D 实体接触：components 组件句柄数组或自动全组件，material/friction/restitutionCoeff/stiffnessNPerMm）、forces（外力/扭矩：kind='force'|'torque'，entity 作用位置，valueN 或 valueNm）。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3135,7 +3135,7 @@
     },
     {
       "name": "sw_plastics_study",
-      "description": "原厂 SOLIDWORKS Plastics。已保存零件用 load 加载插件，read 查看当前配置对应的算例、网格与材料，results 读取已有文件（stages=fp/fpw/cfpw）。检查 bound 和 completed，verifiedThisRun 始终为 false。prepare、mesh、run、finish 未实现，返回 FEATURE_NOT_IMPLEMENTED。独立工程估算请用 sw_plastics。",
+      "description": "【实验性范围 · results 读取已完成的原厂算例文件待复验，prepare/mesh/run/finish 未实现】原厂 SOLIDWORKS Plastics。已保存零件用 load 加载插件，read 查看当前配置对应的算例、网格与材料，results 读取已有文件（stages=fp/fpw/cfpw）。检查 bound 和 completed，verifiedThisRun 始终为 false。prepare、mesh、run、finish 未实现，返回 FEATURE_NOT_IMPLEMENTED。独立工程估算请用 sw_plastics。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3193,7 +3193,7 @@
     },
     {
       "name": "sw_plastics",
-      "description": "SOLIDWORKS Plastics 注塑成型仿真与聚合物材料物性工具：支持探测本机安装/COM/求解器与加载项状态（action=probe）、检索并读取 Standard\\File.MAL / MB 材料库并精确将 CGS 单位换算为 SI 单位（action=materials），以及执行注塑填充/保压/冷却/翘曲全流程或单阶段分析（action=analyze/fill/pack/cool/warp）。使用 Cross-WLF / Hele-Shaw 等方法进行内置工程估算。无法核验原生材料、浇口和工艺参数时拒绝 requireAddIn=true，已有原厂结果请用 sw_plastics_study 读取。",
+      "description": "【实验性·本轮待复验】SOLIDWORKS Plastics 注塑成型仿真与聚合物材料物性工具：支持探测本机安装/COM/求解器与加载项状态（action=probe）、检索并读取 Standard\\File.MAL / MB 材料库并精确将 CGS 单位换算为 SI 单位（action=materials），以及执行注塑填充/保压/冷却/翘曲全流程或单阶段分析（action=analyze/fill/pack/cool/warp）。使用 Cross-WLF / Hele-Shaw 等方法进行内置工程估算。无法核验原生材料、浇口和工艺参数时拒绝 requireAddIn=true，已有原厂结果请用 sw_plastics_study 读取。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3375,7 +3375,7 @@
     },
     {
       "name": "sw_simulation_advanced",
-      "description": "创建、配置、求解并提取 SOLIDWORKS Simulation 7 类高级算例专项参数与结果。mode 支持：droptest（跌落测试：options 含 dropType=height/velocity、dropHeightMm、impactVelocityMS、gravityReference、gravityMS2、flipGravity、targetOrientation=normal_to_gravity/parallel_to_plane（兼容 parallel_to_gravity 或平面句柄）及 targetPlane、targetStiffness=rigid/flexible、frictionCoefficient、solutionTimeAfterImpactMicrosec、noOfPlots/saveStepsCount；提取应力/接触压力/位移/速度/加速度及多时间步包络）、nonlinear（非线性：options 含 subType=static/dynamic、endTime、steppingMode=automatic/fixed、fixedTimeIncrement、initialStep/minStep/maxStep、largeDisplacement、largeStrain、controlMethod、iterativeMethod、solver、timeCurve；提取多伪时间步应力/位移/应变/安全系数包络）、dynamic（线性动力学：options 含 subType=modal_time_history/harmonic/random_vibration、modeCount、startTimeSec/endTimeSec/timeIncrementSec 或 lowerFrequencyHz/upperFrequencyHz/frequencyPoints、dampingType=modal/rayleigh、dampingRatio、baseExcitation；提取模态参与率、瞬态/谐波峰值响应或随机振动 RMS 响应）、fatigue（疲劳：options 含 events=[{sourceStudy,cycles,loadRatio,scaleFactor,loadingType}]、meanStressCorrection=none/goodman/gerber/soderberg、snCurve={source:elastic_modulus/custom,stressRatio,points:[[cycles,stressMpa],...]}；custom 至少需要两个有效点。已有多个事件时拒绝整体替换，可用 replaceEvents=false 追加。提取最短寿命 minLifeCycles、最大损坏率 maxDamagePercent 与最小疲劳安全系数 minLoadFactorOfSafety）、pressure_vessel（压力容器：options 含 combinationType=linear/srss、combinations=[{studyName,factor},...] 至少 2 个静力算例、可选 sclLine={point1Mm,point2Mm,intermediatePoints} 或 {vertex1,vertex2}；提取组合 Von Mises、应力强度 INT、主应力、安全系数及 SCL 应力线性化）、topology（拓扑优化：options 含 goal=best_stiffness_to_weight/minimize_max_displacement/minimize_mass、reduceMassPercentage、targetMassKg、maxStressMpa、maxDisplacementMm、minFactorOfSafety、preservedRegions=[{faces/entities,depthMm}]、demoldControl={type,plane/pullEdge/pullDirectionEntity}、symmetryControl={type,planes/planeEntity}、thicknessControl={minThicknessMm/minMm,maxThicknessMm/maxMm}；提取收敛步数、平滑网格质量云图阈值与减重目标）、optimization（设计参数优化：options 含 baseStudyName、variables=[{name,minMm,maxMm,samples/stepMm/values}]、constraints=[{metric,comparator,limit}]、objective={metric,goal}，指标兼容 mass_kg/mass、von_mises_stress_mpa/von_mises_stress、displacement_mm/displacement、factor_of_safety、first_frequency_hz/frequency；执行真实 CAD 尺寸驱动重建+网格+FEA 迭代并返回最优迭代解）。action 支持 setup/create/configure/run/results/setup_and_run。",
+      "description": "【实验性·本轮待复验】创建、配置、求解并提取 SOLIDWORKS Simulation 7 类高级算例专项参数与结果。mode 支持：droptest（跌落测试：options 含 dropType=height/velocity、dropHeightMm、impactVelocityMS、gravityReference、gravityMS2、flipGravity、targetOrientation=normal_to_gravity/parallel_to_plane（兼容 parallel_to_gravity 或平面句柄）及 targetPlane、targetStiffness=rigid/flexible、frictionCoefficient、solutionTimeAfterImpactMicrosec、noOfPlots/saveStepsCount；提取应力/接触压力/位移/速度/加速度及多时间步包络）、nonlinear（非线性：options 含 subType=static/dynamic、endTime、steppingMode=automatic/fixed、fixedTimeIncrement、initialStep/minStep/maxStep、largeDisplacement、largeStrain、controlMethod、iterativeMethod、solver、timeCurve；提取多伪时间步应力/位移/应变/安全系数包络）、dynamic（线性动力学：options 含 subType=modal_time_history/harmonic/random_vibration、modeCount、startTimeSec/endTimeSec/timeIncrementSec 或 lowerFrequencyHz/upperFrequencyHz/frequencyPoints、dampingType=modal/rayleigh、dampingRatio、baseExcitation；提取模态参与率、瞬态/谐波峰值响应或随机振动 RMS 响应）、fatigue（疲劳：options 含 events=[{sourceStudy,cycles,loadRatio,scaleFactor,loadingType}]、meanStressCorrection=none/goodman/gerber/soderberg、snCurve={source:elastic_modulus/custom,stressRatio,points:[[cycles,stressMpa],...]}；custom 至少需要两个有效点。已有多个事件时拒绝整体替换，可用 replaceEvents=false 追加。提取最短寿命 minLifeCycles、最大损坏率 maxDamagePercent 与最小疲劳安全系数 minLoadFactorOfSafety）、pressure_vessel（压力容器：options 含 combinationType=linear/srss、combinations=[{studyName,factor},...] 至少 2 个静力算例、可选 sclLine={point1Mm,point2Mm,intermediatePoints} 或 {vertex1,vertex2}；提取组合 Von Mises、应力强度 INT、主应力、安全系数及 SCL 应力线性化）、topology（拓扑优化：options 含 goal=best_stiffness_to_weight/minimize_max_displacement/minimize_mass、reduceMassPercentage、targetMassKg、maxStressMpa、maxDisplacementMm、minFactorOfSafety、preservedRegions=[{faces/entities,depthMm}]、demoldControl={type,plane/pullEdge/pullDirectionEntity}、symmetryControl={type,planes/planeEntity}、thicknessControl={minThicknessMm/minMm,maxThicknessMm/maxMm}；提取收敛步数、平滑网格质量云图阈值与减重目标）、optimization（设计参数优化：options 含 baseStudyName、variables=[{name,minMm,maxMm,samples/stepMm/values}]、constraints=[{metric,comparator,limit}]、objective={metric,goal}，指标兼容 mass_kg/mass、von_mises_stress_mpa/von_mises_stress、displacement_mm/displacement、factor_of_safety、first_frequency_hz/frequency；执行真实 CAD 尺寸驱动重建+网格+FEA 迭代并返回最优迭代解）。action 支持 setup/create/configure/run/results/setup_and_run。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3467,7 +3467,7 @@
     },
     {
       "name": "sw_sustainability",
-      "description": "SOLIDWORKS Sustainability 生命周期环保影响评估（LCA）：action=\"probe\" 探测 Sustainability（swGreenU.dll / GaBi LCA 引擎）与本地 materials process.dat 环境数据库状态；action=\"status\" 读取活动文档表面积、质量、材料及 Sustainability 插件就绪状态（Xpress 态保持 ready=false 但指明 nativeEngineReady=true）；action=\"analyze\" 当完整 Sustainability 插件许可可用时调用原生 GaBi API（engine=\"sustainability_addin\"），否则当 requireAddIn=false 时自动启用基于真实 B-rep 质量/表面积、.sldmat 材质（含 matid 中英文映射）与 SOLIDWORKS materials process.dat 工艺清单的内置 LCA 引擎（engine=\"lca_native\"），结合制造区域/工艺、涂装、运输里程（trainKm/truckKm/boatKm/planeKm）、使用寿命与报废回收比例，计算四大指标（carbonFootprintKgCo2e、totalEnergyMj、airAcidificationKgSo2e、waterEutrophicationKgPo4e）分阶段拆解、等体积替代材料减排对比及报告导出。reportPath 必须位于已有目录且文件不能存在。内置引擎支持 json/csv/xlsx/xml/gabi/docx/md。requireAddIn=true 仅支持原生 docx/xlsx/gabi。",
+      "description": "【实验性·本轮待复验】SOLIDWORKS Sustainability 生命周期环保影响评估（LCA）：action=\"probe\" 探测 Sustainability（swGreenU.dll / GaBi LCA 引擎）与本地 materials process.dat 环境数据库状态；action=\"status\" 读取活动文档表面积、质量、材料及 Sustainability 插件就绪状态（Xpress 态保持 ready=false 但指明 nativeEngineReady=true）；action=\"analyze\" 当完整 Sustainability 插件许可可用时调用原生 GaBi API（engine=\"sustainability_addin\"），否则当 requireAddIn=false 时自动启用基于真实 B-rep 质量/表面积、.sldmat 材质（含 matid 中英文映射）与 SOLIDWORKS materials process.dat 工艺清单的内置 LCA 引擎（engine=\"lca_native\"），结合制造区域/工艺、涂装、运输里程（trainKm/truckKm/boatKm/planeKm）、使用寿命与报废回收比例，计算四大指标（carbonFootprintKgCo2e、totalEnergyMj、airAcidificationKgSo2e、waterEutrophicationKgPo4e）分阶段拆解、等体积替代材料减排对比及报告导出。reportPath 必须位于已有目录且文件不能存在。内置引擎支持 json/csv/xlsx/xml/gabi/docx/md。requireAddIn=true 仅支持原生 docx/xlsx/gabi。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3584,7 +3584,7 @@
     },
     {
       "name": "sw_tolanalyst_study",
-      "description": "活动装配体用 load 加载 TolAnalyst，read 通过 COM 读取顶层零部件、配置与 DimXpert 特征。原厂研究枚举与 solve 未实现，solve 返回 FEATURE_NOT_IMPLEMENTED。独立公差链计算请用 sw_tolanalyst。",
+      "description": "【实验性范围 · solve 未实现】活动装配体用 load 加载 TolAnalyst，read 通过 COM 读取顶层零部件、配置与 DimXpert 特征。原厂研究枚举与 solve 未实现，solve 返回 FEATURE_NOT_IMPLEMENTED。独立公差链计算请用 sw_tolanalyst。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3663,7 +3663,7 @@
     },
     {
       "name": "sw_routing",
-      "description": "装配体 Routing。load 加载，read 读连接点、步路、三维草图、路线段、电气导线和原生错误。更改需 confirm=true。start 用 connections 中一个连接点和可选 stepsMm 局部增量，或两个连接点自动布线，会在装配目录新建子装配，saveNewRoute 可保存新文件，另存父装配。以下需 route=read 返回的名称。add 指定 component 名或 connections。extend 用 pointIds 中一个起点和 stepsMm 三维增量数组。connect 用 pointIds 从起点经中间点到终点，mode=orthogonal/flexible。route-wires 分配既有电线，set-wire 用 wire 名称和 segmentIds。export-pcf 向新的 outputDirectory 输出 PCF 并回报文档及实际导出单位。",
+      "description": "【实验性范围 · extend 待复验】装配体 Routing。load 加载，read 读连接点、步路、三维草图、路线段、电气导线和原生错误。更改需 confirm=true。start 用 connections 中一个连接点和可选 stepsMm 局部增量，或两个连接点自动布线，会在装配目录新建子装配，saveNewRoute 可保存新文件，另存父装配。以下需 route=read 返回的名称。add 指定 component 名或 connections。extend 用 pointIds 中一个起点和 stepsMm 三维增量数组。connect 用 pointIds 从起点经中间点到终点，mode=orthogonal/flexible。route-wires 分配既有电线，set-wire 用 wire 名称和 segmentIds。export-pcf 向新的 outputDirectory 输出 PCF 并回报文档及实际导出单位。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3901,7 +3901,7 @@
     },
     {
       "name": "sw_featureworks",
-      "description": "read 读取零件 document 的实体指标、导入节点和已有特征。recognize 自动识别未实现，返回 FEATURE_NOT_IMPLEMENTED。不能把读取已有特征当作识别成功。",
+      "description": "【实验性范围 · recognize 未实现】read 读取零件 document 的实体指标、导入节点和已有特征。recognize 自动识别未实现，返回 FEATURE_NOT_IMPLEMENTED。不能把读取已有特征当作识别成功。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3939,7 +3939,7 @@
     },
     {
       "name": "sw_scanto3d",
-      "description": "SOLIDWORKS 2026 ScanTo3D。空实例 load。file 检查 STL、三角面 PLY 或 OBJ，region 从 1 开始。import 读网格并创建零件，mmPerUnit 默认 1。活动零件用 read 读网格数与插件状态，mesh 读点和三角面（mesh 从 1、offset 和索引从 0）。export 通过进程内接口读取网格，写入新文件（STL/OBJ/XYZ/WRL/3DS，WRL 用米，其余用毫米，XYZ 仅点集）。surface 自动曲面向导未实现，返回 FEATURE_NOT_IMPLEMENTED。fit 用网格或 facetIndices 拟合 plane/sphere/cylinder/cone，可给 axis。output=report 只分析，surface 或 solid 需给 toleranceMm，生成规则曲面或实体。导入、导出及写入需 confirm=true。",
+      "description": "【实验性范围 · surface 未实现】SOLIDWORKS 2026 ScanTo3D。空实例 load。file 检查 STL、三角面 PLY 或 OBJ，region 从 1 开始。import 读网格并创建零件，mmPerUnit 默认 1。活动零件用 read 读网格数与插件状态，mesh 读点和三角面（mesh 从 1、offset 和索引从 0）。export 通过进程内接口读取网格，写入新文件（STL/OBJ/XYZ/WRL/3DS，WRL 用米，其余用毫米，XYZ 仅点集）。surface 自动曲面向导未实现，返回 FEATURE_NOT_IMPLEMENTED。fit 用网格或 facetIndices 拟合 plane/sphere/cylinder/cone，可给 axis。output=report 只分析，surface 或 solid 需给 toleranceMm，生成规则曲面或实体。导入、导出及写入需 confirm=true。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4054,7 +4054,7 @@
     },
     {
       "name": "sw_coverage",
-      "description": "当前服务进程的工具发现和调用计数。返回成功不代表原生功能或工程结果已验收。",
+      "description": "当前服务进程的工具发现和调用计数。返回成功不代表原生功能或工程结果已验收。返回 experimental 中的实验性范围，未实现动作仍不可执行。",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -4065,7 +4065,7 @@
     },
     {
       "name": "sw_drawing",
-      "description": "工程图 action=read 读取当前页、视图、比例、尺寸和引用。view 用已保存的 model 文档句柄、viewName（*Front 等）及图纸坐标 xMm/yMm 添加视图。section/detail 用 parentView 句柄、label 和目标 xMm/yMm。sectionLineMm 为图纸坐标的两端点 [x1,y1,x2,y2]（支持 reverse 翻转剖视方向），detail 需要 centerMm=[x,y]、radiusMm 和 scale。move 移动独立视图。layout 按当前独立视图的相对行列居中排版，marginsMm 按左下右上留白，gapMm 控制视图间距。dimensions 导入模型尺寸。mark 在当前尺寸旁放置独立的静态编号气泡，需检查排布，不创建 Inspection 工程。auto_probe（document 可传 session）通过常驻 BridgeAddin 同进程探测 SW 2026 SWAutoDrawingsAddIn 与 ONNX 模型状态；auto_generate（需已保存的零件/装配体 document 或 model、saveFolder、confirm=true，可选 drawingStandard 与 template，拒绝覆盖已有 .slddrw）同进程触发 SW 2026 自动出图并轮询终态，不可用或失败时返回诊断并提示改用常规 sw_drawing 工作流。用 sw_document_save 导出 PDF 或 SLDDRW。",
+      "description": "【实验性范围 · auto_probe/auto_generate 待复验】工程图 action=read 读取当前页、视图、比例、尺寸和引用。view 用已保存的 model 文档句柄、viewName（*Front 等）及图纸坐标 xMm/yMm 添加视图。section/detail 用 parentView 句柄、label 和目标 xMm/yMm。sectionLineMm 为图纸坐标的两端点 [x1,y1,x2,y2]（支持 reverse 翻转剖视方向），detail 需要 centerMm=[x,y]、radiusMm 和 scale。move 移动独立视图。layout 按当前独立视图的相对行列居中排版，marginsMm 按左下右上留白，gapMm 控制视图间距。dimensions 导入模型尺寸。mark 在当前尺寸旁放置独立的静态编号气泡，需检查排布，不创建 Inspection 工程。auto_probe（document 可传 session）通过常驻 BridgeAddin 同进程探测 SW 2026 SWAutoDrawingsAddIn 与 ONNX 模型状态；auto_generate（需已保存的零件/装配体 document 或 model、saveFolder、confirm=true，可选 drawingStandard 与 template，拒绝覆盖已有 .slddrw）同进程触发 SW 2026 自动出图并轮询终态，不可用或失败时返回诊断并提示改用常规 sw_drawing 工作流。用 sw_document_save 导出 PDF 或 SLDDRW。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4298,7 +4298,7 @@
     },
     {
       "name": "sw_inspection_project",
-      "description": "活动工程图的原生 Inspection。read 读项目和特征，使用已保存图纸。create 默认用本机 default.swidot，也可指定 template。写入时短暂注册并加载随附的进程内桥接组件，add 从工程图尺寸提取特征，balloons 按当前设置生成气泡。不删除原工程。",
+      "description": "【实验性范围 · add 待复验】活动工程图的原生 Inspection。read 读项目和特征，使用已保存图纸。create 默认用本机 default.swidot，也可指定 template。写入时短暂注册并加载随附的进程内桥接组件，add 从工程图尺寸提取特征，balloons 按当前设置生成气泡。不删除原工程。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4509,7 +4509,7 @@
     },
     {
       "name": "sw_dfmxpress",
-      "description": "DFMXpress。status（默认）检查安装与回调，load 加载插件。start、run、results、close 未实现，返回 FEATURE_NOT_IMPLEMENTED。独立规则检查请用 sw_dfm_check。",
+      "description": "【实验性范围 · start/run/results/close 未实现】DFMXpress。status（默认）检查安装与回调，load 加载插件。start、run、results、close 未实现，返回 FEATURE_NOT_IMPLEMENTED。独立规则检查请用 sw_dfm_check。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4577,7 +4577,7 @@
     },
     {
       "name": "sw_docmgr",
-      "description": "SwDocumentMgr 无头文档读写服务（独立于 SwWorker COM 队列，不启动 SLDWORKS.exe）。仅从环境变量 SW_DM_LICENSE_KEY 读取用户自带授权密钥。action=status（默认）查询注册、Interop 与密钥状态；read（需 path，可选 configuration、includeReferences、includeComponents、includeTables）无头读取文件版本/摘要、自定义属性、配置、质量属性、切割清单、外部引用、组件树与 BOM 表格；set_property/delete_property（需 path、propertyName、confirm=true 及可选 configuration、propertyValue、propertyType=text/number/yesno/date/equation）无头修改属性并保存；thumbnail（需 path、outputPath，拒绝覆盖）导出预览 PNG 缩略图。",
+      "description": "【实验性·本轮待复验】SwDocumentMgr 无头文档读写服务（独立于 SwWorker COM 队列，不启动 SLDWORKS.exe）。仅从环境变量 SW_DM_LICENSE_KEY 读取用户自带授权密钥。action=status（默认）查询注册、Interop 与密钥状态；read（需 path，可选 configuration、includeReferences、includeComponents、includeTables）无头读取文件版本/摘要、自定义属性、配置、质量属性、切割清单、外部引用、组件树与 BOM 表格；set_property/delete_property（需 path、propertyName、confirm=true 及可选 configuration、propertyValue、propertyType=text/number/yesno/date/equation）无头修改属性并保存；thumbnail（需 path、outputPath，拒绝覆盖）导出预览 PNG 缩略图。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4645,7 +4645,7 @@
     },
     {
       "name": "sw_bridge",
-      "description": "Tier 3 统一常驻轻量进程内桥接器（SolidworksMcp.BridgeAddin.dll，含 Shadow-Copy 热升级隔离）。action=status（默认）查询桥接部署、影子副本、协议版本、能力清单与 trackingCookie（load=false 纯只读不加载，load=true 按需加载并返回实时协议信息）；brep_summary（需零件 document）单次进程内汇总可见实体包围盒、面/边数、表面积与解析曲面类型统计（自动激活并在 finally 恢复）；assembly_transforms（需装配体 document）单次进程内批量读取组件位姿矩阵；undo_begin/undo_finish/undo_step/undo_marker（写操作需 document 与 confirm=true，可选 name、steps=1..20）控制事务撤销与进程内 ISwUndoAPIHandler 回调标记。undo_step 仅确认命令已提交，实际步数需另行核验。undo_events（可选 after、limit、clear）读取撤销/重置日志，clear 只清到本页末序号。track_set/track_get/track_remove/track_find（需 document、entity 句柄或 trackingId 与 topoType=body/face/edge/vertex/all）经 RegisterTrackingDefinition 执行跨重建内存态实体追踪（不随文件保存持久化）。",
+      "description": "【实验性·本轮待复验】Tier 3 统一常驻轻量进程内桥接器（SolidworksMcp.BridgeAddin.dll，含 Shadow-Copy 热升级隔离）。action=status（默认）查询桥接部署、影子副本、协议版本、能力清单与 trackingCookie（load=false 纯只读不加载，load=true 按需加载并返回实时协议信息）；brep_summary（需零件 document）单次进程内汇总可见实体包围盒、面/边数、表面积与解析曲面类型统计（自动激活并在 finally 恢复）；assembly_transforms（需装配体 document）单次进程内批量读取组件位姿矩阵；undo_begin/undo_finish/undo_step/undo_marker（写操作需 document 与 confirm=true，可选 name、steps=1..20）控制事务撤销与进程内 ISwUndoAPIHandler 回调标记。undo_step 仅确认命令已提交，实际步数需另行核验。undo_events（可选 after、limit、clear）读取撤销/重置日志，clear 只清到本页末序号。track_set/track_get/track_remove/track_find（需 document、entity 句柄或 trackingId 与 topoType=body/face/edge/vertex/all）经 RegisterTrackingDefinition 执行跨重建内存态实体追踪（不随文件保存持久化）。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4714,7 +4714,7 @@
     },
     {
       "name": "sw_flow_project",
-      "description": "常规启动的 Flow 原生工程。read 列出文件、网格、特征、引用和参数。clone 从活动的 source 工程派生 projectName，template 用绝对路径 template 创建。set 更新边界常量，要求 uuid、feature、parameter、expected、value。set-mesh 需 uuid、confirm、parameter=7（网格等级）或 8（间隙 m）、expected、value。rebuild 以 uuid、confirm 重建工程并允许重置计算域及网格。build-mesh 用 uuid、confirm 给已保存的工程生成网格，可能使现有结果失效。export 用 uuid 和新 outputPath 导出参数 XML。修改后须另行保存并求解。",
+      "description": "【实验性·本轮待复验】常规启动的 Flow 原生工程。read 列出文件、网格、特征、引用和参数。clone 从活动的 source 工程派生 projectName，template 用绝对路径 template 创建。set 更新边界常量，要求 uuid、feature、parameter、expected、value。set-mesh 需 uuid、confirm、parameter=7（网格等级）或 8（间隙 m）、expected、value。rebuild 以 uuid、confirm 重建工程并允许重置计算域及网格。build-mesh 用 uuid、confirm 给已保存的工程生成网格，可能使现有结果失效。export 用 uuid 和新 outputPath 导出参数 XML。修改后须另行保存并求解。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4800,7 +4800,7 @@
     },
     {
       "name": "sw_flow_feature",
-      "description": "向已打开的 Flow 工程添加原生面特征，需项目 uuid、唯一名称 feature、同文档 faces 句柄及 confirm=true。kind 可选 inlet-mass-flow、outlet-mass-flow（kg/s）、inlet-volume-flow、outlet-volume-flow（m³/s）、inlet-velocity、outlet-velocity（m/s）、total-pressure、static-pressure、environment-pressure（Pa 绝压），用 value 设置数值。real-wall、ideal-wall 无需 value。local-mesh 用 value 设流固边界细化等级。goal 用 goalParameter（例如静压 3、温度 4、总压 18、速度 21）及 aggregation=min/max/average/bulk。创建后需检查边界重叠、另行保存和求解。",
+      "description": "【实验性·本轮待复验】向已打开的 Flow 工程添加原生面特征，需项目 uuid、唯一名称 feature、同文档 faces 句柄及 confirm=true。kind 可选 inlet-mass-flow、outlet-mass-flow（kg/s）、inlet-volume-flow、outlet-volume-flow（m³/s）、inlet-velocity、outlet-velocity（m/s）、total-pressure、static-pressure、environment-pressure（Pa 绝压），用 value 设置数值。real-wall、ideal-wall 无需 value。local-mesh 用 value 设流固边界细化等级。goal 用 goalParameter（例如静压 3、温度 4、总压 18、速度 21）及 aggregation=min/max/average/bulk。创建后需检查边界重叠、另行保存和求解。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4856,7 +4856,7 @@
     },
     {
       "name": "sw_flow_results",
-      "description": "用原生 Flow API 独立打开指定 .fld 结果。读取网格、迭代、目标历史（可用 historyLimit 限制条数）及可核验的原生判据。pointsMm=[[x,y,z],...] 提取测点（interpolate 控制是否插值），markers 为场量编号，默认绝压 0、温度 3、速度 5 和速度分量 6/7/8。includeFieldCatalog 可列当前结果的场量。规则网格指定新 gridPath（.csv 或 .vti）、boundsMm=[xmin,ymin,zmin,xmax,ymax,zmax]、gridCounts=[nx,ny,nz]。单层方向两端坐标相等。用 outputPath 另存 JSON 摘要。未进行新求解。",
+      "description": "【实验性·本轮待复验】用原生 Flow API 独立打开指定 .fld 结果。读取网格、迭代、目标历史（可用 historyLimit 限制条数）及可核验的原生判据。pointsMm=[[x,y,z],...] 提取测点（interpolate 控制是否插值），markers 为场量编号，默认绝压 0、温度 3、速度 5 和速度分量 6/7/8。includeFieldCatalog 可列当前结果的场量。规则网格指定新 gridPath（.csv 或 .vti）、boundsMm=[xmin,ymin,zmin,xmax,ymax,zmax]、gridCounts=[nx,ny,nz]。单层方向两端坐标相等。用 outputPath 另存 JSON 摘要。未进行新求解。",
       "inputSchema": {
         "type": "object",
         "properties": {

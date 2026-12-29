@@ -86,7 +86,7 @@ def main():
     c = Client(args.dll, args.output / "server.log", command=command)
     checks = []
     failure = None
-    expected_checks = 23
+    expected_checks = 24
     def check(name, value):
         checks.append({"name":name,"passed":bool(value)})
         if not value:
@@ -116,6 +116,20 @@ def main():
             "sw_scanto3d": ["surface"],
             "sw_featureworks": ["recognize"],
         }
+        exp = cap["experimental"]
+        assert exp == c.tool("sw_coverage")["experimental"]
+        assert exp["notImplementedActions"] == unsupported
+        pending = set(exp["pendingTools"])
+        partial = set(exp["pendingActions"]) | set(exp["pendingScenarios"]) | set(unsupported)
+        assert not pending & partial and pending | partial <= tool_names
+        assert len(pending) == len(exp["pendingTools"]) == 49 and len(partial) == 10
+        assert set(exp["pendingActions"]["sw_drawing"]) == {"auto_probe", "auto_generate"}
+        assert c.request("tools/list", {})["tools"] == tools
+        for name, tool in tools_by_name.items():
+            desc = tool["description"]
+            assert desc.startswith("【实验性·本轮待复验】") == (name in pending)
+            assert desc.startswith("【实验性范围 · ") == (name in partial)
+        check("实验性范围、动作状态和工具说明一致", True)
         for name, actions in unsupported.items():
             assert "未实现" in tools_by_name[name]["description"]
             assert cap["actionSupport"][name]["notImplemented"] == actions

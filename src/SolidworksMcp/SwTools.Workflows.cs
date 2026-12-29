@@ -47,9 +47,9 @@ public sealed partial class SwTools
     public Task<CallToolResult> LegacyMotion(string document, string action = "read", CancellationToken ct = default) =>
         Do(w => w.LegacyMotion(document, action), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_coverage", ReadOnly = true), Description("当前服务进程的工具发现和调用计数。返回成功不代表原生功能或工程结果已验收。")]
+    [McpServerTool(Name = "sw_coverage", ReadOnly = true), Description("当前服务进程的工具发现和调用计数。返回成功不代表原生功能或工程结果已验收。返回 experimental 中的实验性范围，未实现动作仍不可执行。")]
     public Task<CallToolResult> Coverage(CancellationToken ct = default) => Do(_ => new {
-        scope = "serverProcess", actionSupport = ActionSupport.Actions, tools = ToolRegistry.AllTools.Select(t => {
+        scope = "serverProcess", actionSupport = ActionSupport.Actions, experimental = ExperimentalFeatures.Catalog, tools = ToolRegistry.AllTools.Select(t => {
             attempts.TryGetValue(t.Method.Name, out var counts);
             return new { command = t.FullCommand, tool = t.LegacyName, succeeded = counts.Ok, failed = counts.Error,
                 lastError = counts.Message, state = counts.Last ?? "discovered", verified = (bool?)null };
