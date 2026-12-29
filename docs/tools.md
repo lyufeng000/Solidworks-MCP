@@ -15,20 +15,7 @@
 - **Document Manager 缺少独立 API 许可时不可用**。`data.availability.sw_docmgr` 返回 `available`、`licenseKeyConfigured` 和不可用时的 `reason`。环境就绪只表示已检测到组件和密钥配置，密钥有效性取决于实际调用。缺许可时仍可查询 `status`，读取返回 `available=false`，写入与缩略图导出被拒绝。
 - **Sustainability 为实验性功能**。`data.experimental.tools` 单独列出 `sw_sustainability`。要求原厂结果时传 `requireAddIn=true`，并检查 `engine` 是否为 `sustainability_addin`。
 
-### 本轮待复验
-
-`data.experimental.evidenceCommit` 指向历史基线 `ace106e`。2.2.2 将上述两个工具从 `pendingTools` 移出。其余 47 个工具沿用原有标记，已在 2.2.1 完成[指定用例复验](verification.md)。
-
-| CLI 分组 | 实验性 · 待复验 |
-|---|---|
-| `asm` | `sw_component_transform` |
-| `doc` | `sw_bridge` |
-| `feature` | `sw_chamfer`、`sw_circular_pattern`、`sw_features`、`sw_fillet`、`sw_linear_pattern`、`sw_loft`、`sw_reference_plane`、`sw_revolve`、`sw_sweep` |
-| `inspect` | `sw_compare_documents`、`sw_curvature_check`、`sw_design_checker`、`sw_dfm_check`、`sw_dimxpert`、`sw_draft_analysis`、`sw_geometry_analysis`、`sw_hole_alignment`、`sw_symmetry_check`、`sw_thickness_analysis`、`sw_tolanalyst`、`sw_undercut_check` |
-| `select` | `sw_array_read`、`sw_reference_create`、`sw_reference_resolve`、`sw_select` |
-| `sim` | `sw_costing`、`sw_flow`、`sw_flow_feature`、`sw_flow_project`、`sw_flow_results`、`sw_flow_run`、`sw_flow_setup`、`sw_plastics`、`sw_simulation`、`sw_simulation_advanced`、`sw_simulation_results`、`sw_simulation_run`、`sw_simulation_setup` |
-| `sketch` | `sw_dimension_add`、`sw_dimension_set`、`sw_sketch_relation`、`sw_sketch_spline` |
-| `view` | `sw_curve_check`、`sw_validate`、`sw_view_capture` |
+2.2.3 将 47 个工具移出整项待复验清单。`data.experimental.pendingTools` 保留为空数组，`evidenceCommit` 指向完成[专项复验](verification.md)的提交 `64b6c79`。下方 10 个工具的动作和场景限制保持不变。
 
 Bridge 的撤销请求只能确认指令已提交。Utilities、Sustainability 和 Flow 请单独核对实际引擎与返回结果。算法估算、缺许可诊断和注册检查都不能代替原厂求解。
 
@@ -41,7 +28,7 @@ Bridge 的撤销请求只能确认指令已提交。Utilities、Sustainability �
 | `sw_addins` | `cam`、`simulation`、`pause_cam` |
 | `sw_drawing` | `auto_probe`、`auto_generate` |
 | `sw_inspection_project` | `add` |
-| `sw_motion_setup` | `create`、`configure`、`activate`、`delete`、`delete_feature`。本轮调用过 `create_or_configure`。 |
+| `sw_motion_setup` | `create`、`configure`、`activate`、`delete`、`delete_feature`。原基线调用过 `create_or_configure`。 |
 | `sw_routing` | `extend` |
 | `sw_featureworks` | `reconstruct`，2.2.0 独立重建拉伸、回转件及复合孔 |
 | `sw_scanto3d` | `surface`，2.2.0 拟合单片或多片连续双三次曲面 |

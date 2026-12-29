@@ -4,7 +4,7 @@ description: 使用本机 `sw` CLI（极速薄客户端 + 热命名管道守护�
 metadata:
   compatibility: Windows x64, SOLIDWORKS 2026 and matching sw CLI. Use PowerShell 7 x64 for updates.
   author: lyufeng000
-  version: "2.2.2"
+  version: "2.2.3"
 ---
 
 # SOLIDWORKS 建模与工程分析（CLI 工作流）
@@ -52,12 +52,14 @@ sw skill status                  # 检查内置 Skill 与各 Agent 宿主目录�
 - `sim`（20）包含Simulation、Motion、Flow、Plastics、CAM、Costing、Sustainability。可用操作为 `cam` / `flow-feature` / `flow-results` / `flow-project` / `motion-legacy` / `fea` / `fea-setup` / `fea-run` / `fea-results` / `fea-advanced` / `motion` / `motion-setup` / `motion-run` / `flow` / `flow-setup` / `flow-run` / `plastics-study` / `plastics` / `costing` / `sustainability`。
 - `batch`：声明式批处理（`sw batch --file <path>` / `--stdin` / `--json '<json>'`）
 
-**两项工具的使用限制**
+**工具状态与调用范围**
+
+47 个工具已通过指定用例复验，2.2.3 移除了它们的实验性标记。`data.experimental.pendingTools` 为空数组。按常规流程调用这些工具并核对结果。使用其他版本时，以 `sw doc capabilities` 返回的状态为准。
 
 - **Document Manager 缺少独立 API 许可时不可用。** 先检查 `sw doc capabilities` 的 `data.availability.sw_docmgr`。若 `available=false`，跳过无头读写和缩略图导出。任务允许启动 SOLIDWORKS 时可用 `sw doc open`。
 - **Sustainability 为实验性功能。** 使用 `sw sim sustainability` 时报告返回的 `engine`。区分内置估算 `lca_native` 和原厂结果 `sustainability_addin`。
 
-[工程图、原生插件与事件](references/native-workflows.md) 列出各动作的实际支持范围。调用前查看 `sw doc capabilities` 的 `data.experimental` 和 `data.actionSupport`。标为待复验的工具或动作先在样件上核验。未实现动作不可执行，不得用界面操作补齐。收到 `FEATURE_NOT_IMPLEMENTED` 时停止该动作，说明缺失能力。不得用鼠标、键盘、控件操作或人工代做补齐步骤，不得把独立估算写成原厂求解。
+[工程图、原生插件与事件](references/native-workflows.md) 列出各动作的实际支持范围。按 `data.actionSupport` 核对支持的动作。对 `data.experimental.pendingActions` 和 `data.experimental.pendingScenarios` 列出的动作或场景，先用样件核验。同一工具的其他操作可按常规流程调用。未实现动作不可执行，不得用界面操作补齐。收到 `FEATURE_NOT_IMPLEMENTED` 时停止该动作，说明缺失能力。不得用鼠标、键盘、控件操作或人工代做补齐步骤，不得把独立估算写成原厂求解。
 
 **SOLIDWORKS 2026**　自动化新建或打开文档时，优先使用空实例。CLI 临时停用已加载的 CAM，以避免原生退出。通过同一会话关闭最后一个文档后确认 `camRestoreWarning` 为空。若在界面关闭文档或重启了守护进程，检查 `sw doc addins`，必要时在空实例执行 `sw doc addins --action restore_cam`。保留 CAM 新建零件可用 `sw doc new --kind part --keep-cam true`，不要在有未保存工作的实例测试装配体创建。
 

@@ -4,6 +4,21 @@
 
 当前仓库主线已切换至 **SOLIDWORKS 2026（目标主版本 `34`，已对齐审查基线 `34.5.2`）**，共提供 **91 个 MCP 工具**（对应 `scripts/suites.json` 的 14 套常规套件与 `scripts/native-suites.json` 的 14 个原生专项）。SW 2025 已弃用并归档于 `v1.1.1`。
 
+### 2.2.3 移除实验性标记的 47 个工具
+
+以下 47 个工具在 2.2.1 提交 `64b6c79` 上通过指定用例，共记录 1,276 次成功的直接调用。计数排除了协议发现、后台监测和故意提交的无效请求。2.2.3 据此移除整项标记，保留[单独列出的限制](tools.md#实验性功能)。结论只覆盖所测动作和样件，不能据此判定新构建通过全量验收。
+
+| CLI 分组 | 已通过指定用例的工具 |
+|---|---|
+| `asm` | `sw_component_transform` |
+| `doc` | `sw_bridge` |
+| `feature` | `sw_chamfer`、`sw_circular_pattern`、`sw_features`、`sw_fillet`、`sw_linear_pattern`、`sw_loft`、`sw_reference_plane`、`sw_revolve`、`sw_sweep` |
+| `inspect` | `sw_compare_documents`、`sw_curvature_check`、`sw_design_checker`、`sw_dfm_check`、`sw_dimxpert`、`sw_draft_analysis`、`sw_geometry_analysis`、`sw_hole_alignment`、`sw_symmetry_check`、`sw_thickness_analysis`、`sw_tolanalyst`、`sw_undercut_check` |
+| `select` | `sw_array_read`、`sw_reference_create`、`sw_reference_resolve`、`sw_select` |
+| `sim` | `sw_costing`、`sw_flow`、`sw_flow_feature`、`sw_flow_project`、`sw_flow_results`、`sw_flow_run`、`sw_flow_setup`、`sw_plastics`、`sw_simulation`、`sw_simulation_advanced`、`sw_simulation_results`、`sw_simulation_run`、`sw_simulation_setup` |
+| `sketch` | `sw_dimension_add`、`sw_dimension_set`、`sw_sketch_relation`、`sw_sketch_spline` |
+| `view` | `sw_curve_check`、`sw_validate`、`sw_view_capture` |
+
 ### 2.2.2 的工具标记
 
 本版区分 Document Manager 缺少许可与 Sustainability 实验性状态。标记依据来自下述 2.2.1 专项，不能据此判定 2.2.2 通过完整实机验收。

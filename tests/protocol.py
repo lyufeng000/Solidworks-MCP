@@ -87,7 +87,7 @@ def main():
     c = Client(args.dll, args.output / "server.log", command=command)
     checks = []
     failure = None
-    expected_checks = 28
+    expected_checks = 29
     def check(name, value):
         checks.append({"name":name,"passed":bool(value)})
         if not value:
@@ -119,11 +119,16 @@ def main():
         coverage = c.tool("sw_coverage")
         assert exp == coverage["experimental"]
         assert exp["notImplementedActions"] == unsupported
-        pending = set(exp["pendingTools"])
         partial = set(exp["pendingActions"]) | set(exp["pendingScenarios"]) | set(unsupported)
-        assert not pending & partial and pending | partial <= tool_names
-        assert len(pending) == len(exp["pendingTools"]) == 47 and len(partial) == 10
-        assert not (pending | partial) & {"sw_docmgr", "sw_sustainability"}
+        assert partial == {"sw_addins", "sw_drawing", "sw_inspection_project", "sw_motion_setup",
+                           "sw_routing", "sw_scanto3d", "sw_featureworks", "sw_tolanalyst_study",
+                           "sw_dfmxpress", "sw_plastics_study"}
+        assert partial <= tool_names
+        check("整项待复验清单为空，常规工具不带实验性标记",
+              exp["pendingTools"] == []
+              and all("待复验" not in tools_by_name[n]["description"]
+                      and not tools_by_name[n]["description"].startswith("【实验性")
+                      for n in tool_names - partial - {"sw_sustainability"}))
         dm = c.tool("sw_docmgr", action="status")
         status = cap["availability"]["sw_docmgr"]
         check("Document Manager 可用性与许可诊断一致",
@@ -144,7 +149,6 @@ def main():
         assert c.request("tools/list", {})["tools"] == tools
         for name, tool in tools_by_name.items():
             desc = tool["description"]
-            assert desc.startswith("【实验性·本轮待复验】") == (name in pending)
             assert desc.startswith("【实验性范围 · ") == (name in partial)
         check("实验性范围、动作状态和工具说明一致", True)
         for name, actions in unsupported.items():

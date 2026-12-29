@@ -1,5 +1,10 @@
 # 变更记录
 
+## 2.2.3
+
+- 根据 SOLIDWORKS 2026 SP5.2 的[专项复验记录](docs/verification.md)，移除 47 个工具在 MCP、CLI 和 README 中的整项实验性标记。保留 `data.experimental.pendingTools` 字段，当前值为 `[]`。
+- 更新 Skill 的调用指引。Document Manager 缺许可时仍不可用，Sustainability 仍为实验性功能。其余 10 个工具的局部限制和 9 个未实现动作保持不变。
+
 ## 2.2.2
 
 - Document Manager 缺少独立 API 许可时标记为不可用。`sw_capabilities` 和 `sw_coverage` 新增 `data.availability.sw_docmgr`，保留原有状态查询和文件保护。

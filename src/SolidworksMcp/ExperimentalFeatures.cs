@@ -4,26 +4,9 @@ namespace SolidworksMcp;
 // Tool coverage does not imply that all of a tool's actions have been verified.
 internal static class ExperimentalFeatures
 {
-    const string EvidenceCommit = "ace106eeea956eca5e20a0ec3c3ba17b7ead7d4b";
+    const string EvidenceCommit = "64b6c79f390d8b01ed7e53eddef23042d009c66b";
 
     static readonly string[] ExperimentalTools = ["sw_sustainability"];
-
-    static readonly string[] PendingTools =
-    [
-        "sw_array_read", "sw_bridge", "sw_chamfer", "sw_circular_pattern",
-        "sw_compare_documents", "sw_component_transform", "sw_costing", "sw_curvature_check",
-        "sw_curve_check", "sw_design_checker", "sw_dfm_check", "sw_dimension_add",
-        "sw_dimension_set", "sw_dimxpert", "sw_draft_analysis",
-        "sw_features", "sw_fillet", "sw_flow", "sw_flow_feature",
-        "sw_flow_project", "sw_flow_results", "sw_flow_run", "sw_flow_setup",
-        "sw_geometry_analysis", "sw_hole_alignment", "sw_linear_pattern", "sw_loft",
-        "sw_plastics", "sw_reference_create", "sw_reference_plane", "sw_reference_resolve",
-        "sw_revolve", "sw_select", "sw_simulation", "sw_simulation_advanced",
-        "sw_simulation_results", "sw_simulation_run", "sw_simulation_setup", "sw_sketch_relation",
-        "sw_sketch_spline", "sw_sweep", "sw_symmetry_check",
-        "sw_thickness_analysis", "sw_tolanalyst", "sw_undercut_check", "sw_validate",
-        "sw_view_capture",
-    ];
 
     static readonly Dictionary<string, string[]> PendingActions = new()
     {
@@ -49,7 +32,7 @@ internal static class ExperimentalFeatures
     {
         evidenceCommit = EvidenceCommit,
         tools = ExperimentalTools,
-        pendingTools = PendingTools,
+        pendingTools = Array.Empty<string>(), // Preserve the field for existing clients.
         pendingActions = PendingActions,
         pendingScenarios = PendingScenarios,
         notImplementedActions = ActionSupport.Actions.Where(x => x.Value.NotImplemented.Length > 0).ToDictionary(x => x.Key, x => x.Value.NotImplemented)
@@ -64,7 +47,6 @@ internal static class ExperimentalFeatures
 
     internal static string Label(string name)
     {
-        if (PendingTools.Contains(name)) return "【实验性·本轮待复验】";
         var notes = new List<string>();
         if (PendingActions.TryGetValue(name, out var actions))
             notes.Add(string.Join("/", actions) + " 待复验");
