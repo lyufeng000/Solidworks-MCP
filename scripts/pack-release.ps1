@@ -148,8 +148,13 @@ if (-not $SkipSkillArchive) {
 # Keep release installs independent of the source tree and network for -FromZip.
 Copy-Item -LiteralPath $setup -Destination (Join-Path $OutputRoot 'install-remote.ps1') -Force
 
-# Rebuild combined SHA256SUMS.txt covering all .zip artifacts in OutputRoot
-$sumLines = @(Get-ChildItem -LiteralPath $OutputRoot -Filter '*.zip' -File | Sort-Object Name | ForEach-Object {
+# Portable recovery entry for older installations without sw update.
+$update = Join-Path $OutputRoot 'update.ps1'
+Copy-Item -LiteralPath (Join-Path $projectRoot 'skills\solidworks\scripts\update.ps1') -Destination $update
+$null = Write-Sha256Sidecar $update
+$null = Write-Sha256Sidecar (Join-Path $OutputRoot 'install-remote.ps1')
+# Rebuild combined SHA256SUMS.txt for every executable entry and package.
+$sumLines = @(Get-ChildItem -LiteralPath $OutputRoot -File | Where-Object Extension -in '.zip','.ps1' | Sort-Object Name | ForEach-Object {
     $h = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     "$h  $($_.Name)"
 })

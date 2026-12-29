@@ -209,7 +209,13 @@ function Assert-SwDoctorEntry([string]$ExePath) {
             if ($values.Count -ne 1 -or $values[0] -ine "$field=$expected") { throw "Unexpected $field in sw.cfg." }
         }
     } else { throw 'Missing SolidworksMcp ownership manifest. Not executed.' }
-    if ($record.files.'bin/sw.exe' -ne (Get-FileHash -LiteralPath $ExePath -Algorithm SHA256).Hash) {
+    $entryHash = $record.files.'bin/sw.exe'
+    if ($record.entrySha256) {
+        if ($record.entryDir -ine (Split-Path -Parent $ExePath) -or
+            (Get-FileHash -LiteralPath "$root\bin\sw.exe").Hash -ne $entryHash) { throw 'Unexpected installed launcher.' }
+        $entryHash = $record.entrySha256
+    }
+    if ($entryHash -ne (Get-FileHash -LiteralPath $ExePath -Algorithm SHA256).Hash) {
         throw 'Unverified sw.exe. Not executed.'
     }
     foreach ($name in 'server/SolidworksMcp.dll','server/SolidworksMcp.exe','runtime/dotnet.exe') {
@@ -331,6 +337,9 @@ try {
             throw 'A custom sw.exe is on PATH. Use its original installer or specify its -BinDir and -AppDir.'
         }
         if (!$FullInstall -and $state.nextAction -in 'update_skill','repair_cli') { throw "Cannot safely replace existing CLI: $($state.nextAction)." }
+        if (!$FullInstall -and $state.nextAction -eq 'update_cli') {
+            throw 'Use scripts/update.ps1 apply for side-by-side updates. The prior version remains installed.'
+        }
         if ($Json) { Install-SwBundle *> $null } else { Install-SwBundle }
         if (!$SkipDoctor) {
             $state = Get-SwState

@@ -22,6 +22,7 @@ internal static class CliHelp
         sb.AppendLine("发现、运维与兼容:");
         sb.AppendLine("  schema     输出指定命令的完整参数 Schema JSON（sw schema <group> <action>）");
         sb.AppendLine($"  search     本地关键词检索全部 {ToolRegistry.AllTools.Count} 项建模/分析/仿真能力（sw search <keyword>）");
+        sb.AppendLine("  update     检查版本、安全升级或回滚（sw update --help，需 PowerShell 7）");
         sb.AppendLine("  doctor     只读检查本机 SOLIDWORKS、Interop、运行时与 Skill 同步状态（不启动 SW）");
         sb.AppendLine("  skill      管理多宿主 Agent 全局 Skill（sw skill status|install|sync|dedupe|uninstall）");
         sb.AppendLine("  call       按旧 sw_* 工具名直通调用（sw call <sw_name> [flags | --json ...]）");
@@ -68,6 +69,24 @@ internal static class CliHelp
             sb.AppendLine("快捷写法: sw select --document <doc> --read-only true  等同于 sw select select ...");
         sb.AppendLine($"详细参数: sw {info.Name} <action> --help  或  sw schema {info.Name} <action>");
         Console.Out.Write(sb.ToString());
+    }
+
+    public static void PrintUpdateHelp()
+    {
+        Console.WriteLine("""
+            sw update — 独立更新 CLI、MCP 和受管 Skill（Windows x64，PowerShell 7）
+              sw update status | history | rollback | cleanup
+              sw update check [--if-due] | plan | apply | repair
+              sw update policy [--policy manual|notify|auto] [--channel stable|beta|nightly]
+              sw update agent  按本机策略检查，默认只提示。仅 auto 授权空闲时安装
+            选项
+              --version vX.Y.Z           指定版本。回退请用 rollback
+              --mode auto|lite|standalone   优先复用本机 .NET 10 Desktop x64
+              --from-zip <path> [--expected-sha256 <hex>]   离线包须有可信摘要
+              --bin-dir <dir> [--skill-target <dir> | --skip-skill]
+              --migrate  明确允许迁移已识别的旧版入口，原目录保留
+            输出为 JSON。切换后请重新连接使用 sw.exe mcp 的客户端。
+            """);
     }
 
     public static void PrintDoctorHelp()
@@ -182,6 +201,9 @@ internal static class CliHelp
         {
             switch (rest[0].Trim().ToLowerInvariant())
             {
+                case "update":
+                    PrintUpdateHelp();
+                    return CliExitCodes.Ok;
                 case "doctor":
                     PrintDoctorHelp();
                     return CliExitCodes.Ok;

@@ -8,6 +8,7 @@
 |---|---|
 | `SKILL.md` | 任务识别、三层 CLI 探索、Daemon 与 `sw batch`、双模式协同交付与参考路由 |
 | [scripts/setup.ps1](../skills/solidworks/scripts/setup.ps1) | 本机只读检查、下载校验与 CLI 部署 |
+| [scripts/update.ps1](../skills/solidworks/scripts/update.ps1) | 按策略检查、迁移、验证、切换、回滚与恢复 |
 | [references/installation.md](../skills/solidworks/references/installation.md) | 首次部署与修复决策 |
 | `agents/openai.yaml` | 显示名称、说明和带 `$solidworks` 的调用提示 |
 | `references/3d-print.md` | FDM 成形方向、用户提供的打印尺寸、试片校准及交付 |
@@ -52,10 +53,12 @@ npx skills add lyufeng000/Solidworks-MCP --skill solidworks -g -a codex -y
 ```
 
 - `ready=true` 表示部署检查通过。插件许可、具体动作和工程结果需分别核验。终端找不到 `sw` 时，先用返回的 `cli.path`。
-- `nextAction` 为 `install_cli` 或 `update_cli` 时，运行 `.\scripts\setup.ps1 -Install -Json`。脚本只部署 CLI，已就绪时跳过。
+- `nextAction` 为 `install_cli` 时，获得安装授权后运行 `.\scripts\setup.ps1 -Install -Json`。已有 CLI 需要升级时，改用[独立更新器](../skills/solidworks/references/installation.md#更新与恢复)。
 - 没有匹配的 Release 时，可用已校验的离线 ZIP，或在源码根目录运行 `.\scripts\install-cli.ps1 -SkipSkillSync`。其他情况见[部署决策表](../skills/solidworks/references/installation.md)。
 
 ### 升级和迁移
+
+更新器采用 PowerShell 7 x64。Skill 每次会话首次使用时运行 `sw update agent`。默认 `notify` 只提示。手动检查用 `sw update check`。更新前核对 `sw update plan`。仅对已授权的安装执行 `sw update apply`。用户要求离线时不运行远端检查。外部 Skill 仍由原工具维护。
 
 如果用 Skills CLI 全局安装，可以分别查看来源、检查更新和安装更新。
 

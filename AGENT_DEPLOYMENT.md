@@ -4,6 +4,10 @@
 
 当前分发基线为 **SOLIDWORKS 2026 / 91 项工具**。在安装 SOLIDWORKS 的同一台 Windows x64 电脑和同一交互式用户会话中运行服务。核对分发清单的 `targetYear`、`serverVersion` 和 `expectedToolCount`，并核对 Skill 版本。
 
+## 已有安装
+
+2.1.0 起使用 `sw update status` 和 `sw update plan`。收到升级授权后执行 `sw update apply`。旧版使用 2.1.0 发行资产中的 `update.ps1`，参见[迁移和恢复说明](skills/solidworks/references/installation.md#更新与恢复)。若使用固定命令入口，stdio 客户端的 `command` 设置为已验证的 `sw.exe` 绝对路径，`args` 设置为 `["mcp"]`。切换后重新连接。指向具体 DLL 的配置会固定在原构建。更新器不修改宿主配置。
+
 ## 先识别你收到的目录
 
 | 文件 | 说明与下一步 |

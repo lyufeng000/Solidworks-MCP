@@ -160,7 +160,8 @@ def main():
         run("audit-release.py", 1)
         print("PASS mismatched BridgeAddin hash rejected")
         save("summary.json", report)
-        for name in ("skills/solidworks/references/3d-print.md", "skills/solidworks/scripts/setup.ps1"):
+        for name in ("skills/solidworks/references/3d-print.md", "skills/solidworks/scripts/setup.ps1",
+                     "skills/solidworks/scripts/update.ps1"):
             actual = report["sourceSha256"].pop(name)
             save("summary.json", report)
             run("audit-release.py", 1)

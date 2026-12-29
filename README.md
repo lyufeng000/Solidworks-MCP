@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/.NET-10%20Desktop-512BD4?style=flat-square" alt=".NET 10 Desktop" />
   <img src="https://img.shields.io/badge/Tools-91%20Commands%20%C2%B7%2010%20Groups-0F766E?style=flat-square" alt="91 Tools" />
   <img src="https://img.shields.io/badge/COM%20Catalog-Local%20Interop%20%2B%20TLB-1E293B?style=flat-square" alt="Local COM catalog" />
-  <img src="https://img.shields.io/badge/Version-2.0.0-315B8A?style=flat-square" alt="Version 2.0.0" />
+  <img src="https://img.shields.io/badge/Version-2.1.0-315B8A?style=flat-square" alt="Version 2.1.0" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-B91C1C?style=flat-square" alt="MITNC-1.0 License" /></a>
 </p>
 
@@ -37,7 +37,7 @@
 
 ## 实验性功能
 
-**2.0.0 源码版**面向 Windows x64 和已授权的 **SOLIDWORKS 2026**。保留 91 个工具的命令、参数和调用方式。升级前请检查原生插件动作。依赖鼠标、键盘或控件操作的旧路径已经移除。
+**2.1.0**面向 Windows x64 和已授权的 **SOLIDWORKS 2026**。保留 91 个工具的命令、参数和调用方式。升级前请检查原生插件动作。依赖鼠标、键盘或控件操作的旧路径已经移除。
 
 | 标记 | 使用建议 |
 |---|---|
@@ -45,7 +45,7 @@
 | 部分实验性 | 标记只覆盖[具体动作或场景](docs/tools.md#实验性功能)。例如工程图的自动出图待复验，常规视图与标注保持原有用法。 |
 | 实验性 · 未实现 | 11 个动作暂不可用。调用会在操作文档前返回 `FEATURE_NOT_IMPLEMENTED`，不会转为界面操作。 |
 
-最后一次 SOLIDWORKS 2026 SP5.2 实机回归在提交 `ace106e` 上暂停。协议检查和 13 个原生专项通过，42 个工具至少有一次直接成功调用。另 49 个工具列为待复验。这个数字只反映该轮覆盖范围，同一工具的其他动作可能仍在实验中。**2.0.0 尚未完成全量实机验收。** 详见[验证记录](docs/verification.md)。
+最后一次 SOLIDWORKS 2026 SP5.2 实机回归在提交 `ace106e` 上暂停。协议检查和 13 个原生专项通过，42 个工具至少有一次直接成功调用。另 49 个工具列为待复验。这个数字只反映该轮覆盖范围，同一工具的其他动作可能仍在实验中。**2.1.0 尚未完成全量实机验收。** 详见[验证记录](docs/verification.md)。
 
 Plastics 的算例准备、网格、运行与收尾，TolAnalyst 的原厂求解，DFMXpress 的启动、运行、取结果与关闭，FeatureWorks 的自动识别，以及 ScanTo3D 的自动曲面向导均未实现。已有资料读取、独立估算和规则几何拟合保留各自的适用范围。
 
@@ -53,7 +53,7 @@ Plastics 的算例准备、网格、运行与收尾，TolAnalyst 的原厂求解
 
 ## 快速安装
 
-**2.0.0 源码安装**需要 PowerShell 7 和 .NET 10 SDK。在仓库根目录运行 `pwsh -NoProfile -File .\scripts\install-cli.ps1 -TargetYear 2026`。如果 [Releases](https://github.com/lyufeng000/Solidworks-MCP/releases) 中还没有对应年份的 2.0.0 安装包，请使用源码安装。
+**2.1.0 源码安装**需要 PowerShell 7 和 .NET 10 SDK。在仓库根目录运行 `pwsh -NoProfile -File .\scripts\install-cli.ps1 -TargetYear 2026`。如果 [Releases](https://github.com/lyufeng000/Solidworks-MCP/releases) 中还没有对应年份的 2.1.0 安装包，请使用源码安装。
 
 **只选一种方式。** 已装过 `sw` 的用户先运行 `sw doctor` 和 `sw skill status`。旧安装如果缺少文件归属清单，请先查阅[升级说明](docs/compatibility.md)。仅在对应年份的发行包可用时使用在线安装，源码构建不依赖该发行包。
 
@@ -61,7 +61,7 @@ Plastics 的算例准备、网格、运行与收尾，TolAnalyst 的原厂求解
 |---|---|---|
 | Antigravity（推荐） | `agy plugin install` 安装插件 | 重新安装后让 Agent 检查 CLI |
 | Codex（推荐） | 用 `npx skills` 安装 Skill | 更新 Skill 后让 Agent 检查 CLI |
-| 一键装好 CLI / 离线电脑 | 一键脚本或解压后双击 `install.cmd` | 重新运行安装器 |
+| 安装 CLI / 离线电脑 | 先核对校验值，再运行安装脚本 | 使用 `sw update`，支持离线 ZIP |
 | 开发者 | 从源码构建 | 拉取新代码后重新构建 |
 
 ### 用 Agent 安装（推荐）
@@ -82,7 +82,29 @@ npx skills add lyufeng000/Solidworks-MCP --skill solidworks -g -a codex -y
 
 > 使用 solidworks Skill，检查本机环境，安装缺少的配套 CLI 并验证。
 
-### 更新与更多方式
+### 让 Agent 更新 CLI、MCP 和 Skill
+
+Windows x64 上的更新器需要 PowerShell 7。安装 2.1.0 后，可直接告诉 Agent “检查 Solidworks MCP 的兼容版本。空闲时升级，保留我的配置，完成后报告版本和重连要求。”
+
+```powershell
+sw update status
+sw update check
+sw update plan
+# 确认要更新后执行
+sw update apply
+```
+
+- **选择版本**　默认检查 GitHub Releases 的 `stable` 渠道，只选 SW 2026 包。本机有 .NET 10 Desktop x64 时优先 `lite`，否则使用 `standalone`。支持 `--version v2.1.0`。无匹配包时保留现有版本。
+- **保护会话**　发现目标目录的 MCP、Daemon 或 CLI 仍在运行时，返回 `wait_until_idle`。在工作结束、宿主断开旧会话后重试。更新器不会关闭 SOLIDWORKS、重写 PATH 或编辑宿主配置。
+- **切换与回滚**　新版本单独安装。通过文件、运行时、Skill 和 MCP 握手及工具清单检查后，原子替换固定启动器的 `sw.cfg`。切换后自检失败会恢复原配置和本次同步的受管 Skill。使用 `sw update rollback` 手动回退，`sw update history` 查看记录。回退后更新策略转为 `manual`。
+- **重新连接**　让宿主使用固定 `sw.exe` 和参数 `mcp`，切换后重新连接。直接指定旧 DLL 的配置会继续使用旧版。外部插件、链接目录和本地修改的 Skill 保持原样。
+- **自动提示**　Skill 在会话首次使用时运行 `sw update agent`。默认 `notify` 只提示，检查结果缓存 24 小时。运行 `sw update policy --policy manual` 可停用主动检查。仅在明确授权后启用 `sw update policy --policy auto`。没有后台常驻更新服务。
+
+**从 2.0.0 或更早版本升级**　从可信的 [Releases](https://github.com/lyufeng000/Solidworks-MCP/releases) 获取 2.1.0 或更高版本的 `update.ps1` 并校验摘要，也可用新版 Skill 中的同名脚本。先执行 `pwsh -NoProfile -File .\update.ps1 status`。受管安装可执行 `pwsh -NoProfile -File .\update.ps1 apply`。缺少清单时先核对[迁移条件](docs/compatibility.md#旧安装缺少受管清单时)，确认来源可信后才加 `-Migrate`。
+
+**离线更新**　保留发行包原文件名和同目录的 `.zip.sha256`，再用 `sw update apply --from-zip .\SolidworksCli-v2.1.0-sw2026-win-x64-lite.zip`。可用 `--expected-sha256` 指定从独立可信渠道核对过的摘要。相同下载渠道的哈希仅用于完整性校验。更多信息见[更新、修复与恢复](skills/solidworks/references/installation.md#更新与恢复)。
+
+### 更新外部 Skill 与其他安装方式
 
 - **Antigravity 更新**：重新运行上面的 `agy plugin install` 命令，再让 Agent 检查配套 CLI。
 - **Codex 更新**：运行 `npx skills update solidworks -g -y`，再让 Agent 检查配套 CLI（详见[版本检查和迁移](docs/modeling-skill.md)）。
@@ -90,10 +112,10 @@ npx skills add lyufeng000/Solidworks-MCP --skill solidworks -g -a codex -y
 <details>
 <summary>其他安装方式（一键脚本 / 离线包 / 源码）</summary>
 
-用 **PowerShell**（Windows 自带 5.1 或 7 均可）一键安装时，脚本会校验 SHA-256，按本机环境选择 `lite` 或自带运行时的 `standalone` 包。
+初次安装时，从 [Releases](https://github.com/lyufeng000/Solidworks-MCP/releases) 取得 `install-remote.ps1`。核对来源和 SHA-256 后，在下载目录运行下列命令。
 
 ```powershell
-irm https://raw.githubusercontent.com/lyufeng000/Solidworks-MCP/main/scripts/install-remote.ps1 | iex
+pwsh -NoProfile -File .\install-remote.ps1 -Version v2.1.0
 ```
 
 **离线安装**时，从 [Releases](https://github.com/lyufeng000/Solidworks-MCP/releases) 下载 `standalone` 包，核对校验值后解压。双击 `install.cmd` 安装，双击 `uninstall.cmd` 卸载。已装 .NET 10 Desktop Runtime 的电脑也可选 `lite`。
@@ -413,7 +435,7 @@ sw select api-search --library camworks --query "ICWApp5 GetVersion"
 
 [solidworks Skill](skills/solidworks/SKILL.md) 负责指导 Agent，实际建模由本机 `sw` 执行。
 
-- 用 `npx skills` 安装的 Skill，按[更新与更多方式](#更新与更多方式)维护。
+- 用 `npx skills` 安装的 Skill，按[更新外部 Skill](#更新外部-skill-与其他安装方式)维护。
 - 用 `sw` 安装的 Skill，运行 `sw skill sync --target auto` 同步未修改的受管副本。
 - 需要指定宿主或处理旧副本，见[安装与迁移指南](docs/modeling-skill.md)。
 

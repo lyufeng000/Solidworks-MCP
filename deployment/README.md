@@ -58,6 +58,12 @@
 
 安装器根据受管文件清单和哈希判定文件归属。未登记文件应保留。发现同名未知入口、已改动的受管文件或无法安全判断的目录时，先解决冲突或改用空目录。旧安装如缺少可核验的清单，不能直接覆盖。不要把安装目录、命令目录指向磁盘根或用户主目录。
 
+## 隔离更新
+
+新版包提供 `update.ps1` 与单独的 SHA-256 文件。与 `sw update` 共用同一脚本，更新器要求 PowerShell 7 x64。固定入口 `sw.exe` 使用已核实的原启动器，激活指针为同目录 `sw.cfg`。新版本安装在 `<BinDir>.sw-update\versions` 下，`state.json` 记录策略、历史与未完成的切换。受管目录内的启动器和固定入口分别校验。更新完成后请用 `sw update` 继续管理该入口。需要卸载时，先运行 `sw update status`，使用 `activeDirectory` 对应目录内的 `uninstall.ps1`。卸载保留原安装和其他并行版本。
+
+使用 `python tests/update_install.py <本版打包目录> --previous-packages <较早的 SW 2026 包目录>` 验证并行版本、回滚、服务占用、损坏修复、迁移和清理。`tests/agent_install.py` 另行覆盖传统安装路径。
+
 ## 安装回归
 
 `skills/solidworks/SKILL.md` 的 `metadata.version` 决定发行包版本。显式传入不同的 `-Version` 会失败。更新 `setup.ps1` 后，同步更新 `scripts/install-remote.ps1` 中的 `$setupHash` 为 `Get-FileHash .\skills\solidworks\scripts\setup.ps1 -Algorithm SHA256` 返回的哈希。打包时会核对该值并导出可独立使用的安装器。仓库中的安装入口优先复用本地脚本，单独下载入口时会先验证引导脚本哈希。

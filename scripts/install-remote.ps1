@@ -21,7 +21,7 @@ if ($PSVersionTable.PSEdition -ne 'Core') {
     try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
 }
 # The portable Skill owns the installer. Verify the downloaded entry point for standalone use.
-$setupHash = '82b9ced7a35997ba7d2d5bd6aaabc2a63ee64f70175581bffcaa65d400a1074d'
+$setupHash = 'd72a8731f7dff48323dde89060b88a714d381c855091b43a73a6d843e6a8ff95'
 if ($PSScriptRoot -and (Test-Path -LiteralPath "$PSScriptRoot\..\skills\solidworks\scripts\setup.ps1")) {
     $localSetup = "$PSScriptRoot\..\skills\solidworks\scripts\setup.ps1"
     if ((Get-FileHash -LiteralPath $localSetup -Algorithm SHA256).Hash -ne $setupHash) { throw 'setup.ps1 SHA-256 mismatch.' }

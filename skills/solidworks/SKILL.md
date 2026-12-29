@@ -2,9 +2,9 @@
 name: solidworks
 description: 使用本机 `sw` CLI（极速薄客户端 + 热命名管道守护进程）驱动 SOLIDWORKS 完成机械零件建模、FDM 3D 打印建模与配合校准、装配体定位与干涉检查、工艺/DFM/公差分析、有限元/运动/流体/注塑仿真、半成品人机协同修改及底层 COM API 调用。凡涉及创建、修改、检查、仿真或导出 SOLIDWORKS 模型（.sldprt/.sldasm/.step/.stl/.3mf）时触发；也用于安装、检查或更新配套 sw CLI 和 Skill。纯 CAD 理论问答不触发。
 metadata:
-  compatibility: Windows x64, SOLIDWORKS 2026 and matching sw CLI. Automated setup supports 64-bit Windows PowerShell 5.1 or PowerShell 7.
+  compatibility: Windows x64, SOLIDWORKS 2026 and matching sw CLI. Use PowerShell 7 x64 for updates.
   author: lyufeng000
-  version: "2.0.0"
+  version: "2.1.0"
 ---
 
 # SOLIDWORKS 建模与工程分析（CLI 工作流）
@@ -13,16 +13,16 @@ metadata:
 
 ## 0. 首次使用与环境检查
 
-在安装了 SOLIDWORKS 的 Windows 机器上操作。首次使用、请求部署或版本异常时，运行本 `SKILL.md` 同级目录下的 `scripts/setup.ps1` 执行只读检查（不启动 Daemon 或 SOLIDWORKS；有 `pwsh` 用 `pwsh`，否则用系统自带 64 位 `powershell`）：
+在 SOLIDWORKS 所在的 Windows 机器上操作。首次部署、环境异常或用户要求检查时，使用本 Skill 目录中的脚本。将 `<skill-dir>` 替换为实际绝对路径。
 
 ```powershell
-# 将 <skill-dir> 替换为本 SKILL.md 所在目录的绝对路径
-powershell -NoProfile -ExecutionPolicy Bypass -File "<skill-dir>\scripts\setup.ps1" -Check -Json
+pwsh -NoProfile -File "<skill-dir>\scripts\setup.ps1" -Check -Json
 ```
 
-- 同时核对 `ok` 和 `ready`。已就绪则继续用户原任务。当前终端找不到 `sw` 时可使用返回的 `cli.path`。
-- 未就绪时读取[部署与版本管理](references/installation.md)。用户已授权安装或更新时按 `nextAction` 运行 `-Install` 并复查。仅检查、问答或普通建模请求不自动下载软件。多个年份无法确定目标时先明确年份。
-- 外部工具安装的 Skill 由原工具维护。仅对 `ownership=managed` 的副本使用 `sw skill sync`，不要自动接管、删除重复目录或覆盖本地修改。
+- `-Check` 只读、离线。核对 `ok`、`ready`、`cli.path` 和版本。首次安装需用户授权。仅 `install_cli` 使用 `-Install`。对已有安装使用[更新与恢复](references/installation.md#更新与恢复)。
+- 每次会话首次使用已安装的 2.1.0 及以上 CLI 时，运行一次 `sw update agent`。用户要求离线或仅做本机检查时跳过。默认 `notify` 最多每 24 小时查一次远端。仅当 `nextAction=apply_update` 时提示当前版本和兼容版本。更新无需阻塞原任务。
+- 用户明确要求更新时先运行 `sw update plan`，确认目标符合请求后运行 `sw update apply`。仅在用户明确授权持续自动维护后使用 `auto`。不要自动接管无清单安装、改动外部 Skill 或启用测试渠道。
+- `wait_until_idle` 表示有活动进程。保留会话，空闲时重试。更新失败时核实原版本可用再继续，报告失败原因。`requiresMcpReconnect=true` 时提醒用户重连，说明直接指定旧 DLL 的配置不会跟随切换。不要通过界面操作进行更新。
 
 ## 1. 三层渐进式命令探索（零 Daemon 冷开销）
 

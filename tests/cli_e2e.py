@@ -687,6 +687,7 @@ def verify_skill_consistency(runner: CheckRunner, valid_cmds: dict[str, set[str]
         "SKILL.md",
         "agents/openai.yaml",
         "scripts/setup.ps1",
+        "scripts/update.ps1",
         "references/installation.md",
         "references/3d-print.md",
         "references/parts-and-batch.md",
@@ -729,8 +730,12 @@ def verify_skill_consistency(runner: CheckRunner, valid_cmds: dict[str, set[str]
         "call": {"--json", "--json-file", "--stdin", "--pretty", "--help", "-h"},
         "select": valid_cmds["select select"],
     }
+    for operation in ("agent", "status", "policy", "history", "check", "plan", "apply", "rollback", "cleanup", "repair"):
+        builtin_cmds[f"update {operation}"] = {"--if-due", "--mode", "--version", "--from-zip", "--expected-sha256",
+                                              "--channel", "--bin-dir", "--policy", "--skill-target", "--skip-skill",
+                                              "--migrate", "--help", "--json"}
     docs = [GLOBAL_SKILL_DIR / "SKILL.md", *sorted((GLOBAL_SKILL_DIR / "references").glob("*.md")), REPO_ROOT / "README.md"]
-    groups = {"daemon", "doctor", "skill", "doc", "sketch", "feature", "asm", "view", "select", "inspect", "sim", "batch", "schema", "search", "call"}
+    groups = {"daemon", "doctor", "skill", "update", "doc", "sketch", "feature", "asm", "view", "select", "inspect", "sim", "batch", "schema", "search", "call"}
     issues: list[str] = []
     checked = 0
 

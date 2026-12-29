@@ -8,6 +8,15 @@
 
 $ErrorActionPreference = 'Stop'
 
+# A versioned installation owns a private launcher as well as a stable entry elsewhere.
+$localReceipt = Join-Path $PSScriptRoot '.solidworks-managed.json'
+if (!$AppDir -and (Split-Path -Leaf $PSCommandPath) -eq 'uninstall.ps1' -and (Test-Path -LiteralPath $localReceipt -PathType Leaf)) {
+    $local = Get-Content -LiteralPath $localReceipt -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($local.product -eq 'SolidworksMcp' -and $local.entryDir) {
+        $AppDir = $PSScriptRoot
+        if (!$BinDir) { $BinDir = $local.entryDir }
+    }
+}
 if (-not $AppDir) { $AppDir = Join-Path $env:USERPROFILE '.local\apps\solidworks' }
 if (-not $BinDir) { $BinDir = Join-Path $env:USERPROFILE '.local\bin' }
 
@@ -22,8 +31,17 @@ $owned = Get-SwOwned $AppDir
 $binSwExe = Join-Path $BinDir 'sw.exe'
 $binSwCfg = Join-Path $BinDir 'sw.cfg'
 if (!$owned.Count) { throw '缺少受管文件清单，拒绝删除未知安装目录。' }
-if ((Test-Path -LiteralPath $binSwExe) -and (Get-SwDigest $binSwExe) -ne $owned['bin/sw.exe']) {
-    throw '安装入口已改变，拒绝执行或删除。'
+# Assert-SwEntries verifies both the stable launcher and the bundled copy.
+$stateFile = "$BinDir.sw-update\state.json"
+$stateHash = $null
+if (Test-Path -LiteralPath $stateFile -PathType Leaf) {
+    Assert-SwLocation $stateFile
+    $stateHash = Get-SwDigest $stateFile
+    $state = Get-Content -LiteralPath $stateFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($state.product -ne 'SolidworksMcp' -or $state.pending -or
+        ($state.currentHash -and $state.currentHash -ne (Get-SwDigest $binSwCfg))) {
+        throw '更新记录不匹配或切换未完成，请先使用 update.ps1 恢复。'
+    }
 }
 Stop-SwOwnedDaemon $AppDir
 
@@ -44,6 +62,16 @@ if (-not $KeepSkill -and (Test-Path -LiteralPath $binSwExe -PathType Leaf)) {
 
 Stop-SwOwnedDaemon $AppDir
 Assert-SwEntries $AppDir $BinDir
+if ($stateHash) {
+    # Allow a future fresh install. Discard old auto-update consent, keep history and other versions.
+    $clean = @{ product='SolidworksMcp'; policy='manual'; channel='stable'; history=@($state.history)
+        slots=@($state.slots | Where-Object { $_.root -ine $AppDir }) }
+    $tmp = $stateFile + '.' + [guid]::NewGuid().ToString('N')
+    try {
+        [IO.File]::WriteAllText($tmp, ($clean | ConvertTo-Json -Depth 12 -Compress), [Text.UTF8Encoding]::new($false))
+        Publish-SwManagedFile $tmp $stateFile $stateHash
+    } finally { [IO.File]::Delete($tmp) }
+}
 foreach ($path in @($binSwExe,$binSwCfg)) {
     if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) }
 }

@@ -147,7 +147,8 @@ $requiredEntries = @(
     'server/SolidworksMcp.BridgeAddin.dll',
     'bin/sw.exe',
     'skills/solidworks/SKILL.md',
-    'skills/solidworks/scripts/setup.ps1'
+    'skills/solidworks/scripts/setup.ps1',
+    'skills/solidworks/scripts/update.ps1'
 )
 if ($manifest.mode -eq 'private-runtime') {
     $requiredEntries += 'runtime/dotnet.exe'

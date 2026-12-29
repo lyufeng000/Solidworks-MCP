@@ -47,6 +47,9 @@ internal static class CliApp
                 return CliExitCodes.Ok;
             }
 
+            if (first.Equals("update", StringComparison.OrdinalIgnoreCase))
+                return await CliUpdate.RunAsync(args[1..]);
+
             if (first.Equals("doctor", StringComparison.OrdinalIgnoreCase))
             {
                 return await CliDoctor.HandleCommandAsync(args[1..]);

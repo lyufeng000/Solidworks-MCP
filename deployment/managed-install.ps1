@@ -96,8 +96,13 @@ function Assert-SwEntries([string]$Root,[string]$Bin) {
     $owned = Get-SwOwned $Root
     if (!$owned['bin/sw.exe']) { throw '缺少入口归属清单，保留原配置。' }
     $managed = Get-SwChild $Root '.solidworks-managed.json'
+    $entryHash = $owned['bin/sw.exe']
     if (Test-Path -LiteralPath $managed -PathType Leaf) {
         $record = Get-Content -LiteralPath $managed -Encoding UTF8 -Raw | ConvertFrom-Json
+        if ($record.entrySha256) {
+            if ($record.entryDir -ine $Bin) { throw '固定入口与安装记录不匹配。' }
+            $entryHash = $record.entrySha256
+        }
         if ($record.configSha256 -and $record.configSha256 -ne (Get-SwDigest $cfg)) { throw 'sw.cfg 已被修改，保留原配置。' }
     }
     $lines = @(Get-Content -LiteralPath $cfg -Encoding UTF8)
@@ -121,7 +126,7 @@ function Assert-SwEntries([string]$Root,[string]$Bin) {
     }
     if (Test-Path -LiteralPath $exe) {
         $installed = Get-SwChild $Root 'bin/sw.exe'
-        if (!(Test-Path -LiteralPath $installed -PathType Leaf) -or (Get-SwDigest $installed) -ne (Get-SwDigest $exe) -or (Get-SwDigest $exe) -ne $owned['bin/sw.exe']) {
+        if (!(Test-Path -LiteralPath $installed -PathType Leaf) -or (Get-SwDigest $installed) -ne $owned['bin/sw.exe'] -or (Get-SwDigest $exe) -ne $entryHash) {
             throw '已有 sw.exe 无法确认为本产品入口。'
         }
     }
@@ -148,6 +153,10 @@ function Publish-SwManagedFile([string]$TempFile,[string]$Target,[string]$OldHas
 
 function Install-SwFiles([string]$Root,[string]$Bin,[hashtable]$Inputs,[string[]]$Config) {
     Assert-SwEntries $Root $Bin
+    if (Test-Path -LiteralPath "$Bin.sw-update\state.json") {
+        $state = Get-Content -LiteralPath "$Bin.sw-update\state.json" -Raw | ConvertFrom-Json
+        if ($state.currentHash -or $state.pending) { throw '此入口由 sw update 管理，请使用 sw update apply 或 repair。' }
+    }
     $owned = Get-SwOwned $Root
     $entry = Get-SwChild $Bin 'sw.exe'
     $cfg = Get-SwChild $Bin 'sw.cfg'
@@ -205,7 +214,7 @@ function Install-SwFiles([string]$Root,[string]$Bin,[hashtable]$Inputs,[string[]
     try {
         [IO.File]::Copy((Get-SwChild $Root 'bin/sw.exe'), $entry+$suffix, $false)
         [IO.File]::WriteAllText($cfg+$suffix, ($Config -join "`r`n") + "`r`n", [Text.UTF8Encoding]::new($false))
-        $manifest = @{ product='SolidworksMcp'; files=$new; configSha256=(Get-SwDigest ($cfg+$suffix)) } | ConvertTo-Json -Depth 4
+        $manifest = @{ product='SolidworksMcp'; entryDir=$Bin; bundleVersion=([Reflection.AssemblyName]::GetAssemblyName((Get-SwChild $Root 'server/SolidworksMcp.dll')).Version.ToString(3)); files=$new; configSha256=(Get-SwDigest ($cfg+$suffix)) } | ConvertTo-Json -Depth 4
         [IO.File]::WriteAllText($managed+$suffix,$manifest,[Text.UTF8Encoding]::new($false))
         Publish-SwManagedFile ($entry+$suffix) $entry $entryHash
         Publish-SwManagedFile ($cfg+$suffix) $cfg $cfgHash
