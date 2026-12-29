@@ -19,7 +19,7 @@ python -B tests/native_workflows.py --dll <DLL> --case <case> --output <新目�
 pwsh -NoProfile -File scripts/verify.ps1 -NativeDrawingTemplate <模板> -OutputDirectory <另一新目录> -PrecisionPython <含OCP的python.exe>
 ```
 
-[专项列表](../scripts/native-suites.json)包含 `drawing`、`drafting`、`cam`、`dfm`、`plastics`、`motion`、`scanto3d`、`featureworks`、`toolbox`、`routing`、`tolerance`、`inspection`、`visual`、`flow`。带模板的完整回归会串行执行全部 14 个专项，再运行常规套件。不得设置 `SW_TEST_PROCESS_ID`。收集器发现任一专项目录时要求专项齐全，核对二进制、Inspection 和 NativeBridge 组件哈希。只执行常规回归仍会显示工具覆盖缺项。帮助、接口目录和回调发现均不能证明实际工作流通过。
+[专项列表](../scripts/native-suites.json)包含 `drawing`、`drafting`、`cam`、`dfm`、`plastics`、`motion`、`scanto3d`、`featureworks`、`toolbox`、`routing`、`tolerance`、`inspection`、`visual`、`flow`。带模板的完整回归会串行执行全部 14 个专项，再运行常规套件。不得设置 `SW_TEST_PROCESS_ID`。收集器发现任一专项目录时要求专项齐全，核对二进制、`BridgeAddin`、`InspectionBridge` 和 `NativeBridge` 桥接组件哈希。只执行常规回归仍会显示工具覆盖缺项。帮助、接口目录和回调发现均不能证明实际工作流通过。
 
 可单独运行 `pwsh -NoProfile -File tests/toolbox_catalog.ps1 -OutputCsv <新CSV>`。测试只读已启用的目录，每个系列尝试一种尺寸和明确记录的候选选项。选型成功不证明模板可以重建、装配或用于生产。
 
@@ -27,9 +27,11 @@ pwsh -NoProfile -File scripts/verify.ps1 -NativeDrawingTemplate <模板> -Output
 
 | 工具 | CLI 入口或核心参数 | 用途 |
 |---|---|---|
-| `sw_drawing` | `sw doc drawing` | 工程图视图、剖视、局部放大、自动排版与尺寸 |
+| `sw_drawing` | `sw doc drawing` | 工程图视图、剖视、局部放大、自动排版、尺寸与 SW 2026 `auto_probe`/`auto_generate` 自动出图 |
 | `sw_drawing_annotation` | `sw doc drawing-annotation` | 明细表、技术要求与模型尺寸公差 |
-| `sw_events` | `sw doc events` | 订阅或读取文档与应用事件 |
+| `sw_events` | `sw doc events` | 订阅或读取应用、文档及可选活动视图事件 |
+| `sw_docmgr` | `sw doc headless` | SwDocumentMgr 无头文档属性、配置、引用、BOM 与缩略图读写（不启动 SW） |
+| `sw_bridge` | `sw doc bridge` | Tier 3 统一常驻桥接器状态、进程内 B-Rep/装配位姿批读、事务撤销与跨重建内存态拓扑追踪 |
 | `sw_coverage` | `sw doc coverage` | 查询当前服务的工具调用成功与失败统计 |
 | `sw_inspection_project` | `sw inspect inspection` | 创建 Inspection 项目、提取特征并生成气泡 |
 | `sw_cam` | `sw sim cam` | 查 CAM 技术数据库、换刀、设置毛坯和工序、仿真过切与未切、离线后处理 |

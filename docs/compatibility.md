@@ -1,6 +1,6 @@
 # SOLIDWORKS 2025 / 2026 兼容说明
 
-按本机 SOLIDWORKS 主版本分别构建。**SOLIDWORKS 2026** 为当前主线基线（89 项工具），**SOLIDWORKS 2025** 已弃用并归档于 `v1.1.1`。每次验证只适用于记录的二进制与环境。当前验证状态及历史 [Issue #2](https://github.com/lyufeng000/Solidworks-MCP/issues/2) 结果见[实机验证记录](verification.md)。
+按本机 SOLIDWORKS 主版本分别构建。**SOLIDWORKS 2026** 为当前主线基线（91 项工具），**SOLIDWORKS 2025** 已弃用并归档于 `v1.1.1`。每次验证只适用于记录的二进制与环境。当前验证状态及历史 [Issue #2](https://github.com/lyufeng000/Solidworks-MCP/issues/2) 结果见[实机验证记录](verification.md)。
 
 ### 调用方升级注意事项
 

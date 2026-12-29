@@ -116,7 +116,9 @@ public sealed partial class SwWorker
             Need(WindowOf(page,pid) && IsWindowVisible(page) && IsChild(frame,page) && active is "DveApiPage2" or "uiDveApiPage2_c",
                 $"请检查当前属性页 {ControlText(GetDlgItem(page,99))} ({active})。");
             var button = GetDlgItem(page,4900);
-            Need(IsWindowEnabled(button) && IsWindowVisible(button) && app.RunCommand(-2,""), "未接受 Plastics 属性页。");
+            Need(IsWindowEnabled(button) && IsWindowVisible(button) &&
+                RunKnownCommand(app, null, model, SwKnownCommand.PmOK, allowActiveCommand: true, requireEnabled: false),
+                "未接受 Plastics 属性页。");
             AwaitControl(() => !WindowOf(page,pid) || !IsWindowVisible(page) ? frame : 0, "已关闭的属性页", 12000);
             Active();
         }

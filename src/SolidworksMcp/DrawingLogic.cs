@@ -143,4 +143,45 @@ internal static class DrawingLogic
             .FirstOrDefault(File.Exists)
             ?? throw new InvalidOperationException("未安装标准 BOM 模板，请指定 template。");
     }
+
+    // Values match SolidWorks.Interop.swconst.swBalloonFit_e
+    internal const int SwBalloonFitTightest = 0;
+    internal const int SwBalloonFit1Char = 1;
+    internal const int SwBalloonFit2Chars = 2;
+    internal const int SwBalloonFit3Chars = 3;
+    internal const int SwBalloonFit4Chars = 4;
+    internal const int SwBalloonFit5Chars = 5;
+
+    /// <summary>
+    /// Chooses a SOLIDWORKS circular balloon fit enum value sized to hold the given balloon text
+    /// without overflowing at 3+ digits (100, 1000, ...).
+    /// 1-2 chars keep 2-char uniform circles; 3-5 chars step up to 3/4/5 chars; 6+ chars use Tightest.
+    /// </summary>
+    internal static int ResolveBalloonFit(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            throw new ArgumentException("气泡文本不能为空。");
+
+        int length = text.Trim().Length;
+        return length switch
+        {
+            <= 2 => SwBalloonFit2Chars,
+            3 => SwBalloonFit3Chars,
+            4 => SwBalloonFit4Chars,
+            5 => SwBalloonFit5Chars,
+            _ => SwBalloonFitTightest
+        };
+    }
+
+    /// <summary>
+    /// Formats a 1-based inspection balloon item number and its matching swBalloonFit_e enum value.
+    /// </summary>
+    internal static (string Text, int BalloonFit) FormatInspectionBalloon(int itemNumber)
+    {
+        if (itemNumber <= 0)
+            throw new ArgumentOutOfRangeException(nameof(itemNumber), "检验气泡编号必须为正整数。");
+
+        string text = itemNumber.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return (text, ResolveBalloonFit(text));
+    }
 }

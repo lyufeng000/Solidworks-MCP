@@ -17,10 +17,11 @@ internal static class Program
         }
         catch { }
 
-        var install = SwCompatibility.InstallDir;
+        var installDir = new Lazy<string>(() => SwCompatibility.InstallDir, LazyThreadSafetyMode.ExecutionAndPublication);
         AssemblyLoadContext.Default.Resolving += (_, name) =>
         {
             if (name.Name?.StartsWith("SolidWorks.Interop.", StringComparison.Ordinal) != true) return null;
+            var install = installDir.Value;
             var path = Path.Combine(install, "api", "redist", name.Name + ".dll");
             if (name.Name == "SolidWorks.Interop.swinspectionAddIn")
             {
@@ -28,6 +29,12 @@ internal static class Program
                 if (!File.Exists(path)) return null;
                 var identity = AssemblyName.GetAssemblyName(path);
                 if (identity.Name != name.Name || Convert.ToHexString(identity.GetPublicKeyToken() ?? []) != "ECE7262F96549208") return null;
+            }
+            else if (name.Name == "SolidWorks.Interop.swdocumentmgr" && !File.Exists(path))
+            {
+                string common = Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles);
+                if (!string.IsNullOrWhiteSpace(common))
+                    path = Path.Combine(common, "SOLIDWORKS Shared", name.Name + ".dll");
             }
             if (!File.Exists(path)) return null;
             SwCompatibility.Verify(AssemblyName.GetAssemblyName(path).Version!.ToString());

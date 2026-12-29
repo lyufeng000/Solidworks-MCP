@@ -22,6 +22,10 @@ LocalMetadataTests.Run();
 Batch4LogicTests.Run();
 Batch5ATests.Run().GetAwaiter().GetResult();
 Batch5BTests.Run();
+Batch6P3Tests.Run();
+Batch7APerfTests.Run();
+Batch8AArchTests.Run();
+Batch8BBridgeTests.Run().GetAwaiter().GetResult();
 
 Check(EngineeringMath.PointSegmentDistance([25,4,0], [0,0,0], [100,0,0]) == 4 &&
       EngineeringMath.PointSegmentDistance([103,4,0], [0,0,0], [100,0,0]) == 5, "trimmed edge interior and endpoint");

@@ -135,6 +135,9 @@ def main():
     skill = root / 'skills/solidworks'
     server_dll = root / 'artifacts/server/SolidworksMcp.dll'
     launcher_exe = root / 'artifacts/launcher/sw.exe'
+    bridge_addin_dll = root / 'artifacts/server/SolidworksMcp.BridgeAddin.dll'
+    inspection_bridge_dll = root / 'artifacts/server/SolidworksMcp.InspectionBridge.dll'
+    native_bridge_dll = root / 'artifacts/server/SolidworksMcp.NativeBridge.dll'
     checks = []
 
     def check(name, passed, details=None):
@@ -143,9 +146,12 @@ def main():
             raise AssertionError(name)
 
     if args.results is None:
-        # 独立离线审计模式：校验构建产物（含 sw.exe 启动器）、版本与脚本哈希绑定、Schema 唯一性及全部 Markdown 链接与 #anchor
+        # 独立离线审计模式：校验构建产物（含 sw.exe 启动器与三桥接 DLL）、版本与脚本哈希绑定、Schema 唯一性及全部 Markdown 链接与 #anchor
         check('发布服务端产物存在', server_dll.is_file() and server_dll.stat().st_size > 0)
         check('原生启动器产物 artifacts/launcher/sw.exe 存在', launcher_exe.is_file() and launcher_exe.stat().st_size > 0)
+        check('统一常驻桥接产物 SolidworksMcp.BridgeAddin.dll 存在', bridge_addin_dll.is_file() and bridge_addin_dll.stat().st_size > 0)
+        check('Inspection 桥接产物 SolidworksMcp.InspectionBridge.dll 存在', inspection_bridge_dll.is_file() and inspection_bridge_dll.stat().st_size > 0)
+        check('ScanTo3D/Motion 桥接产物 SolidworksMcp.NativeBridge.dll 存在', native_bridge_dll.is_file() and native_bridge_dll.stat().st_size > 0)
         schema = json.loads((root / 'docs/tool-schema.json').read_text(encoding='utf8'))['tools']
         tools = {t['name'] for t in schema}
         check('工具 Schema 完整且唯一', len(tools) == len(schema) and len(tools) > 0)
@@ -161,6 +167,9 @@ def main():
             version=csproj_ver,
             binarySha256=sha(server_dll),
             launcherSha256=sha(launcher_exe),
+            bridgeAddinSha256=sha(bridge_addin_dll),
+            inspectionBridgeSha256=sha(inspection_bridge_dll),
+            nativeBridgeSha256=sha(native_bridge_dll),
             tools=len(tools),
             documentLinks=links,
             anchorLinks=anchor_links,
@@ -193,6 +202,7 @@ def main():
                   and s['artifactSha256'][name] == entry['sha256'])
         check('发布二进制匹配', sha(server_dll) == s['binarySha256'])
         check('原生启动器 artifacts/launcher/sw.exe 匹配', launcher_exe.is_file() and s.get('launcherSha256') == sha(launcher_exe))
+        check('统一常驻桥接 SolidworksMcp.BridgeAddin.dll 匹配', bridge_addin_dll.is_file() and s.get('bridgeAddinSha256') == sha(bridge_addin_dll))
         version = re.search(r'^  version: "([0-9]+\.[0-9]+\.[0-9]+)"$', (skill / 'SKILL.md').read_text(encoding='utf8'), re.M)
         deps = json.loads((root / 'artifacts/server/SolidworksMcp.deps.json').read_text(encoding='utf8'))
         check('验收、发布构建与 Skill 版本一致', version and s['version'] == version[1] and 'SolidworksMcp/' + s['version'] in deps['libraries'])
@@ -216,6 +226,7 @@ def main():
             historyChecked=bool(args.history_root),
             binarySha256=s['binarySha256'],
             launcherSha256=s['launcherSha256'],
+            bridgeAddinSha256=s['bridgeAddinSha256'],
             sourceFiles=len(s['sourceSha256']),
             artifacts=len(s['artifactSha256']),
             documentLinks=links,

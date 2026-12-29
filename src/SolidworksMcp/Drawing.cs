@@ -42,10 +42,10 @@ public sealed partial class SwWorker
         drawing.ActivateView("");
         for (int i = 0; i < dimensions.Length; i++)
         {
-            var text = (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var (text, balloonFit) = DrawingLogic.FormatInspectionBalloon(i + 1);
             var note = Required<INote>(doc.InsertNote(text), "创建编号");
             note.TagName = InspectionTag + text;
-            Need(note.SetBalloon((int)swBalloonStyle_e.swBS_Circular, (int)swBalloonFit_e.swBF_2Chars), "设置气泡样式失败。");
+            Need(note.SetBalloon((int)swBalloonStyle_e.swBS_Circular, balloonFit), "设置气泡样式失败。");
             var annotation = Required<IAnnotation>(note.GetAnnotation(), "编号注解");
             Need(annotation.SetPosition2(positions[i].X, positions[i].Y, 0), "放置气泡失败。");
             doc.ClearSelection2(true);
@@ -54,8 +54,116 @@ public sealed partial class SwWorker
     }
 
     public object Drawing(string document, string action, string? model, string viewName, double? x, double? y, double scale,
-        string? parentView, string? label, double[]? sectionLineMm, bool reverse, double[]? centerMm, double? radiusMm, double[]? marginsMm, double gapMm)
+        string? parentView, string? label, double[]? sectionLineMm, bool reverse, double[]? centerMm, double? radiusMm, double[]? marginsMm, double gapMm,
+        string? saveFolder = null, string? drawingStandard = null, string? template = null, bool confirm = false)
     {
+        string normalizedAction = (action ?? "").Trim().ToLowerInvariant();
+        if (normalizedAction == "auto_probe")
+        {
+            if (!string.Equals(document?.Trim(), "session", StringComparison.OrdinalIgnoreCase))
+                Document(document ?? "", active: false);
+            var probe = InvokeBridgeJson("auto_drawing_probe", new { });
+            return new
+            {
+                action = "auto_probe",
+                document,
+                engine = "sw_auto_drawings_inproc",
+                probe,
+                fallbackHint = "若 SWAutoDrawingsAddIn 或 ONNX 模型不可用，请改用常规 sw_drawing 工作流（view / section / detail / layout / dimensions）。"
+            };
+        }
+        if (normalizedAction == "auto_generate")
+        {
+            Need(SwCompatibility.BuildMajor == 34, "auto_generate 仅支持 SOLIDWORKS 2026 的 SWAutoDrawingsAddIn。");
+            string sourceHandle = !string.IsNullOrWhiteSpace(model) ? model! : (document ?? "");
+            Need(!string.Equals(sourceHandle.Trim(), "session", StringComparison.OrdinalIgnoreCase),
+                "auto_generate 需要已保存的零件或装配体文档句柄（通过 document 或 model 指定）。");
+            var sourceDoc = Document(sourceHandle, active: false);
+            Need(sourceDoc.GetType() is 1 or 2, "auto_generate 仅支持零件 (.sldprt) 或装配体 (.sldasm) 文档。");
+            string modelPath = sourceDoc.GetPathName() ?? "";
+            string? activeConfig = null;
+            try { activeConfig = sourceDoc.ConfigurationManager?.ActiveConfiguration?.Name; } catch { }
+            var spec = BridgeAddinHost.BuildAutoDrawingSpec(modelPath, activeConfig, saveFolder, drawingStandard, template, confirm);
+            var enqueueRes = InvokeBridgeJsonRaw("auto_drawing_enqueue", new
+            {
+                specJson = spec.SpecJson,
+                expectedOutputPath = spec.ExpectedOutputPath
+            });
+            bool enqueueOk = enqueueRes.TryGetProperty("ok", out var eqOkProp) && eqOkProp.ValueKind == System.Text.Json.JsonValueKind.True;
+            if (!enqueueOk)
+            {
+                string eqStatus = enqueueRes.TryGetProperty("status", out var stProp) ? (stProp.GetString() ?? "EnqueueFailed") : "EnqueueFailed";
+                string eqErr = enqueueRes.TryGetProperty("error", out var errProp) ? (errProp.GetString() ?? "入队失败") : "入队失败";
+                throw new InvalidOperationException(
+                    $"SW 2026 自动出图入队失败（status={eqStatus}）：{eqErr}。建议改用常规 sw_drawing 工作流（view / section / detail / layout / dimensions）。");
+            }
+
+            int baselineCount = enqueueRes.TryGetProperty("baselineCount", out var bcProp) && bcProp.TryGetInt32(out int bc) ? bc : 0;
+            var swTimer = System.Diagnostics.Stopwatch.StartNew();
+            const int pollTimeoutSeconds = 180;
+            System.Text.Json.JsonElement pollRes = default;
+            bool terminal = false;
+            bool succeeded = false;
+            string status = "Queued";
+            string taskError = "";
+            string outputPath = spec.ExpectedOutputPath;
+
+            // Poll out-of-process so SLDWORKS.exe's main STA UI thread remains 100% unblocked
+            // while SWAutoDrawingsAddIn runs its BackgroundWorker and WPF dispatcher.
+            while (swTimer.Elapsed.TotalSeconds < pollTimeoutSeconds)
+            {
+                Thread.Sleep(500);
+                pollRes = InvokeBridgeJsonRaw("auto_drawing_poll", new
+                {
+                    inputFilePath = modelPath,
+                    expectedOutputPath = spec.ExpectedOutputPath,
+                    baselineCount
+                });
+                if (pollRes.TryGetProperty("status", out var pSt) && pSt.ValueKind == System.Text.Json.JsonValueKind.String)
+                    status = pSt.GetString() ?? status;
+                if (pollRes.TryGetProperty("taskErrorDetails", out var pErr) && pErr.ValueKind == System.Text.Json.JsonValueKind.String)
+                    taskError = pErr.GetString() ?? "";
+                if (pollRes.TryGetProperty("outputPath", out var pOut) && pOut.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrWhiteSpace(pOut.GetString()))
+                    outputPath = pOut.GetString()!;
+                terminal = pollRes.TryGetProperty("terminal", out var pTerm) && pTerm.ValueKind == System.Text.Json.JsonValueKind.True;
+                succeeded = pollRes.TryGetProperty("succeeded", out var pSucc) && pSucc.ValueKind == System.Text.Json.JsonValueKind.True;
+                if (terminal)
+                    break;
+            }
+            swTimer.Stop();
+
+            if (!terminal)
+            {
+                throw new InvalidOperationException(
+                    $"SW 2026 自动出图在 {pollTimeoutSeconds}s 内未到达终态（lastStatus={status}）。建议改用常规 sw_drawing 工作流（view / section / detail / layout / dimensions）。");
+            }
+            if (!succeeded || !File.Exists(outputPath))
+            {
+                string detail = !string.IsNullOrWhiteSpace(taskError)
+                    ? taskError
+                    : (!File.Exists(outputPath) ? "未生成目标工程图文件" : $"任务以状态 {status} 结束");
+                throw new InvalidOperationException(
+                    $"SW 2026 自动出图未完成（status={status}）：{detail}。建议改用常规 sw_drawing 工作流（view / section / detail / layout / dimensions）。");
+            }
+            return new
+            {
+                action = "auto_generate",
+                document = sourceHandle,
+                engine = "sw_auto_drawings_inproc",
+                sourceModel = modelPath,
+                configuration = activeConfig ?? "Default",
+                drawingStandard = spec.NormalizedStandard,
+                template = spec.TemplatePath,
+                status,
+                elapsedMs = swTimer.ElapsedMilliseconds,
+                outputPath,
+                outputFileExists = File.Exists(outputPath),
+                taskErrorDetails = taskError,
+                enqueue = enqueueRes,
+                poll = pollRes
+            };
+        }
+
         var doc = Document(document);
         var drawing = Required<IDrawingDoc>(doc, "活动工程图");
         var sheet = Required<ISheet>(drawing.GetCurrentSheet(), "图纸");
@@ -102,7 +210,7 @@ public sealed partial class SwWorker
                 MarkDimensions(doc, drawing, width, height);
                 break;
             case "read": break;
-            default: throw new ArgumentException("支持 read/view/section/detail/move/layout/dimensions/mark。");
+            default: throw new ArgumentException("支持 read/view/section/detail/move/layout/dimensions/mark/auto_probe/auto_generate。");
         }
         var views = SheetViews(drawing).Select(v => new
         {
@@ -125,7 +233,19 @@ public sealed partial class SwWorker
         var obj = App.GetAddInObject("Inspection.ExtSwAddin") ?? App.GetAddInObject("{D984E7C5-3AD6-4335-9942-FED5F5976560}")
             ?? throw new InvalidOperationException("未取得 Inspection 插件。请检查加载状态。");
         var it = catalog.Interface("IInspectionAddinMgr");
-        object? Call(string method, params object?[] args) => it.GetMethod(method)!.Invoke(obj, args);
+        object? Call(string method, params object?[] args)
+        {
+            var mi = it.GetMethod(method)
+                ?? throw new InvalidOperationException($"IInspectionAddinMgr 缺少方法 {method}，请检查本机 SOLIDWORKS Inspection 接口库版本。");
+            try
+            {
+                return mi.Invoke(obj, args);
+            }
+            catch (TargetInvocationException ex) when (ex.InnerException != null)
+            {
+                throw new InvalidOperationException($"调用 Inspection 接口 IInspectionAddinMgr.{method} 失败：{ex.InnerException.Message}", ex.InnerException);
+            }
+        }
         if (action != "read") Need(!doc.IsOpenedReadOnly() && drawing.GetEditSheet() && !drawing.GetEditBlock(), "需要可写图纸，请先退出图纸格式和块编辑。");
         object? Project() => Call("GetInspectionProjectData") == null ? null : Call("GetInspectionProject");
         var project = Project();

@@ -26,9 +26,9 @@ public sealed partial class SwWorker
             filletData.OverflowType = (int)swFilletOverFlowType_e.swFilletOverFlowType_Default;
             filletData.PropagateToTangentFaces = true;
             var f = Required<IFeature>(d.FeatureManager.CreateFeature(filletData), "圆角");
-            if (!string.IsNullOrWhiteSpace(name)) f.Name = name;
+            string? renameWarning = TryRenameFeature(f, name);
             d.ClearSelection2(true);
-            return new { feature = Pack(f, document), name = f.Name, validation = Validate(document) };
+            return new { feature = Pack(f, document), name = f.Name, renameWarning, validation = Validate(document) };
         }
         catch (Exception ex)
         {
@@ -51,9 +51,9 @@ public sealed partial class SwWorker
         {
             Select(document, edges, 0, false);
             var f = Required<IFeature>(d.FeatureManager.InsertFeatureChamfer(0, 1, width, angleDeg * Math.PI / 180, 0, 0, 0, 0), "倒角");
-            if (!string.IsNullOrWhiteSpace(name)) f.Name = name;
+            string? renameWarning = TryRenameFeature(f, name);
             d.ClearSelection2(true);
-            return new { feature = Pack(f, document), name = f.Name, validation = Validate(document) };
+            return new { feature = Pack(f, document), name = f.Name, renameWarning, validation = Validate(document) };
         }
         catch (Exception ex)
         {
@@ -75,9 +75,9 @@ public sealed partial class SwWorker
         {
             Select(document, [sketch], 0, false); Select(document, [axis], 4, true);
             var f = Required<IFeature>(d.FeatureManager.FeatureRevolve2(true, true, false, cut, false, false, 0, 0, angleDeg * Math.PI / 180, 0, false, false, 0, 0, 0, 0, 0, true, true, true), "旋转");
-            if (!string.IsNullOrWhiteSpace(name)) f.Name = name;
+            string? renameWarning = TryRenameFeature(f, name);
             d.ClearSelection2(true);
-            return new { feature = Pack(f, document), name = f.Name, validation = Validate(document) };
+            return new { feature = Pack(f, document), name = f.Name, renameWarning, validation = Validate(document) };
         }
         catch (Exception ex)
         {
@@ -111,8 +111,22 @@ public sealed partial class SwWorker
         Need(!File.Exists(path), "视图文件已存在；请指定新路径。");
         Need(Directory.Exists(Path.GetDirectoryName(path)), "输出目录不存在。");
         Need(view is >= 1 and <= 7 && width is >= 256 and <= 2048 && height is >= 256 and <= 2048, "view=1..7，宽高=256..2048。");
-        d.ClearSelection2(true); d.ShowNamedView2("", view); d.ViewZoomtofit2(); d.GraphicsRedraw2();
-        Need(d.SaveBMP(path, width, height) && File.Exists(path), "视图输出失败，请确认 SW 图形窗口可用。");
+        bool isDrawing = d.GetType() == (int)swDocumentTypes_e.swDocDRAWING;
+        if (!isDrawing)
+        {
+            d.ClearSelection2(true);
+            d.ShowNamedView2("", view);
+        }
+        d.ViewZoomtofit2();
+        d.GraphicsRedraw2();
+        bool saved = d.SaveBMP(path, width, height);
+        var fileInfo = File.Exists(path) ? new FileInfo(path) : null;
+        if (!saved || fileInfo == null || fileInfo.Length <= 0)
+        {
+            if (fileInfo is { Exists: true, Length: 0 })
+                try { File.Delete(path); } catch { }
+            throw new InvalidOperationException("视图输出失败或导出 BMP 文件为空，请确认 SW 图形窗口可用。");
+        }
         using var bitmap = new Bitmap(path); using var stream = new MemoryStream(); bitmap.Save(stream, ImageFormat.Png);
         return (new { path, width = bitmap.Width, height = bitmap.Height, view }, stream.ToArray());
     }

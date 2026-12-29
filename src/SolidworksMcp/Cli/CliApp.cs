@@ -153,61 +153,13 @@ internal static class CliApp
         }
     }
 
-    static int HandleHelpCommand(string[] rest)
-    {
-        if (rest.Length == 0)
-        {
-            CliHelp.PrintTopLevel();
-            return CliExitCodes.Ok;
-        }
-        if (rest.Length == 1)
-        {
-            if (rest[0].Equals("doctor", StringComparison.OrdinalIgnoreCase))
-            {
-                CliHelp.PrintDoctorHelp();
-                return CliExitCodes.Ok;
-            }
-            if (rest[0].Equals("skill", StringComparison.OrdinalIgnoreCase))
-            {
-                CliHelp.PrintSkillHelp();
-                return CliExitCodes.Ok;
-            }
-            if (rest[0].Equals("mcp", StringComparison.OrdinalIgnoreCase))
-            {
-                CliHelp.PrintMcpHelp();
-                return CliExitCodes.Ok;
-            }
-            if (ToolRegistry.GetGroup(rest[0]) != null)
-            {
-                CliHelp.PrintGroupHelp(rest[0]);
-                return CliExitCodes.Ok;
-            }
-            var legacy = ToolRegistry.ResolveLegacy(rest[0]);
-            if (legacy != null)
-            {
-                CliHelp.PrintActionHelp(legacy);
-                return CliExitCodes.Ok;
-            }
-            CliJson.WriteErrorJson($"未知命令或分组 \"{rest[0]}\"。", CliExitCodes.ArgumentError, "unknown_command", "运行 sw --help 查看帮助。");
-            return CliExitCodes.ArgumentError;
-        }
-        var tool = ToolRegistry.Resolve(rest[0], rest[1]);
-        if (tool == null)
-        {
-            CliJson.WriteErrorJson($"未找到命令 \"{rest[0]} {rest[1]}\"。", CliExitCodes.ArgumentError, "unknown_command", $"运行 sw {rest[0]} --help 查看可用子命令。");
-            return CliExitCodes.ArgumentError;
-        }
-        CliHelp.PrintActionHelp(tool);
-        return CliExitCodes.Ok;
-    }
+    static int HandleHelpCommand(string[] rest) => CliHelp.HandleHelpCommand(rest);
 
     static int HandleSchemaCommand(string[] rest)
     {
         if (rest.Length == 0 || rest[0] is "--help" or "-h")
         {
-            Console.Out.WriteLine("用法: sw schema <group> <action> [--pretty]");
-            Console.Out.WriteLine("      sw schema <legacy_sw_name> [--pretty]");
-            Console.Out.WriteLine("示例: sw schema feature extrude");
+            CliHelp.PrintSchemaHelp();
             return CliExitCodes.Ok;
         }
 
@@ -246,8 +198,7 @@ internal static class CliApp
     {
         if (rest.Length == 0 || rest[0] is "--help" or "-h")
         {
-            Console.Out.WriteLine("用法: sw search <keyword...> [--pretty]");
-            Console.Out.WriteLine("示例: sw search fillet  |  sw search simulation  |  sw search 倒扣");
+            CliHelp.PrintSearchHelp();
             return CliExitCodes.Ok;
         }
 
@@ -552,8 +503,7 @@ internal static class CliApp
     {
         if (rest.Length == 0 || rest[0] is "--help" or "-h")
         {
-            Console.Out.WriteLine("用法: sw call <legacy_sw_name> [flags | --json '{...}' | --json-file <path> | --stdin]");
-            Console.Out.WriteLine("示例: sw call sw_document_new --kind part");
+            CliHelp.PrintCallHelp();
             return CliExitCodes.Ok;
         }
 

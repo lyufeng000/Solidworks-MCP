@@ -27,19 +27,20 @@ public sealed partial class SwWorker
 
     static bool GNear(GPoint a, GPoint b) => (a-b).Length <= GuidedGeometryTolerance;
     static bool GParallel(GPoint a, GPoint b) => Math.Abs(Math.Abs(a.Dot(b))-1) < 1e-10;
-    GPoint GTransform(double[] p, IMathTransform transform)
+    static GPoint GTransform(double[] p, in AffineTransform3D transform)
     {
-        var math = (IMathUtility)App.GetMathUtility();
-        var a = (double[])((IMathPoint)((IMathPoint)math.CreatePoint(p)).MultiplyTransform(transform)).ArrayData;
-        return new(a[0],a[1],a[2]);
+        var a = transform.TransformPoint(p[0], p[1], p[2]);
+        return new(a[0], a[1], a[2]);
     }
+    static AffineTransform3D ReadAffineTransform(IMathTransform transform) =>
+        AffineTransform3D.FromSwArrayData((double[])transform.ArrayData);
     GSketch GRead(IFeature feature)
     {
         var sk = Required<ISketch>(feature.GetSpecificFeature2(), "解析输入草图");
         Need(sk.GetConstrainedStatus()==3, $"解析输入 {feature.Name} 必须完全约束。");
-        var transform = (IMathTransform)sk.ModelToSketchTransform.Inverse();
-        GPoint At(ISketchPoint p) => GTransform([p.X,p.Y,p.Z],transform);
-        var o = GTransform([0,0,0],transform); var n = (GTransform([0,0,1],transform)-o).Normalized;
+        var transform = ReadAffineTransform((IMathTransform)sk.ModelToSketchTransform.Inverse());
+        GPoint At(ISketchPoint p) => GTransform([p.X,p.Y,p.Z], in transform);
+        var o = GTransform([0,0,0], in transform); var n = (GTransform([0,0,1], in transform)-o).Normalized;
         int referenceType = 0; var support = sk.GetReferenceEntity(ref referenceType);
         Need(support is IFeature or IEntity, "解析模式仅接受有平面/平面面支撑的二维草图。");
         var curves = new List<GCurve>();
@@ -166,11 +167,11 @@ public sealed partial class SwWorker
             {
                 var segs=Items(sk.GetSketchSegments());axis=segs.OfType<ISketchLine>().Single();var arc=segs.OfType<ISketchArc>().Single();
                 var ends=new[]{(ISketchPoint)axis.GetStartPoint2(),(ISketchPoint)axis.GetEndPoint2(),(ISketchPoint)arc.GetStartPoint2(),(ISketchPoint)arc.GetEndPoint2()};
-                var toModel=(IMathTransform)sk.ModelToSketchTransform.Inverse();
+                var toModel = ReadAffineTransform((IMathTransform)sk.ModelToSketchTransform.Inverse());
                 foreach(var bridge in plan.Boundary.Skip(2))
                 {
-                    var a=ends.Single(p=>GNear(GTransform([p.X,p.Y,p.Z],toModel),bridge.A));
-                    var b=ends.Single(p=>GNear(GTransform([p.X,p.Y,p.Z],toModel),bridge.B));
+                    var a=ends.Single(p=>GNear(GTransform([p.X,p.Y,p.Z], in toModel),bridge.A));
+                    var b=ends.Single(p=>GNear(GTransform([p.X,p.Y,p.Z], in toModel),bridge.B));
                     sm.AddToDB=true;var line=(ISketchLine)sm.CreateLine(a.X,a.Y,a.Z,b.X,b.Y,b.Z);sm.AddToDB=add;
                     foreach(var pair in new[]{((ISketchPoint)line.GetStartPoint2(),a),((ISketchPoint)line.GetEndPoint2(),b)})
                     { Select(document,[Ref(pair.Item1,document),Ref(pair.Item2,document)],0,false);d.SketchAddConstraints("sgCOINCIDENT"); }

@@ -160,6 +160,7 @@ $requiredEntries = @(
     'server/SolidworksMcp.dll',
     'server/SolidworksMcp.InspectionBridge.dll',
     'server/SolidworksMcp.NativeBridge.dll',
+    'server/SolidworksMcp.BridgeAddin.dll',
     'bin/sw.exe',
     'skills/solidworks/SKILL.md',
     'skills/solidworks/scripts/setup.ps1'

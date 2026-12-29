@@ -331,7 +331,8 @@ public sealed partial class SwWorker
             Need(edited is IAssemblyDoc routed && routed.IsRouteAssembly() &&
                 (start ? routes.All(r => !Same(edited, r.Sub)) : Same(edited, choice!.Sub)), "实际编辑的步路装配体不匹配。");
             if (start && model.Extension.GetActivePropertyManagerPage() is "RouteExtendDlg" or "uiRouteExtendDlg_c")
-                Need(Same(model, App.ActiveDoc) && Same(edited, assembly.GetEditTarget()) && App.RunCommand(-2, ""),
+                Need(Same(model, App.ActiveDoc) && Same(edited, assembly.GetEditTarget()) &&
+                    RunKnownCommand(model, SwKnownCommand.PmOK, allowActiveCommand: true, requireEnabled: false),
                     "无法结束新线束的交互式延伸。");
             model.ClearSelection2(true);
             if (action == "add" || (start && connections.Length == 2))

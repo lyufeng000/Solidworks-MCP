@@ -10,7 +10,7 @@ namespace SolidworksMcp;
 public sealed partial class SwWorker
 {
     const string TaClsid = "{EDC6832A-71BF-41F3-B1C9-38742EC78988}";
-    const int TaCommand = 2801; // swCommands_SwiftAddTaStudy
+    const SwKnownCommand TaKnownCommand = SwKnownCommand.SwiftAddTaStudy;
 
     sealed record TolDimXpertFeatureSummary(string Name, int Type, int FaceCount);
 
@@ -67,7 +67,7 @@ public sealed partial class SwWorker
         }
         var components = Items(((IAssemblyDoc)model).GetComponents(true)).Cast<IComponent2>()
             .ToDictionary(c => c.Name2, StringComparer.Ordinal);
-        var pane = new TaPane(App, model);
+        var pane = new TaPane(App, catalog, model);
         if (action == "read")
         {
             Need(HasDimXpertInterop(),
@@ -132,7 +132,7 @@ public sealed partial class SwWorker
         try
         {
             model.ClearSelection2(true);
-            Need(App.IsCommandEnabled(TaCommand) && App.RunCommand(TaCommand, ""), "无法启动 TolAnalyst。");
+            Need(RunKnownCommand(model, TaKnownCommand, allowActiveCommand: false, requireEnabled: true), "无法启动 TolAnalyst。");
             editing = true;
             pane.Measure(fromFeature!, start.Face, toFeature!, end.Face, first, last, axisButton);
             pane.Sequence(order.Select(n => components[n]).ToArray());
@@ -153,12 +153,13 @@ public sealed partial class SwWorker
         }
     }
 
-    sealed class TaPane(ISldWorks app, IModelDoc2 model)
+    sealed class TaPane(ISldWorks app, ApiCatalog apiCatalog, IModelDoc2 model)
     {
         readonly int pid = app.GetProcessID();
         readonly nint frame = (nint)app.IFrameObject().GetHWndx64();
         readonly string config = model.ConfigurationManager.ActiveConfiguration.Name;
         readonly ISelectionMgr selection = (ISelectionMgr)model.SelectionManager;
+        readonly int taCommandId = TryResolveKnownCommandId(apiCatalog, TaKnownCommand, out int resolvedTaCmd) ? resolvedTaCmd : 2801;
 
         internal string[] Studies()
         {
@@ -195,7 +196,7 @@ public sealed partial class SwWorker
             Active();
             app.GetRunningCommandInfo(out int cmd, out _, out bool active);
             var page = Page();
-            Need(active && cmd == TaCommand && page == $"dtlTA{stage}Dve", $"预期 {stage}，当前 {cmd} / {page}。");
+            Need(active && cmd == taCommandId && page == $"dtlTA{stage}Dve", $"预期 {stage}，当前 {cmd} / {page}。");
         }
 
         void WaitFor(string stage)
@@ -364,7 +365,8 @@ public sealed partial class SwWorker
         internal void Accept()
         {
             AssertPage("Results");
-            Need(app.RunCommand(-2, ""), "TolAnalyst 未确认研究。");
+            Need(RunKnownCommand(app, apiCatalog, model, SwKnownCommand.PmOK, allowActiveCommand: true, requireEnabled: false),
+                "TolAnalyst 未确认研究。");
             AwaitControl(() => Page() == "" ? frame : 0, "已关闭的 TolAnalyst 页面");
             Active();
         }
@@ -375,8 +377,8 @@ public sealed partial class SwWorker
             {
                 Active();
                 app.GetRunningCommandInfo(out var cmd, out _, out bool active);
-                if (cmd == TaCommand && active && Page().StartsWith("dtlTA", StringComparison.Ordinal))
-                    app.RunCommand(-1, "");
+                if (cmd == taCommandId && active && Page().StartsWith("dtlTA", StringComparison.Ordinal))
+                    RunKnownCommand(app, apiCatalog, model, SwKnownCommand.PmCancel, allowActiveCommand: true, requireEnabled: false);
             }
             catch (Exception ex) { Console.Error.WriteLine("TolAnalyst 取消未核实。" + ex.Message); }
         }

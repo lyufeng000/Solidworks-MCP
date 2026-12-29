@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using SolidWorks.Interop.sldworks;
 using SolidWorks.Interop.swconst;
 using static SolidworksMcp.InspGeo;
@@ -6,6 +8,40 @@ namespace SolidworksMcp;
 
 public sealed partial class SwWorker
 {
+    sealed class ComIdentityComparer<T> : IEqualityComparer<T> where T : class
+    {
+        public static readonly ComIdentityComparer<T> Instance = new();
+
+        public bool Equals(T? x, T? y) => Same(x, y);
+
+        public int GetHashCode(T obj)
+        {
+            if (!Marshal.IsComObject(obj))
+                return RuntimeHelpers.GetHashCode(obj);
+            var ptr = Marshal.GetIUnknownForObject(obj);
+            try { return ptr.GetHashCode(); }
+            finally { Marshal.Release(ptr); }
+        }
+    }
+
+    static double[] IdentityTransformData() =>
+        [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+
+    static double[] ReadComponentTotalTransform(IComponent2 component, string role)
+    {
+        var transform = component.GetTotalTransform(false) ?? component.Transform2;
+        if (transform == null)
+        {
+            if (component.IsSuppressed() || component.GetModelDoc2() == null)
+                throw new InvalidOperationException($"{role}处于抑制或未解析状态，无法读取装配变换矩阵。");
+            return IdentityTransformData();
+        }
+        var data = transform.ArrayData as double[]
+            ?? throw new InvalidOperationException($"{role}装配变换矩阵数据无效。");
+        Need(data.Length >= 13, $"{role}装配变换矩阵长度无效。");
+        return data;
+    }
+
     sealed record FastenerSeat(IFace2 Barrel, IFace2 Plane, double[] Center, double[] Normal, double Radius);
     static double[] Difference(double[] a, double[] b) => a.Zip(b, (x,y) => x-y).ToArray();
 
@@ -36,7 +72,7 @@ public sealed partial class SwWorker
     static FastenerSeat[] MountingHoles(IComponent2 host, bool shaft = false)
     {
         var result = new List<FastenerSeat>();
-        var xf = (double[])host.GetTotalTransform(false).ArrayData;
+        var xf = ReadComponentTotalTransform(host, "宿主组件");
         Need(Math.Abs(xf[12]-1) < 1e-8, "不支持缩放零件。");
         foreach (var body in Items(host.GetBodies2(0)).OfType<IBody2>())
         foreach (var hole in Items(body.GetFaces()).OfType<IFace2>())
@@ -46,7 +82,7 @@ public sealed partial class SwWorker
             var axis = (double[])surface.CylinderParams;
             var seats = Items(hole.GetEdges()).OfType<IEdge>().Where(e => e.GetCurve() is ICurve cr && cr.IsCircle())
                 .SelectMany(e => Items(e.GetTwoAdjacentFaces2()).OfType<IFace2>())
-                .Where(f => ((ISurface)f.GetSurface()).IsPlane()).Distinct();
+                .Where(f => ((ISurface)f.GetSurface()).IsPlane()).Distinct(ComIdentityComparer<IFace2>.Instance);
             foreach (var seat in seats)
             {
                 var normal = (double[])seat.Normal;
@@ -162,7 +198,7 @@ public sealed partial class SwWorker
         var concentric = MateFaces(target.Barrel, source.Barrel, 1, 2, true);
         var coincident = MateFaces(target.Plane, source.Plane, 0, flush ? 0 : 1, false);
         Need(model.EditRebuild3(), "标准件装配后重建失败。");
-        var actual = (double[])added.GetTotalTransform(false).ArrayData;
+        var actual = ReadComponentTotalTransform(added, "已插入标准件");
         var center = Rotated(source.Center, actual).Zip(actual[9..12], (a,b) => a+b).ToArray();
         Need(VecDist(center, target.Center) < 1e-6 && VecDot(Rotated(source.Normal,actual), facing) > .999999,
             "配合后标准件中心或朝向超出误差。");

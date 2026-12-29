@@ -58,21 +58,8 @@ public sealed partial class SwWorker
         if(k!=a.Length-1||IntPair(a[k]).Item1!=1)return null;
         return new(nu,nv,ou-1,ov-1,uk,vk,points,[u0,u1,v0,v1]);
     }
-    static (int Start,double[] N,double[] D) Basis(int n,int p,double[] knots,double t)
-    {
-        int lo=p,hi=n;while(hi-lo>1){int mid=(lo+hi)/2;if(t<knots[mid])hi=mid;else lo=mid;}
-        int start=lo-p;
-        double B(int i,int degree)
-        {
-            if(degree==0)return i==lo?1:0;
-            double a=knots[i+degree]-knots[i],b=knots[i+degree+1]-knots[i+1];
-            return (a>0?(t-knots[i])/a*B(i,degree-1):0)+(b>0?(knots[i+degree+1]-t)/b*B(i+1,degree-1):0);
-        }
-        var values=new double[p+1];var derivative=new double[p+1];
-        for(int j=0;j<=p;j++)
-        {int i=start+j;values[j]=B(i,p);double a=knots[i+p]-knots[i],b=knots[i+p+1]-knots[i+1];derivative[j]=(a>0?p/a*B(i,p-1):0)-(b>0?p/b*B(i+1,p-1):0);}
-        return (start,values,derivative);
-    }
+    static (int Start,double[] N,double[] D) Basis(int n,int p,double[] knots,double t) =>
+        EngineeringMath.BSplineBasis(n, p, knots, t);
     static (GPoint Point,GPoint Normal) PatchEval(PolyPatch p,double u,double v)
     {
         var (su,un,ud)=Basis(p.Nu,p.Pu,p.U,u);var (sv,vn,vd)=Basis(p.Nv,p.Pv,p.V,v);GPoint point=default,du=default,dv=default;
@@ -107,15 +94,66 @@ public sealed partial class SwWorker
         if (!(area > 0 && double.IsFinite(area))) return null;
         return origin.Dot(normal)*area/3;
     }
+
+    static bool TryExtractPolynomialBoundaryData(
+        IBody2 body,
+        out IFace2[] faces,
+        out Dictionary<IFace2, PolyPatch> patches,
+        out Dictionary<IFace2, double> cylinders)
+    {
+        faces = Items(body.GetFaces()).Cast<IFace2>().ToArray();
+        patches = new Dictionary<IFace2, PolyPatch>();
+        cylinders = new Dictionary<IFace2, double>();
+        if (!faces.Any(f => ((ISurface)f.GetSurface()).Identity() == 4006)) return false;
+        foreach (var face in faces)
+        {
+            var sf = (ISurface)face.GetSurface();
+            if (sf.IsPlane())
+            {
+                if (sf.PlaneParams is not double[] pars || pars.Length < 6) return false;
+                continue;
+            }
+            var cylinder = CompleteCylinderFlux(face);
+            if (cylinder.HasValue) { cylinders.Add(face, cylinder.Value); continue; }
+            var p = RectangularPolynomialPatch(face);
+            if (p == null) return false;
+            patches.Add(face, p);
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Lightweight geometric eligibility check for polynomial-boundary bodies without running
+    /// the 8+16-order 2D Gaussian quadrature. Used by STEP export qualification.
+    /// </summary>
+    static bool HasPolynomialBoundaryGeometry(IBody2 body)
+    {
+        try
+        {
+            if (!TryExtractPolynomialBoundaryData(body, out _, out var patches, out _))
+                return false;
+            foreach (var (face, p) in patches)
+            {
+                var mid = PatchEval(p, (p.Bounds[0] + p.Bounds[1]) / 2, (p.Bounds[2] + p.Bounds[3]) / 2);
+                if (((ISurface)face.GetSurface()).EvaluateAtPoint(mid.Point.X, mid.Point.Y, mid.Point.Z) is not double[] norm || norm.Length < 3)
+                    return false;
+                if (Math.Sign(mid.Normal.Dot(Vec(norm))) == 0)
+                    return false;
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or InvalidCastException or NullReferenceException or IndexOutOfRangeException or ArgumentException or COMException)
+        {
+            return false;
+        }
+    }
+
     static BoundaryIntegral? PolynomialBoundaryVolume(IBody2 body)
     {
         try
         {
-            var faces=Items(body.GetFaces()).Cast<IFace2>().ToArray();
-            if(!faces.Any(f=>((ISurface)f.GetSurface()).Identity()==4006))return null;
-            var patches=new Dictionary<IFace2,PolyPatch>();var cylinders=new Dictionary<IFace2,double>();
-            foreach(var face in faces)
-            {if(((ISurface)face.GetSurface()).IsPlane())continue;var cylinder=CompleteCylinderFlux(face);if(cylinder.HasValue){cylinders.Add(face,cylinder.Value);continue;}var p=RectangularPolynomialPatch(face);if(p==null)return null;patches.Add(face,p);}
+            if (!TryExtractPolynomialBoundaryData(body, out var faces, out var patches, out var cylinders))
+                return null;
             double? Integrate(int order)
             {
                 var nodes=Gauss(order);double sum=0;

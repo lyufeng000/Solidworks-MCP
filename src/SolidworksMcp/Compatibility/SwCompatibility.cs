@@ -29,7 +29,9 @@ internal static class SwCompatibility
         return Guid.TryParse(key?.GetValue("") as string, out var id) ? id.ToString("B") : null;
     }
 
-    internal static string InstallDir { get; } = ResolveInstallation();
+    static readonly Lazy<string> LazyInstallDir = new(ResolveInstallation, LazyThreadSafetyMode.ExecutionAndPublication);
+
+    internal static string InstallDir => LazyInstallDir.Value;
 
     static string ResolveInstallation()
     {

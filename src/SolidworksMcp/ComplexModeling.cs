@@ -38,9 +38,9 @@ public sealed partial class SwWorker
     object FinishedFeature(string document, object? created, string action, string? name, object? parameters = null)
     {
         var f = Required<IFeature>(created, action);
-        if (!string.IsNullOrWhiteSpace(name)) f.Name = name;
+        string? renameWarning = TryRenameFeature(f, name);
         Document(document).ClearSelection2(true);
-        return new { feature = Pack(f, document), name = f.Name, type = f.GetTypeName2(), parameters, validation = Validate(document) };
+        return new { feature = Pack(f, document), name = f.Name, renameWarning, type = f.GetTypeName2(), parameters, validation = Validate(document) };
     }
 
     public object LinearPattern(string document, string[] features, string direction, int count, double spacingMm,
@@ -187,6 +187,7 @@ public sealed partial class SwWorker
                 ? Enumerable.Range(0, profiles.Length - 1).Select(i => new[] { profiles[i], profiles[i + 1] }).ToArray()
                 : new[] { profiles };
             var features = new List<object>(); IFeature? last = null;
+            var renameWarnings = new List<string>();
             for (int i = 0; i < groups.Length; i++)
             {
                 Select(document, groups[i], 1, false);
@@ -205,15 +206,96 @@ public sealed partial class SwWorker
                         "放样已创建，但实际导引影响范围不符；请检查特征树。");
                 }
                 finally { actual.ReleaseSelectionAccess(); }
-                if (!string.IsNullOrWhiteSpace(name)) last.Name = groups.Length > 1 ? $"{name}_{i + 1}" : name;
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    string requestedSegName = groups.Length > 1 ? $"{name}_{i + 1}" : name;
+                    if (TryRenameFeature(last, requestedSegName) is { } warn)
+                        renameWarnings.Add(warn);
+                }
                 features.Add(Pack(last, document)!);
             }
             d.ClearSelection2(true);
-            return new { feature = Pack(last!, document), features, name = last!.Name, type = last.GetTypeName2(),
+            return new { feature = Pack(last!, document), features, name = last!.Name,
+                renameWarning = renameWarnings.Count == 0 ? null : string.Join(" ", renameWarnings),
+                type = last.GetTypeName2(),
                 parameters = new { cut, merge, closed, mode, guideInfluence, profileCount = profiles.Length, guideCount = guides.Length, definitionVerified = true }, validation = Validate(document) };
         }
         catch (Exception ex) { primaryError = ex; throw; }
         finally { RunCleanup(primaryError, () => d.ClearSelection2(true), "放样操作后清除选择失败"); }
+    }
+
+    static double[]? ExtractTargetConservativeBoxM(object entity, double[]? bodyBoxM)
+    {
+        // Add a 0.05 mm safety margin for SOLIDWORKS approximate face boxes to guarantee zero false pruning.
+        const double approxPadM = 5e-5;
+        static double[] ExpandBox(double[] b, double pad) =>
+            [b[0] - pad, b[1] - pad, b[2] - pad, b[3] + pad, b[4] + pad, b[5] + pad];
+
+        if (entity is IFace2 face)
+        {
+            if (face.GetBox() is double[] fb && EngineeringMath.IsValidAabb(fb))
+                return ExpandBox(fb, approxPadM);
+            return bodyBoxM;
+        }
+
+        if (entity is IEdge edge)
+        {
+            try
+            {
+                if (edge.GetCurve() is ICurve curve)
+                {
+                    if (curve.IsLine()
+                        && (edge.GetStartVertex() as IVertex)?.GetPoint() is double[] sp && sp.Length >= 3
+                        && (edge.GetEndVertex() as IVertex)?.GetPoint() is double[] ep && ep.Length >= 3)
+                    {
+                        double[] lineBox =
+                        [
+                            Math.Min(sp[0], ep[0]), Math.Min(sp[1], ep[1]), Math.Min(sp[2], ep[2]),
+                            Math.Max(sp[0], ep[0]), Math.Max(sp[1], ep[1]), Math.Max(sp[2], ep[2])
+                        ];
+                        if (EngineeringMath.IsValidAabb(lineBox))
+                            return ExpandBox(lineBox, 1e-6);
+                    }
+                    else if (curve.IsCircle() && curve.CircleParams is double[] cp && cp.Length >= 7 && double.IsFinite(cp[6]))
+                    {
+                        double r = Math.Abs(cp[6]) + 1e-6;
+                        double[] circleBox = [cp[0] - r, cp[1] - r, cp[2] - r, cp[0] + r, cp[1] + r, cp[2] + r];
+                        if (EngineeringMath.IsValidAabb(circleBox))
+                            return circleBox;
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                var adjFaces = Items(edge.GetTwoAdjacentFaces2()).OfType<IFace2>().ToArray();
+                double[]? intersected = null;
+                foreach (var adj in adjFaces)
+                {
+                    if (adj.GetBox() is not double[] fb || !EngineeringMath.IsValidAabb(fb)) continue;
+                    var padded = ExpandBox(fb, approxPadM);
+                    if (intersected == null)
+                    {
+                        intersected = padded;
+                    }
+                    else
+                    {
+                        double[] inter =
+                        [
+                            Math.Max(intersected[0], padded[0]), Math.Max(intersected[1], padded[1]), Math.Max(intersected[2], padded[2]),
+                            Math.Min(intersected[3], padded[3]), Math.Min(intersected[4], padded[4]), Math.Min(intersected[5], padded[5])
+                        ];
+                        if (EngineeringMath.IsValidAabb(inter))
+                            intersected = inter;
+                    }
+                }
+                if (intersected != null) return intersected;
+            }
+            catch { }
+        }
+
+        return bodyBoxM;
     }
 
     public object CurveCheck(string document, string[] sketches, double toleranceMm, int samplesPerSegment, string target)
@@ -223,13 +305,24 @@ public sealed partial class SwWorker
         Need(double.IsFinite(toleranceMm) && toleranceMm > 0, "toleranceMm 必须为正有限值。");
         Need(samplesPerSegment is >= 3 and <= 257, "samplesPerSegment=3..257。");
         Need(target is "edges" or "faces", "target 必须为 edges 或 faces。");
-        var targets = Items(part.GetBodies2(0, false)).Cast<IBody2>().SelectMany(b => Items(target == "edges" ? b.GetEdges() : b.GetFaces())).ToArray();
-        Need(targets.Length is > 0 and <= 10000, "目标需要包含实体边/面，且数量不超过 10000。");
-        var math = (IMathUtility)App.GetMathUtility(); var rows = new List<object>(); double maximum = 0; int segments = 0;
+
+        var bodies = Items(part.GetBodies2(0, false)).Cast<IBody2>().ToArray();
+        var targetEntries = new List<(object Entity, double[]? BoxM)>();
+        foreach (var body in bodies)
+        {
+            double[]? bodyBoxM = body.GetBodyBox() is double[] bb && EngineeringMath.IsValidAabb(bb)
+                ? [bb[0] - 5e-5, bb[1] - 5e-5, bb[2] - 5e-5, bb[3] + 5e-5, bb[4] + 5e-5, bb[5] + 5e-5]
+                : null;
+            foreach (var ent in Items(target == "edges" ? body.GetEdges() : body.GetFaces()))
+                targetEntries.Add((ent, ExtractTargetConservativeBoxM(ent, bodyBoxM)));
+        }
+        Need(targetEntries.Count is > 0 and <= 10000, "目标需要包含实体边/面，且数量不超过 10000。");
+
+        var rows = new List<object>(); double maximum = 0; int segments = 0;
         foreach (var id in sketches)
         {
             var sk = (ISketch)SketchFeature(document, id).GetSpecificFeature2();
-            var toModel = (IMathTransform)sk.ModelToSketchTransform.Inverse();
+            var toModel = ReadAffineTransform((IMathTransform)sk.ModelToSketchTransform.Inverse());
             int index = 0;
             foreach (ISketchSegment segment in Items(sk.GetSketchSegments()))
             {
@@ -284,22 +377,63 @@ public sealed partial class SwWorker
                 }
                 Need(curve.GetEndParams(out double start, out double end, out _, out _), "无法读取草图曲线参数范围。");
                 Need(Math.Abs(curve.GetLength3(start, end) - segment.GetLength()) <= 1e-10, "裁剪曲线长度不符，拒绝在错误参数范围上报告偏差。");
-                double worst = -1; double[]? worstPoint = null, nearestPoint = null;
+
+                // Pre-sample model points and build segment AABB for coarse filtering + branch-and-bound pruning.
+                var samplePoints = new double[samplesPerSegment][];
                 for (int i = 0; i < samplesPerSegment; i++)
                 {
-                    var xyz = ((double[])curve.Evaluate2(start + (end - start) * i / (samplesPerSegment - 1), 0)).Take(3).ToArray();
-                    var point = (IMathPoint)math.CreatePoint(xyz);
-                    var model = (double[])((IMathPoint)point.MultiplyTransform(toModel)).ArrayData;
-                    double best = double.PositiveInfinity; double[]? nearest = null;
-                    foreach (var entity in targets)
+                    var rawEv = (double[])curve.Evaluate2(start + (end - start) * i / (samplesPerSegment - 1), 0);
+                    samplePoints[i] = toModel.TransformPoint(rawEv[0], rawEv[1], rawEv[2]);
+                }
+
+                double worst = -1; double[]? worstPoint = null, nearestPoint = null;
+                int lastBestIdx = -1;
+
+                void ProbeTarget(int idx, double[] model, ref double bestM, ref double[]? nearestM, ref int bestIdx)
+                {
+                    var (entity, boxM) = targetEntries[idx];
+                    if (boxM != null && double.IsFinite(bestM) && EngineeringMath.PointToAabbDistance(model, boxM) >= bestM)
+                        return;
+                    var q = (entity is IEdge edge
+                        ? edge.GetClosestPointOn(model[0], model[1], model[2])
+                        : ((IFace2)entity).GetClosestPointOn(model[0], model[1], model[2])) as double[];
+                    if (q is not { Length: >= 3 }) return;
+                    double dx = model[0] - q[0], dy = model[1] - q[1], dz = model[2] - q[2];
+                    double distM = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+                    if (distM < bestM)
                     {
-                        var q = (entity is IEdge edge ? edge.GetClosestPointOn(model[0], model[1], model[2]) : ((IFace2)entity).GetClosestPointOn(model[0], model[1], model[2])) as double[];
-                        if (q is not { Length: >= 3 }) continue;
-                        double distance = Math.Sqrt(Enumerable.Range(0, 3).Sum(j => (model[j] - q[j]) * (model[j] - q[j]))) * 1000;
-                        if (distance < best) { best = distance; nearest = q.Take(3).Select(x => x * 1000).ToArray(); }
+                        bestM = distM;
+                        nearestM = [q[0], q[1], q[2]];
+                        bestIdx = idx;
                     }
-                    Need(double.IsFinite(best), "无法确定曲线到实体边的距离。");
-                    if (best > worst) { worst = best; worstPoint = model.Select(x => x * 1000).ToArray(); nearestPoint = nearest; }
+                }
+
+                for (int i = 0; i < samplesPerSegment; i++)
+                {
+                    var model = samplePoints[i];
+                    double bestM = double.PositiveInfinity;
+                    double[]? nearestM = null;
+                    int bestIdx = -1;
+
+                    // Probe the previous sample's winning target first to tighten the branch-and-bound upper bound immediately.
+                    if (lastBestIdx >= 0)
+                        ProbeTarget(lastBestIdx, model, ref bestM, ref nearestM, ref bestIdx);
+
+                    for (int tIdx = 0; tIdx < targetEntries.Count; tIdx++)
+                    {
+                        if (tIdx == lastBestIdx) continue;
+                        ProbeTarget(tIdx, model, ref bestM, ref nearestM, ref bestIdx);
+                    }
+
+                    Need(double.IsFinite(bestM), "无法确定曲线到实体边的距离。");
+                    lastBestIdx = bestIdx;
+                    double bestMm = bestM * 1000.0;
+                    if (bestMm > worst)
+                    {
+                        worst = bestMm;
+                        worstPoint = [model[0] * 1000.0, model[1] * 1000.0, model[2] * 1000.0];
+                        nearestPoint = nearestM != null ? [nearestM[0] * 1000.0, nearestM[1] * 1000.0, nearestM[2] * 1000.0] : null;
+                    }
                 }
                 maximum = Math.Max(maximum, worst);
                 rows.Add(new { sketch = id, segment = index, samples = samplesPerSegment, maximumDistanceMm = worst, worstPointMm = worstPoint, nearestBoundaryPointMm = nearestPoint });

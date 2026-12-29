@@ -7,15 +7,37 @@ namespace SolidworksMcp;
 
 public sealed partial class SwWorker
 {
-    static object? Dispatch(object target, string member, params object[] values) =>
-        target.GetType().InvokeMember(member, BindingFlags.InvokeMethod | BindingFlags.GetProperty, null,
-            target, values, CultureInfo.InvariantCulture);
+    static object? Dispatch(object? target, string member, params object[] values)
+    {
+        if (target == null)
+            throw new InvalidOperationException($"调用成员 {member} 失败：目标 COM 对象为空。");
+        try
+        {
+            return target.GetType().InvokeMember(member, BindingFlags.InvokeMethod | BindingFlags.GetProperty, null,
+                target, values, CultureInfo.InvariantCulture);
+        }
+        catch (MissingMemberException ex)
+        {
+            throw new InvalidOperationException($"目标对象 {target.GetType().Name} 缺少成员 {member}。", ex);
+        }
+    }
 
-    static object ReadMember(object target, string member, params object[] values) =>
+    static object ReadMember(object? target, string member, params object[] values) =>
         Dispatch(target, member, values) ?? throw new InvalidOperationException($"{member} 未返回对象。");
 
-    static void Assign(object target, string name, object value) =>
-        target.GetType().InvokeMember(name, BindingFlags.SetProperty, null, target, [value], CultureInfo.InvariantCulture);
+    static void Assign(object? target, string name, object value)
+    {
+        if (target == null)
+            throw new InvalidOperationException($"写入属性 {name} 失败：目标 COM 对象为空。");
+        try
+        {
+            target.GetType().InvokeMember(name, BindingFlags.SetProperty, null, target, [value], CultureInfo.InvariantCulture);
+        }
+        catch (MissingMemberException ex)
+        {
+            throw new InvalidOperationException($"目标对象 {target.GetType().Name} 缺少可写属性 {name}。", ex);
+        }
+    }
 
     internal object Cam(string action, string? document, bool confirm, CamOptions args)
     {

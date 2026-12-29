@@ -48,7 +48,7 @@ internal static class ToolRegistry
     public static readonly GroupInfo[] Groups =
     [
         new("daemon", "守护进程", "管理热驻留命名管道守护进程（status / start / stop / restart / serve）"),
-        new("doc", "会话与文档", "会话、插件、文档、工程图视图和标注、事件与覆盖统计"),
+        new("doc", "会话与文档", "会话、插件、常驻桥接/撤销/追踪、文档、工程图视图和标注、事件与覆盖统计"),
         new("sketch", "草图", "二维草图与三维点线、样条曲线、几何关系、驱动尺寸与完全定义"),
         new("feature", "三维特征", "特征树、基准面、实体建模、ScanTo3D 网格重建与 FeatureWorks 特征识别"),
         new("asm", "装配体", "组件、定位、配合、干涉检查、Toolbox 标准件与 Routing 管路和线束"),
@@ -59,12 +59,16 @@ internal static class ToolRegistry
         new("batch", "声明式批处理", "单次管道往返连续执行多步建模/核验流程，支持 $stepId.path 返回值插值")
     ];
 
-#if !OFFLINE_TESTS
-    static readonly Dictionary<string, (string Group, string Action, string Summary)> LegacyMap = new(StringComparer.OrdinalIgnoreCase)
+    public static GroupInfo? GetGroup(string group) =>
+        Groups.FirstOrDefault(g => g.Name.Equals(group, StringComparison.OrdinalIgnoreCase));
+
+    internal static readonly Dictionary<string, (string Group, string Action, string Summary)> LegacyMap = new(StringComparer.OrdinalIgnoreCase)
     {
         ["sw_drawing"] = ("doc", "drawing", "工程图视图、剖视、局部放大、自动排版与尺寸"),
         ["sw_drawing_annotation"] = ("doc", "drawing-annotation", "明细表、技术要求与模型尺寸公差"),
-        ["sw_events"] = ("doc", "events", "订阅或读取文档与应用事件"),
+        ["sw_events"] = ("doc", "events", "订阅或读取应用、文档及活动视图事件"),
+        ["sw_docmgr"] = ("doc", "headless", "SwDocumentMgr 无头文档属性、配置、引用、BOM 与缩略图读写（不启动 SW）"),
+        ["sw_bridge"] = ("doc", "bridge", "常驻进程内桥接器状态、B-Rep/装配位姿批读、事务撤销与跨重建拓扑追踪"),
         ["sw_coverage"] = ("doc", "coverage", "查询当前服务的工具调用成功与失败统计"),
         ["sw_inspection_project"] = ("inspect", "inspection", "创建 Inspection 项目、提取特征并生成气泡"),
         ["sw_cam"] = ("sim", "cam", "查 CAM 技术数据库、换刀、设置毛坯和工序、仿真过切与未切、离线后处理"),
@@ -168,6 +172,7 @@ internal static class ToolRegistry
         ["sw_sustainability"] = ("sim", "sustainability", "Sustainability 生命周期碳足迹与环保 LCA 评估")
     };
 
+#if !OFFLINE_TESTS
     static readonly Lazy<RegistryCache> Cache = new(BuildCache, LazyThreadSafetyMode.ExecutionAndPublication);
 
     sealed class RegistryCache
@@ -179,9 +184,6 @@ internal static class ToolRegistry
     }
 
     public static IReadOnlyList<ToolDescriptor> AllTools => Cache.Value.All;
-
-    public static GroupInfo? GetGroup(string group) =>
-        Groups.FirstOrDefault(g => g.Name.Equals(group, StringComparison.OrdinalIgnoreCase));
 
     public static ToolDescriptor[] GetToolsInGroup(string group) =>
         Cache.Value.ByGroup.TryGetValue(group, out var list) ? list : [];
@@ -250,6 +252,27 @@ internal static class ToolRegistry
     }
 #else
     static readonly Dictionary<string, ToolDescriptor> OfflineCommands = new(StringComparer.OrdinalIgnoreCase);
+
+    public static IReadOnlyList<ToolDescriptor> AllTools =>
+        OfflineCommands.Values.Distinct().ToArray();
+
+    public static ToolDescriptor[] GetToolsInGroup(string group) =>
+        AllTools.Where(t => t.Group.Equals(group, StringComparison.OrdinalIgnoreCase)).ToArray();
+
+    public static ToolDescriptor? Resolve(string group, string action) =>
+        OfflineCommands.TryGetValue($"{group} {action}", out var tool) ? tool : null;
+
+    public static ToolDescriptor? ResolveLegacy(string legacyName) =>
+        OfflineCommands.TryGetValue(legacyName, out var tool) ? tool : null;
+
+    public static IReadOnlyList<ToolDescriptor> Search(string keyword)
+    {
+        if (string.IsNullOrWhiteSpace(keyword)) return AllTools;
+        return AllTools.Where(t =>
+            t.FullCommand.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+            || t.LegacyName.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+            || t.ShortSummary.Contains(keyword, StringComparison.OrdinalIgnoreCase)).ToArray();
+    }
 
     public static void RegisterOfflineTools(IEnumerable<ToolDescriptor> tools)
     {

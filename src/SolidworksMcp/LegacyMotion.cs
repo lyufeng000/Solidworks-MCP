@@ -47,18 +47,20 @@ public sealed partial class SwWorker
 
         string title = doc.GetTitle(), path = doc.GetPathName() ?? "";
         object? snapshot = null;
-        RunCompanion(inspection: false, 16384, writer => {
-            writer.Write("motion");
-            writer.Write(title);
-            writer.Write(path);
-        }, reader => {
-            Need(reader.ReadInt32() == pid, "旧版 Motion 进程与当前会话不一致。");
-            int productId = reader.ReadInt32();
-            bool active = reader.ReadBoolean(), blockUpdates = reader.ReadBoolean(), available = reader.ReadBoolean();
-            int elements = reader.ReadInt32(), plots = reader.ReadInt32();
-            bool simulated = reader.ReadBoolean();
-            int frames = reader.ReadInt32();
-            double time = reader.ReadDouble(), currentFrame = reader.ReadDouble();
+        if (HasUnifiedBridgeDll())
+        {
+            var data = InvokeBridgeJson("legacy_motion", new { title, path });
+            Need(data.GetProperty("processId").GetInt32() == pid, "旧版 Motion 进程与当前会话不一致。");
+            int productId = data.GetProperty("productId").GetInt32();
+            bool active = data.GetProperty("active").GetBoolean();
+            bool blockUpdates = data.GetProperty("blockUpdates").GetBoolean();
+            bool available = data.GetProperty("available").GetBoolean();
+            int elements = data.GetProperty("elementCount").GetInt32();
+            int plots = data.GetProperty("plotCount").GetInt32();
+            bool simulated = data.GetProperty("simulated").GetBoolean();
+            int frames = data.GetProperty("frames").GetInt32();
+            double time = data.GetProperty("time").GetDouble();
+            double currentFrame = data.GetProperty("currentFrame").GetDouble();
             Need(double.IsFinite(time) && double.IsFinite(currentFrame), "旧版 Motion 返回了无效时间或帧。");
             snapshot = new {
                 productId, assembly = new { title, path, matched = true },
@@ -70,7 +72,34 @@ public sealed partial class SwWorker
                 },
                 simulation = frames < 0 ? null : new { frames, time, currentFrame }
             };
-        });
+        }
+        else
+        {
+            RunCompanion(inspection: false, 16384, writer => {
+                writer.Write("motion");
+                writer.Write(title);
+                writer.Write(path);
+            }, reader => {
+                Need(reader.ReadInt32() == pid, "旧版 Motion 进程与当前会话不一致。");
+                int productId = reader.ReadInt32();
+                bool active = reader.ReadBoolean(), blockUpdates = reader.ReadBoolean(), available = reader.ReadBoolean();
+                int elements = reader.ReadInt32(), plots = reader.ReadInt32();
+                bool simulated = reader.ReadBoolean();
+                int frames = reader.ReadInt32();
+                double time = reader.ReadDouble(), currentFrame = reader.ReadDouble();
+                Need(double.IsFinite(time) && double.IsFinite(currentFrame), "旧版 Motion 返回了无效时间或帧。");
+                snapshot = new {
+                    productId, assembly = new { title, path, matched = true },
+                    mechanism = new {
+                        active, blockUpdates, available,
+                        elementCount = elements < 0 ? (int?)null : elements,
+                        plotCount = plots < 0 ? (int?)null : plots,
+                        simulated = available ? (bool?)simulated : null
+                    },
+                    simulation = frames < 0 ? null : new { frames, time, currentFrame }
+                };
+            });
+        }
         return new { action = op, document, processId = pid, registeredBefore, registered,
             source = "cmotionswapi.IDDMAddin", snapshot, revisionWarning = RevisionBaselineWarning() };
     }

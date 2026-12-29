@@ -32,25 +32,22 @@ internal static class CliSkillManager
         new("cursor", "Cursor", Path.Combine(".cursor", "skills"), Path.Combine(".cursor", "skills", SkillFolderName)),
     ];
 
-#if !OFFLINE_TESTS
-    public static int HandleCommand(string[] rest)
+    internal sealed record SkillCommandOptions(
+        string SubCommand,
+        string TargetSpec,
+        string? SourceOverride,
+        bool Pretty,
+        bool Adopt,
+        bool ShowHelp);
+
+    internal static SkillCommandOptions ParseCommandArgs(string[] rest)
     {
         if (rest.Length == 0 || rest[0] is "--help" or "-h")
-        {
-            CliHelp.PrintSkillHelp();
-            return CliExitCodes.Ok;
-        }
+            return new("", "auto", null, false, false, ShowHelp: true);
 
         string sub = rest[0].ToLowerInvariant();
         if (sub is not ("status" or "install" or "sync" or "dedupe" or "uninstall"))
-        {
-            CliJson.WriteErrorJson(
-                $"未知 skill 子命令 \"{rest[0]}\"。",
-                CliExitCodes.ArgumentError,
-                "unknown_action",
-                "可用子命令: status / install / sync / dedupe / uninstall");
-            return CliExitCodes.ArgumentError;
-        }
+            return new(rest[0], "auto", null, false, false, ShowHelp: false);
 
         string targetSpec = "auto";
         string? sourceOverride = null;
@@ -60,12 +57,13 @@ internal static class CliSkillManager
         {
             var tok = rest[i];
             if (tok is "--help" or "-h")
-            {
-                CliHelp.PrintSkillHelp();
-                return CliExitCodes.Ok;
-            }
-            if (tok == "--adopt" && sub is "install" or "sync") { adopt = true; continue; }
+                return new(sub, targetSpec, sourceOverride, pretty, adopt, ShowHelp: true);
             if (tok == "--pretty") { pretty = true; continue; }
+
+            if (sub == "dedupe")
+                throw new CliArgumentException("dedupe 仅支持 --pretty。");
+
+            if (tok == "--adopt" && sub is "install" or "sync") { adopt = true; continue; }
             if (tok == "--target")
             {
                 if (i + 1 >= rest.Length) throw new CliArgumentException("--target 缺少目标值。");
@@ -79,17 +77,49 @@ internal static class CliSkillManager
             }
             if (tok == "--source")
             {
+                if (sub == "uninstall")
+                    throw new CliArgumentException("--source 不适用于 sw skill uninstall。", "用法: sw skill uninstall [--target <spec>] [--pretty]");
                 if (i + 1 >= rest.Length) throw new CliArgumentException("--source 缺少源目录路径。");
                 sourceOverride = rest[++i];
                 continue;
             }
             if (tok.StartsWith("--source=", StringComparison.Ordinal))
             {
+                if (sub == "uninstall")
+                    throw new CliArgumentException("--source 不适用于 sw skill uninstall。", "用法: sw skill uninstall [--target <spec>] [--pretty]");
                 sourceOverride = tok["--source=".Length..];
                 continue;
             }
             throw new CliArgumentException($"未知参数 \"{tok}\"。", "运行 sw skill --help 查看用法。");
         }
+
+        return new(sub, targetSpec, sourceOverride, pretty, adopt, ShowHelp: false);
+    }
+
+#if !OFFLINE_TESTS
+    public static int HandleCommand(string[] rest)
+    {
+        var opts = ParseCommandArgs(rest);
+        if (opts.ShowHelp)
+        {
+            CliHelp.PrintSkillHelp();
+            return CliExitCodes.Ok;
+        }
+
+        string sub = opts.SubCommand;
+        if (sub is not ("status" or "install" or "sync" or "dedupe" or "uninstall"))
+        {
+            CliJson.WriteErrorJson(
+                $"未知 skill 子命令 \"{rest[0]}\"。",
+                CliExitCodes.ArgumentError,
+                "unknown_action",
+                "可用子命令: status / install / sync / dedupe / uninstall");
+            return CliExitCodes.ArgumentError;
+        }
+
+        string targetSpec = opts.TargetSpec;
+        string? sourceOverride = opts.SourceOverride;
+        bool pretty = opts.Pretty, adopt = opts.Adopt;
 
         string userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         string? sourceDir = ResolveBundledSkillSource(sourceOverride);
@@ -193,12 +223,13 @@ internal static class CliSkillManager
 
             case "dedupe":
             {
-                if (rest.Skip(1).Any(arg => arg != "--pretty"))
-                    throw new CliArgumentException("dedupe 仅支持 --pretty。");
-                var action = DeduplicateCodex(userHome);
+                var (action, codexAction, antigravityAction) = DeduplicateAll(userHome);
                 CliJson.WriteStdout(new JsonObject { ["ok"] = true, ["data"] = new JsonObject
                 {
-                    ["action"] = action, ["status"] = BuildStatusJson(userHome, sourceDir)
+                    ["action"] = action,
+                    ["codexAction"] = codexAction,
+                    ["antigravityAction"] = antigravityAction,
+                    ["status"] = BuildStatusJson(userHome, sourceDir)
                 } }, pretty);
                 return CliExitCodes.Ok;
             }
@@ -556,6 +587,65 @@ internal static class CliSkillManager
             Ownership(legacy.Path, legacy.Digest) != "managed") return "protected";
         if (primary.Digest != legacy.Digest) return "different";
         return RemoveManaged(legacy.Path);
+    }
+
+    // Safely cleans a redundant managed loose ~/.gemini/config/skills/solidworks copy when an
+    // identical Antigravity plugin copy (or managed ~/.agents copy) already provides the skill.
+    // Never modifies or removes plugin copies, links, external installs, or locally modified copies.
+    public static string DeduplicateAntigravity(string userHome)
+    {
+        var hosts = InspectHosts(userHome, null);
+        var loose = hosts.Single(h => h.Host == "antigravity");
+        var plugins = hosts.Where(h => h.Host == "antigravity-plugin" && h.HasSkillMd).ToArray();
+        var agents = hosts.Single(h => h.Host == "agents");
+
+        if (!loose.HasSkillMd || (plugins.Length == 0 && !agents.HasSkillMd))
+            return "no_duplicate";
+
+        if (hosts.Any(h => h.Host != "antigravity" && h.ResolvedPath.Equals(loose.ResolvedPath, StringComparison.OrdinalIgnoreCase)))
+            return "shared";
+
+        if (loose.IsLink || Ownership(loose.Path, loose.Digest) != "managed")
+            return "protected";
+
+        if (plugins.Length > 0)
+        {
+            if (plugins.Any(p => !p.IsLink && p.Digest != null && string.Equals(p.Digest, loose.Digest, StringComparison.OrdinalIgnoreCase)))
+                return RemoveManaged(loose.Path);
+
+            if (agents.HasSkillMd && !agents.IsLink && Ownership(agents.Path, agents.Digest) == "managed"
+                && string.Equals(agents.Digest, loose.Digest, StringComparison.OrdinalIgnoreCase))
+                return RemoveManaged(loose.Path);
+
+            return "different";
+        }
+
+        if (agents.IsLink || Ownership(agents.Path, agents.Digest) != "managed")
+            return "protected";
+        if (!string.Equals(agents.Digest, loose.Digest, StringComparison.OrdinalIgnoreCase))
+            return "different";
+        return RemoveManaged(loose.Path);
+    }
+
+    public static (string Action, string CodexAction, string AntigravityAction) DeduplicateAll(string userHome)
+    {
+        string codex = DeduplicateCodex(userHome);
+        string antigravity = DeduplicateAntigravity(userHome);
+        string combined = CombineDedupeActions(codex, antigravity);
+        return (combined, codex, antigravity);
+    }
+
+    static string CombineDedupeActions(string first, string second)
+    {
+        static int Priority(string action) => action switch
+        {
+            "removed" => 4,
+            "protected" => 3,
+            "different" => 2,
+            "shared" => 1,
+            _ => 0
+        };
+        return Priority(first) >= Priority(second) ? first : second;
     }
 
     public static string RemoveManaged(string path)

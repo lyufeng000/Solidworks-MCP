@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using SolidWorks.Interop.sldworks;
 
 namespace SolidworksMcp;
@@ -9,32 +10,102 @@ public sealed partial class SwWorker
 {
     const string ScanId = "{FA413F01-8AFF-4C14-9784-3E6A8CA9A4ED}";
 
+    static readonly Dictionary<string, string> ScanExportMethods = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [".stl"] = "SaveAsSTL",
+        [".obj"] = "SaveAsOBJ",
+        [".xyz"] = "SaveAsXYZ",
+        [".wrl"] = "SaveAsWRL",
+        [".3ds"] = "SaveAs3DS"
+    };
+
     object ScanPlugin(bool load)
     {
         var plugin = App.GetAddInObject(ScanId);
         if (plugin != null) return plugin;
         Need(load && App.GetDocumentCount() == 0, "请在空白实例中先加载 ScanTo3D，再打开零件。");
-        var file = Path.Combine(SwCompatibility.InstallDir,"ScanTo3D","Addin","swngre.dll");
+        var file = Path.Combine(SwCompatibility.InstallDir, "ScanTo3D", "Addin", "swngre.dll");
         Need(File.Exists(file), "本机未安装 ScanTo3D。");
         int code = LoadOptionalAddIn(ScanId, file);
         return App.GetAddInObject(ScanId) ?? throw new InvalidOperationException($"未取得 ScanTo3D 回调，加载返回 {code}。");
+    }
+
+    static object ReadRevengWizardStatus(object plugin)
+    {
+        object Query(string method)
+        {
+            try
+            {
+                int code = Convert.ToInt32(ReadMember(plugin, method));
+                return new { code, available = code == 1 };
+            }
+            catch (Exception ex) when (ex is COMException or InvalidOperationException or TargetInvocationException)
+            {
+                return new { code = (int?)null, available = false, error = ex.GetBaseException().Message };
+            }
+        }
+        return new
+        {
+            surfaceWizard = Query("SurfaceWizardUpdate"),
+            meshPrepWizard = Query("MeshPrepWizardUpdate"),
+            curveWizard = Query("CurveWizardUpdate"),
+            deviationAnalysis = Query("DeviationAnalysisUpdate")
+        };
+    }
+
+    object ExportScanMesh(IModelDoc2 model, object plugin, string? document, string? path, bool confirm, string? revisionWarning)
+    {
+        Need(confirm && !string.IsNullOrWhiteSpace(path), "export 需要 path 与 confirm=true。");
+        string targetPath = Absolute(path!);
+        string ext = Path.GetExtension(targetPath).ToLowerInvariant();
+        Need(ScanExportMethods.TryGetValue(ext, out string? methodName),
+            "ScanTo3D export 仅支持 .stl/.obj/.xyz/.wrl/.3ds 文件扩展名。");
+        Need(!File.Exists(targetPath) && !Directory.Exists(targetPath),
+            "目标文件已存在，ScanTo3D export 拒绝覆盖已有文件。");
+        string? parentDir = Path.GetDirectoryName(targetPath);
+        Need(!string.IsNullOrEmpty(parentDir) && Directory.Exists(parentDir),
+            "导出目标目录不存在，请先创建目录。");
+
+        var meshes = MeshCounts(model);
+        Need(meshes.Length > 0, "当前零件不含可导出的 ScanTo3D 网格。");
+
+        Dispatch(plugin, methodName!, targetPath);
+        Need(File.Exists(targetPath), $"IReveng.{methodName} 已返回，但未生成输出文件 {targetPath}。");
+        var info = new FileInfo(targetPath);
+        Need(info.Length > 0, $"IReveng.{methodName} 生成的输出文件为空。");
+        using var stream = File.OpenRead(targetPath);
+        string sha256 = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+        return new
+        {
+            action = "export",
+            document,
+            path = targetPath,
+            format = ext.TrimStart('.'),
+            method = methodName,
+            engine = "scanto3d_com",
+            meshes = meshes.Length,
+            bytes = info.Length,
+            sha256,
+            revisionWarning
+        };
     }
 
     sealed record ScanCounts(int Mesh, int Vertices, int Facets);
     static ScanCounts[] MeshCounts(IModelDoc2 model)
     {
         var scan = model.Extension.GetScanto3D() ?? throw new InvalidOperationException("未取得 IScanto3D。");
-        int count = Convert.ToInt32(ReadMember(scan,"GetMeshCount"));
+        int count = Convert.ToInt32(ReadMember(scan, "GetMeshCount"));
         Need(count is >= 0 and <= 4096, "无效网格数。");
         var mod = new ParameterModifier(3);
         mod[1] = mod[2] = true;
         // On 34.5.2 index 0 can report success with zero counts. Mesh numbering starts at 1.
-        return Enumerable.Range(1,count).Select(index => {
-            object[] args = [index,0,0];
+        return Enumerable.Range(1, count).Select(index =>
+        {
+            object[] args = [index, 0, 0];
             var ok = scan.GetType().InvokeMember("GetMeshDataCountAtIndex", BindingFlags.InvokeMethod,
                 null, scan, args, [mod], CultureInfo.InvariantCulture, null);
             Need(ok is true && args[1] is > 0 && args[2] is > 0, $"网格 {index} 没有有效的点和面。");
-            return new ScanCounts(index,(int)args[1],(int)args[2]);
+            return new ScanCounts(index, (int)args[1], (int)args[2]);
         }).ToArray();
     }
 
@@ -44,37 +115,66 @@ public sealed partial class SwWorker
             ?? throw new ArgumentException("mesh 必须是有效的网格编号，从 1 开始。");
         ScanMesh.Size(n.Vertices, n.Facets);
         var points = new ScanPoint[n.Vertices];
-        var indices = new int[n.Facets*3];
-        int bytes = checked(24*n.Vertices+12*n.Facets+65536);
-        RunCompanion(false, bytes, writer => {
-            writer.Write("scan");
-            writer.Write(doc.GetTitle());
-            writer.Write(doc.GetPathName() ?? "");
-            writer.Write(index);
-            writer.Write(n.Vertices);
-            writer.Write(n.Facets);
-        }, reader => {
-            Need(reader.ReadInt32() == n.Vertices && reader.ReadInt32() == n.Facets, "桥接返回网格规模不符。");
-            var coordinates = new double[n.Vertices*3];
-            reader.BaseStream.ReadExactly(MemoryMarshal.AsBytes(coordinates.AsSpan()));
-            reader.BaseStream.ReadExactly(MemoryMarshal.AsBytes(indices.AsSpan()));
-            for (int i = 0; i < points.Length; i++) points[i] = ScanPoint.At(coordinates,3*i)*1000;
-        });
-        Need(Same(App.ActiveDoc,doc), "读取时活动零件发生变化。");
+        var indices = new int[n.Facets * 3];
+        int bytes = checked(24 * n.Vertices + 12 * n.Facets + 65536);
+        if (HasUnifiedBridgeDll())
+        {
+            InvokeBridgeBinary("scan_mesh", bytes, writer =>
+            {
+                writer.Write(doc.GetTitle());
+                writer.Write(doc.GetPathName() ?? "");
+                writer.Write(index);
+                writer.Write(n.Vertices);
+                writer.Write(n.Facets);
+            }, reader =>
+            {
+                Need(reader.ReadInt32() == n.Vertices && reader.ReadInt32() == n.Facets, "桥接返回网格规模不符。");
+                var coordinates = new double[n.Vertices * 3];
+                reader.BaseStream.ReadExactly(MemoryMarshal.AsBytes(coordinates.AsSpan()));
+                reader.BaseStream.ReadExactly(MemoryMarshal.AsBytes(indices.AsSpan()));
+                for (int i = 0; i < points.Length; i++) points[i] = ScanPoint.At(coordinates, 3 * i) * 1000;
+            });
+        }
+        else
+        {
+            RunCompanion(false, bytes, writer =>
+            {
+                writer.Write("scan");
+                writer.Write(doc.GetTitle());
+                writer.Write(doc.GetPathName() ?? "");
+                writer.Write(index);
+                writer.Write(n.Vertices);
+                writer.Write(n.Facets);
+            }, reader =>
+            {
+                Need(reader.ReadInt32() == n.Vertices && reader.ReadInt32() == n.Facets, "桥接返回网格规模不符。");
+                var coordinates = new double[n.Vertices * 3];
+                reader.BaseStream.ReadExactly(MemoryMarshal.AsBytes(coordinates.AsSpan()));
+                reader.BaseStream.ReadExactly(MemoryMarshal.AsBytes(indices.AsSpan()));
+                for (int i = 0; i < points.Length; i++) points[i] = ScanPoint.At(coordinates, 3 * i) * 1000;
+            });
+        }
+        Need(Same(App.ActiveDoc, doc), "读取时活动零件发生变化。");
         return new(points, indices);
     }
 
     object ImportScan(string action, string path, double scale, int? region)
     {
         path = Absolute(path);
-        var raw = ScanFiles.Read(path,scale);
+        var raw = ScanFiles.Read(path, scale);
         var regions = raw.Regions();
-        if (action == "file") return new { action, path, mmPerUnit = scale, input = raw.Inspect(),
-            regions = regions.Select((ids,i) => new { region = i+1, geometry = raw.Region(ids).Inspect() }).ToArray() };
+        if (action == "file") return new
+        {
+            action,
+            path,
+            mmPerUnit = scale,
+            input = raw.Inspect(),
+            regions = regions.Select((ids, i) => new { region = i + 1, geometry = raw.Region(ids).Inspect() }).ToArray()
+        };
         int selected = region ?? (regions.Length == 1 ? 1 : 0);
         Need(selected >= 1 && selected <= regions.Length,
             $"网格包含 {regions.Length} 个独立区域。请先用 file 查看，并通过 region 从 1 开始逐一导入。");
-        var mesh = raw.Region(regions[selected-1]);
+        var mesh = raw.Region(regions[selected - 1]);
         var input = mesh.Inspect();
         Need(input.DegenerateFacets == 0 && input.NonManifoldEdges == 0 && input.AreaMm2 > 0,
             "网格含有退化面或非流形边，请修复后再导入。");
@@ -83,12 +183,12 @@ public sealed partial class SwWorker
             var plugin = ScanPlugin(true);
             var prior = Items(App.GetDocuments());
             bool indexed = !path.EndsWith(".stl", StringComparison.OrdinalIgnoreCase);
-            string file = Path.Combine(Path.GetTempPath(), $"sw-scan-{Guid.NewGuid():N}"+(indexed ? ".obj" : ".stl"));
+            string file = Path.Combine(Path.GetTempPath(), $"sw-scan-{Guid.NewGuid():N}" + (indexed ? ".obj" : ".stl"));
             Exception? primaryError = null;
             try
             {
-                if (indexed) ScanFiles.WriteObj(mesh,file);
-                else ScanFiles.WriteStl(mesh,file);
+                if (indexed) ScanFiles.WriteObj(mesh, file);
+                else ScanFiles.WriteStl(mesh, file);
                 Dispatch(plugin, "OpenFile", file);
                 var model = Required<IModelDoc2>(App.ActiveDoc, "ScanTo3D 导入");
                 Need(model is IPartDoc && !prior.Any(x => Same(x, model)) && string.IsNullOrEmpty(model.GetPathName()),
@@ -97,15 +197,29 @@ public sealed partial class SwWorker
                 ownedDocuments.Add(id);
                 var counts = MeshCounts(model);
                 Need(counts.Length == 1, $"未生成单一网格，请检查 {id}。");
-                var native = ReadNativeMesh(model,1).Inspect();
-                double deltaMm = input.BoxMm.Zip(native.BoxMm,(a,b) => Math.Abs(a-b)).Max();
+                var native = ReadNativeMesh(model, 1).Inspect();
+                double deltaMm = input.BoxMm.Zip(native.BoxMm, (a, b) => Math.Abs(a - b)).Max();
                 bool verified = input.Vertices == native.Vertices && input.Facets == native.Facets &&
                     input.BoundaryEdges == native.BoundaryEdges && input.NonManifoldEdges == native.NonManifoldEdges &&
                     native.DegenerateFacets == 0 && deltaMm <= 0.001 &&
-                    Math.Abs(input.AreaMm2-native.AreaMm2) <= input.AreaMm2*1e-5;
-                return new { action = "import", document = id, path, mmPerUnit = scale,
-                    regions = regions.Length, region = selected, geometryOnly = true, saved = false, input, native, maxBoxDifferenceMm = deltaMm,
-                    engine = "ScanTo3D", verified, revisionWarning = RevisionBaselineWarning() };
+                    Math.Abs(input.AreaMm2 - native.AreaMm2) <= input.AreaMm2 * 1e-5;
+                return new
+                {
+                    action = "import",
+                    document = id,
+                    path,
+                    mmPerUnit = scale,
+                    regions = regions.Length,
+                    region = selected,
+                    geometryOnly = true,
+                    saved = false,
+                    input,
+                    native,
+                    maxBoxDifferenceMm = deltaMm,
+                    engine = "ScanTo3D",
+                    verified,
+                    revisionWarning = RevisionBaselineWarning()
+                };
             }
             catch (Exception ex)
             {
@@ -152,21 +266,24 @@ public sealed partial class SwWorker
         var model = Document(document ?? "");
         Need(model is IPartDoc && model.SketchManager.ActiveSketch == null, "需激活零件并退出草图。");
         var plugin = ScanPlugin(false);
-        if (action == "read") return new { action, document, meshes = MeshCounts(model), revisionWarning };
-        Need(action is "mesh" or "fit" or "surface", "支持 load、import、read、mesh、fit、surface。");
+        if (action == "read")
+            return new { action, document, meshes = MeshCounts(model), wizards = ReadRevengWizardStatus(plugin), revisionWarning };
+        if (action == "export")
+            return ExportScanMesh(model, plugin, document, path, confirm, revisionWarning);
+        Need(action is "mesh" or "fit" or "surface", "支持 load、import、read、export、mesh、fit、surface。");
         Need(offset >= 0 && limit is >= 1 and <= 1000, "offset >= 0，limit 为 1..1000。");
         if (action == "surface" || (action == "fit" && output != "report"))
             Need(confirm && !model.IsOpenedReadOnly(), "写入几何需要可写零件与 confirm=true。");
-        var data = ReadNativeMesh(model,mesh);
+        var data = ReadNativeMesh(model, mesh);
         var summary = data.Inspect();
         if (action == "mesh")
         {
             var verticesMm = data.Points.Skip(offset).Take(limit).Select(p => p.Values()).ToArray();
-            var facets = Enumerable.Range(0,data.FacetCount).Skip(offset).Take(limit)
-                .Select(i => data.Indices[(i*3)..(i*3+3)]).ToArray();
+            var facets = Enumerable.Range(0, data.FacetCount).Skip(offset).Take(limit)
+                .Select(i => data.Indices[(i * 3)..(i * 3 + 3)]).ToArray();
             return new { action, document, mesh, summary, offset, verticesMm, facets, indexBase = 0, revisionWarning };
         }
-        if (action == "surface") return SurfaceWizard(model,plugin,summary,detail);
-        return FitScan(model,data.Subset(facetIndices),shape,output,axis,toleranceMm);
+        if (action == "surface") return SurfaceWizard(model, plugin, summary, detail);
+        return FitScan(model, data.Subset(facetIndices), shape, output, axis, toleranceMm);
     }
 }

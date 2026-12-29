@@ -9,6 +9,8 @@ EXPECTED_NEW_TOOLS = {
     "sw_addins",
     "sw_drawing",
     "sw_events",
+    "sw_docmgr",
+    "sw_bridge",
     "sw_coverage",
     "sw_inspection_project",
     "sw_cam",

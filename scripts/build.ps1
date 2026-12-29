@@ -73,10 +73,36 @@ $nativeBridge = Join-Path $serverDir 'SolidworksMcp.NativeBridge.dll'
 if ($major -eq 34 -and (Test-Path -LiteralPath $published)) {
     $frameworkCompiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $nativeSource = Join-Path $projectRoot 'src\NativeBridge\NativeBridge.cs'
-    & $frameworkCompiler /nologo /target:library /platform:x64 /optimize+ "/out:$nativeBridge" "/link:$published" "/link:$SwInstallDir\api\redist\SolidWorks.Interop.sldworks.dll" $nativeSource
+    & $frameworkCompiler /nologo /warnaserror+ /target:library /platform:x64 /optimize+ "/out:$nativeBridge" "/link:$published" "/link:$SwInstallDir\api\redist\SolidWorks.Interop.sldworks.dll" $nativeSource
     if ($LASTEXITCODE -ne 0) { throw '进程内接口桥接构建失败。' }
 } elseif (Test-Path -LiteralPath $nativeBridge -PathType Leaf) {
     Remove-Item -LiteralPath $nativeBridge
+}
+$bridgeAddin = Join-Path $serverDir 'SolidworksMcp.BridgeAddin.dll'
+if ($major -eq 34 -and (Test-Path -LiteralPath $published)) {
+    $frameworkCompiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    $bridgeAddinSource = Join-Path $projectRoot 'src\BridgeAddin\BridgeAddin.cs'
+    $bridgeAddinArgs = @(
+        '/nologo',
+        '/warnaserror+',
+        '/target:library',
+        '/platform:x64',
+        '/optimize+',
+        "/out:$bridgeAddin",
+        '/r:System.Web.Extensions.dll',
+        "/link:$published",
+        "/link:$SwInstallDir\api\redist\SolidWorks.Interop.sldworks.dll"
+    )
+    if ((Test-Path -LiteralPath $inspection) -and
+        ([Reflection.AssemblyName]::GetAssemblyName((Resolve-Path -LiteralPath $inspection).Path)).Version.Major -eq $major) {
+        $bridgeAddinArgs += '/define:HAS_INSPECTION_INTEROP'
+        $bridgeAddinArgs += "/link:$inspection"
+    }
+    $bridgeAddinArgs += $bridgeAddinSource
+    & $frameworkCompiler @bridgeAddinArgs
+    if ($LASTEXITCODE -ne 0) { throw '统一常驻桥接组件 SolidworksMcp.BridgeAddin.dll 构建失败。' }
+} elseif (Test-Path -LiteralPath $bridgeAddin -PathType Leaf) {
+    Remove-Item -LiteralPath $bridgeAddin
 }
 $priorInstall = $env:SW_INSTALL_DIR
 try {

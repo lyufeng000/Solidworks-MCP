@@ -237,7 +237,9 @@ def main():
         geometry_observations.extend(result.get('geometryObservations',[]))
     binary=root/'artifacts/server/SolidworksMcp.dll'
     launcher=root/'artifacts/launcher/sw.exe'
+    bridge_addin=binary.with_name('SolidworksMcp.BridgeAddin.dll')
     if not launcher.is_file():raise FileNotFoundError(f'缺少原生启动器产物：{launcher}')
+    if not bridge_addin.is_file():raise FileNotFoundError(f'缺少统一常驻桥接产物：{bridge_addin}')
     if hashes!={digest(binary)}:raise ValueError('各套验收必须使用同一发布二进制')
     if not used<=discovered:raise ValueError('调用集合超出 Schema')
     occt_path=args.results/'occt-precision.json'
@@ -284,6 +286,7 @@ def main():
             'unexpectedDialogObservations':len(blocked),'dialogs':blocked,
             'nonBlockingDialogObservations':len(non_blocking),'nonBlockingDialogs':non_blocking,
             'note':'每三秒采样。Flow 首次载入出现的倒计时必须连续递减，且同次调用成功、同一进程随后解除阻塞，方可单独计数。Plastics 仅单列已核对的算例类型、材料窗口及其禁用主窗时段，要求同一请求和进程立即恢复。其他阻塞样本均计入 unexpectedDialogObservations。'},
+        'bridgeAddinSha256':digest(bridge_addin),
         'nativeBridgeSha256':digest(binary.with_name('SolidworksMcp.NativeBridge.dll')) if 'native-scanto3d' in suites else None,
         'inspectionBridgeSha256':digest(binary.with_name('SolidworksMcp.InspectionBridge.dll')) if 'native-inspection' in suites else None,
         'binarySha256':digest(binary),'launcherSha256':digest(launcher),'suites':summaries,'precisionObservations':observations,'geometryObservations':geometry_observations,

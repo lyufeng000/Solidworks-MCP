@@ -52,4 +52,51 @@ internal static class ToolboxRules
         }
         return "";
     }
+
+    internal static string DatabasePath(string root) =>
+        Path.Combine(root, "lang", "english", "swbrowser.sldedb");
+
+    internal static string SelectToolboxRoot(IEnumerable<string?> candidates, Func<string, bool>? dbFileExists = null)
+    {
+        dbFileExists ??= File.Exists;
+        string? firstQualifiedRoot = null;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var raw in candidates)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            string trimmed = raw.Trim();
+            if (!Path.IsPathFullyQualified(trimmed)) continue;
+
+            string full;
+            try
+            {
+                full = Path.GetFullPath(trimmed);
+            }
+            catch
+            {
+                continue;
+            }
+
+            // If a registry value points directly to swbrowser.sldedb, derive the Toolbox root directory.
+            if (Path.GetFileName(full).Equals("swbrowser.sldedb", StringComparison.OrdinalIgnoreCase))
+            {
+                var langDir = Directory.GetParent(Path.GetDirectoryName(full) ?? "");
+                var derivedRoot = langDir?.Parent?.FullName;
+                if (!string.IsNullOrWhiteSpace(derivedRoot))
+                    full = derivedRoot;
+            }
+
+            if (!seen.Add(full)) continue;
+            firstQualifiedRoot ??= full;
+
+            if (dbFileExists(DatabasePath(full)))
+                return full;
+        }
+
+        if (firstQualifiedRoot != null)
+            return firstQualifiedRoot;
+
+        throw new InvalidOperationException("当前 SOLIDWORKS 未配置 Toolbox Data Location。");
+    }
 }

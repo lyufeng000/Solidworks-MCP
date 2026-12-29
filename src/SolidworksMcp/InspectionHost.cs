@@ -27,6 +27,11 @@ public sealed partial class SwWorker
     void RunInspection(string action, string drawing, string template = "")
     {
         Need(!string.IsNullOrWhiteSpace(drawing) && File.Exists(drawing), "请先保存活动工程图。");
+        if (HasUnifiedBridgeDll())
+        {
+            InvokeBridgeJson("inspection", new { action, path = drawing, template });
+            return;
+        }
         RunCompanion(inspection: true, 262144, writer => {
             writer.Write(action);
             writer.Write(drawing);
@@ -47,7 +52,9 @@ public sealed partial class SwWorker
         var file = Path.Combine(AppContext.BaseDirectory, name+".dll");
         Need(File.Exists(file), $"未构建 {name} 桥接组件。请检查安装和部署。");
         var assembly = AssemblyName.GetAssemblyName(file);
-        Need(assembly.Name == name && assembly.Version == new Version(1, 0, 0, 0), $"{name} 桥接版本不匹配。");
+        var assemblyVersion = assembly.Version
+            ?? throw new InvalidOperationException($"{name} 桥接程序集缺少版本号。");
+        Need(assembly.Name == name && assemblyVersion == new Version(1, 0, 0, 0), $"{name} 桥接版本不匹配。");
         int pid = App.GetProcessID();
         using var map = MemoryMappedFile.CreateNew($@"Local\SolidworksMcp.{role}.{pid}", capacity);
         using var stream = map.CreateViewStream();
@@ -101,14 +108,17 @@ public sealed partial class SwWorker
         Exception? primaryError = null;
         try
         {
-            using (var cls = Registry.CurrentUser.CreateSubKey(classPath))
+            using (var cls = Registry.CurrentUser.CreateSubKey(classPath)
+                ?? throw new InvalidOperationException($"无法创建注册表项 HKCU\\{classPath}。"))
             {
                 classCreated = true;
                 cls.SetValue("", progId);
-                using var server = cls.CreateSubKey("InprocServer32");
+                using var server = cls.CreateSubKey("InprocServer32")
+                    ?? throw new InvalidOperationException($"无法创建注册表项 HKCU\\{classPath}\\InprocServer32。");
                 server.SetValue("", "mscoree.dll");
                 server.SetValue("ThreadingModel", "Both");
-                using var version = server.CreateSubKey(assembly.Version!.ToString());
+                using var version = server.CreateSubKey(assemblyVersion.ToString())
+                    ?? throw new InvalidOperationException($"无法创建桥接版本注册表项 {assemblyVersion}。");
                 foreach (var subKey in new[] { server, version })
                 {
                     subKey.SetValue("Class", progId);
@@ -116,15 +126,19 @@ public sealed partial class SwWorker
                     subKey.SetValue("RuntimeVersion", "v4.0.30319");
                     subKey.SetValue("CodeBase", expectedCodeBase);
                 }
-                using var category = cls.CreateSubKey(@"Implemented Categories\{62C8FE65-4EBB-45E7-B440-6E39B2CDBF29}");
-                using var progKey = cls.CreateSubKey("ProgId");
+                using var category = cls.CreateSubKey(@"Implemented Categories\{62C8FE65-4EBB-45E7-B440-6E39B2CDBF29}")
+                    ?? throw new InvalidOperationException("无法创建 COM 分类注册表项。");
+                using var progKey = cls.CreateSubKey("ProgId")
+                    ?? throw new InvalidOperationException("无法创建 COM ProgId 注册表项。");
                 progKey.SetValue("", progId);
             }
-            using (var prog = Registry.CurrentUser.CreateSubKey(progPath))
+            using (var prog = Registry.CurrentUser.CreateSubKey(progPath)
+                ?? throw new InvalidOperationException($"无法创建注册表项 HKCU\\{progPath}。"))
             {
                 progCreated = true;
                 prog.SetValue("", progId);
-                using var id = prog.CreateSubKey("CLSID");
+                using var id = prog.CreateSubKey("CLSID")
+                    ?? throw new InvalidOperationException($"无法创建注册表项 HKCU\\{progPath}\\CLSID。");
                 id.SetValue("", clsid);
             }
             int status = App.LoadAddIn(file);

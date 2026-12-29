@@ -113,6 +113,9 @@ def main():
         save("summary.json", dict(report, launcherSha256="0"*64))
         run("audit-release.py", 1)
         print("PASS mismatched launcher sw.exe hash rejected")
+        save("summary.json", dict(report, bridgeAddinSha256="0"*64))
+        run("audit-release.py", 1)
+        print("PASS mismatched BridgeAddin hash rejected")
         save("summary.json", report)
         for name in ("skills/solidworks/references/3d-print.md", "skills/solidworks/scripts/setup.ps1"):
             actual = report["sourceSha256"].pop(name)
@@ -131,11 +134,13 @@ def main():
             report[key][0] = original
             print("PASS duplicate rejected",key)
         save("summary.json",report)
-        # The native suites form one set on SW 2026. Both bridge DLLs must exist; partial or mismatched evidence cannot pass.
+        # The native suites form one set on SW 2026. All three bridge DLLs must exist; partial or mismatched evidence cannot pass.
         bridge = binary.with_name("SolidworksMcp.InspectionBridge.dll")
         scan_bridge = binary.with_name("SolidworksMcp.NativeBridge.dll")
+        unified_bridge = binary.with_name("SolidworksMcp.BridgeAddin.dll")
         assert bridge.is_file(), f"Missing required bridge DLL: {bridge}"
         assert scan_bridge.is_file(), f"Missing required bridge DLL: {scan_bridge}"
+        assert unified_bridge.is_file(), f"Missing required bridge DLL: {unified_bridge}"
         native = json.loads((root / "scripts/native-suites.json").read_text(encoding="utf8"))
         actual = hashlib.sha256(bridge.read_bytes()).hexdigest()
         scan_sha = hashlib.sha256(scan_bridge.read_bytes()).hexdigest()

@@ -21,13 +21,57 @@ internal sealed class ToolboxCatalog : IDisposable
     internal ToolboxCatalog(string revision)
     {
         var year = 1992 + int.Parse(revision.Split('.')[0], CultureInfo.InvariantCulture);
-        using var key = Registry.LocalMachine.OpenSubKey($@"SOFTWARE\SolidWorks\SOLIDWORKS {year}\General");
-        var root = key?.GetValue("Toolbox Data Location") as string;
-        if (string.IsNullOrWhiteSpace(root) || !Path.IsPathFullyQualified(root))
-            throw new InvalidOperationException("当前 SOLIDWORKS 未配置 Toolbox Data Location。");
-        Root = Path.GetFullPath(root);
+        Root = ResolveToolboxRoot(year);
         browser = Path.Combine(Root, "browser");
-        database = new(Path.Combine(Root, "lang", "english", "swbrowser.sldedb"));
+        database = new(ToolboxRules.DatabasePath(Root));
+    }
+
+    static string ResolveToolboxRoot(int year)
+    {
+        var candidates = CollectRegistryToolboxCandidates(year);
+        return ToolboxRules.SelectToolboxRoot(candidates, File.Exists);
+    }
+
+    static IEnumerable<string?> CollectRegistryToolboxCandidates(int year)
+    {
+        string suffix = $@"SolidWorks\SOLIDWORKS {year}";
+
+        // 1. Default machine-wide installation path (HKLM)
+        yield return ReadRegistryString(Registry.LocalMachine, $@"SOFTWARE\{suffix}\General", "Toolbox Data Location");
+
+        // 2. Fallback to per-user SOLIDWORKS settings (HKCU) for custom Toolbox / Hole Wizard library paths
+        yield return ReadRegistryString(Registry.CurrentUser, $@"Software\{suffix}\General", "Toolbox Data Location");
+
+        foreach (var subKey in new[] { $@"Software\{suffix}\Toolbox", $@"Software\{suffix}\HoleWizard" })
+        {
+            foreach (var valueName in new[] { "Toolbox Data Location", "Data Location", "Database Path", "Folder" })
+                yield return ReadRegistryString(Registry.CurrentUser, subKey, valueName);
+        }
+
+        string? favDb = ReadRegistryString(Registry.CurrentUser, $@"Software\{suffix}\ExtReferences", "Hole Wizard Favorites DB Path");
+        if (!string.IsNullOrWhiteSpace(favDb))
+        {
+            yield return favDb;
+            string? dir = Path.GetExtension(favDb).Length > 0 ? Path.GetDirectoryName(favDb) : favDb;
+            for (int depth = 0; depth < 3 && !string.IsNullOrWhiteSpace(dir); depth++)
+            {
+                yield return dir;
+                dir = Path.GetDirectoryName(dir);
+            }
+        }
+    }
+
+    static string? ReadRegistryString(RegistryKey hive, string subKeyPath, string valueName)
+    {
+        try
+        {
+            using var key = hive.OpenSubKey(subKeyPath);
+            return key?.GetValue(valueName) as string;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public void Dispose() => database.Dispose();

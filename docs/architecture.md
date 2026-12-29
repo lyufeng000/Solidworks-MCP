@@ -10,7 +10,7 @@ MCP 与 CLI 共用 `SwWorker`。`EngineeringValidation.cs` 读当前配置、单
 Agent / MCP 客户端
         │ stdio JSON-RPC（官方 MCP C# SDK）
         ▼
-SwTools：89 个工具，JSON 参数和结构化结果
+SwTools：91 个工具，JSON 参数和结构化结果
         │ 排队
         ▼
 SwWorker：专用 STA 线程 + Windows 消息泵 + 跨服务进程互斥锁
@@ -19,7 +19,7 @@ SwWorker：专用 STA 线程 + Windows 消息泵 + 跨服务进程互斥锁
 本机 SOLIDWORKS：文档、草图、特征、实体、装配
 ```
 
-`SwTools.cs` 只负责协议包装和工具定义；`SwWorker.cs` 负责线程、连接、句柄与通用调用；`Modeling.cs`、`Finishing.cs` 和 `ComplexModeling.cs` 实现建模行为；`ApiCatalog.cs` 从已安装的 Interop 生成检索信息。`NativeApiCatalog.cs` 通过 `LoadTypeLibEx(REGKIND_NONE)` 按需读取指定厂商类型库，无需注册。`AddIns.cs` 管理插件查询、限定的 Simulation 许可命令和 CAM 会话状态。
+`SwTools.cs` 只负责协议包装和工具定义；`SwWorker.cs` 负责线程、连接、句柄与通用调用；`Modeling.cs`、`Finishing.cs` 和 `ComplexModeling.cs` 实现建模行为；`ApiCatalog.cs` 从已安装的 Interop 生成检索信息。`NativeApiCatalog.cs` 通过 `LoadTypeLibEx(REGKIND_NONE)` 按需读取指定厂商类型库，无需注册。`NativeCommands.cs` 维护受控 `SwKnownCommand` / `swCommands_e` 命令白名单，禁止任意命令 ID。`AddIns.cs` 管理插件查询、限定的 Simulation 许可命令和 CAM 会话状态。`DocumentManagerService.cs` 提供独立于 `SwWorker` COM 队列的 `SwDocumentMgr` 无头文档读写服务，仅从环境变量 `SW_DM_LICENSE_KEY` 读取用户自带密钥，不启动 `SLDWORKS.exe`。
 
 ## COM 线程与生命周期
 
@@ -32,7 +32,8 @@ MCP 退出只释放自身对象引用，不退出 SW。SW 退出后再次连接�
 ### 专项工作流边界
 
 - `SwTools.Workflows.cs` 与 `SwTools.Plastics.cs` 注册专项入口。通过 `Cli/ToolRegistry.cs` 解析命令，命令帮助与 MCP 参数来自相同定义。Flow 厂商日志可能写入进程标准输出。stdio 模式保留单独的协议输出句柄，将原生 stdout 转到 stderr。
-- `InspectionHost.cs` 只向随构建提供的固定组件发送有界请求。Inspection、ScanTo3D 和旧 Motion 分别使用专用操作。临时 COM 类及启动项在操作或会话结束后清理。客户端不传入待执行代码。
+- `BridgeAddinHost.cs` 与 `src/BridgeAddin/BridgeAddin.cs` 实现 Tier 3 统一常驻轻量 `ISwAddin` 桥接器（`SolidworksMcp.BridgeAddin.dll`，`protocolMajor=1`），仅开放固定白名单操作码（`inspection`、`scan_mesh`、`legacy_motion`、`brep_summary`、`assembly_transforms`、`undo_marker`/`undo_events`、`auto_drawing_probe`/`auto_drawing_enqueue`/`auto_drawing_poll`/`auto_drawing_generate`），严禁任意反射、脚本或程序集路径执行。主机侧通过 `%LOCALAPPDATA%\SolidworksMcp\bridge-shadow\<sha8>\` Shadow-Copy 副本向 `HKCU` 注册并清理过期目录，避免 .NET 4.8 同 AppDomain 锁定安装目录 DLL；同时自动删除 `HKCU\Software\SolidWorks\AddInsStartup\{clsid}` 并在本会话启动的实例退出前优雅卸载。
+- `InspectionHost.cs` 保留对历史单次桥接组件 `SolidworksMcp.InspectionBridge.dll` 与 `SolidworksMcp.NativeBridge.dll` 的平滑回退兼容；默认优先走常驻 `BridgeAddinHost`，仅在 `SolidworksMcp.BridgeAddin.dll` 缺失时自动回退。`SWAutoDrawings.AutoDrawingsComBridge` 严格禁止跨进程 `CoCreateInstance`，仅允许在 `SLDWORKS.exe` 同进程 `BridgeAddin` 内激活并轮询真实任务终态。
 - `NativeControls.cs` 和 `NativeMenu.cs` 对前台步骤核对窗口所属进程、页面和结果。机器翻译、修改显示语言、折叠属性页或抢占前台都会影响识别。不得根据窗口消失推断成功。
 - `FlowResults.cs` 使用明确指定的 FLD。收敛判据须核对同次求解的目标记录。`FlowFieldGrid.cs` 以毫米生成规则坐标，按米调用场量求值器。VTI 保留原场量顺序，标记 6、7、8 同时存在时另存速度向量。
 - `ToolboxCatalog.cs` 通过 Windows SQLite 只读访问本机启用的目录。有限的配置表达式由 `ToolboxRules.cs` 解析。无法确定的字段或冲突尺寸会阻止创建。模型只在临时工作文件中改变，另存前校验尺寸、压缩状态和实体。

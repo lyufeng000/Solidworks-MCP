@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace SolidworksMcp;
 
@@ -7,16 +8,37 @@ namespace SolidworksMcp;
 internal sealed class ToolboxTables : IDisposable
 {
     const string Sqlite = "winsqlite3.dll";
-    [DllImport(Sqlite)] static extern int sqlite3_open_v2([MarshalAs(UnmanagedType.LPUTF8Str)] string file, out nint db, int flags, nint vfs);
+    [DllImport(Sqlite)] static extern int sqlite3_open_v2([MarshalAs(UnmanagedType.LPUTF8Str)] string file, out SafeSqliteHandle db, int flags, nint vfs);
+    [DllImport(Sqlite)] static extern int sqlite3_close_v2(nint db);
     [DllImport(Sqlite)] static extern int sqlite3_close(nint db);
-    [DllImport(Sqlite)] static extern int sqlite3_prepare_v2(nint db, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql, int size, out nint stmt, nint tail);
+    [DllImport(Sqlite)] static extern int sqlite3_prepare_v2(SafeSqliteHandle db, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql, int size, out nint stmt, nint tail);
     [DllImport(Sqlite)] static extern int sqlite3_step(nint stmt);
     [DllImport(Sqlite)] static extern int sqlite3_finalize(nint stmt);
     [DllImport(Sqlite)] static extern int sqlite3_column_count(nint stmt);
     [DllImport(Sqlite)] static extern nint sqlite3_column_name(nint stmt, int index);
     [DllImport(Sqlite)] static extern nint sqlite3_column_text(nint stmt, int index);
-    [DllImport(Sqlite)] static extern nint sqlite3_errmsg(nint db);
-    nint database;
+    [DllImport(Sqlite)] static extern nint sqlite3_errmsg(SafeSqliteHandle db);
+
+    internal sealed class SafeSqliteHandle : SafeHandleZeroOrMinusOneIsInvalid
+    {
+        public SafeSqliteHandle() : base(ownsHandle: true) { }
+
+        internal SafeSqliteHandle(nint existingHandle, bool ownsHandle = true) : base(ownsHandle)
+        {
+            SetHandle(existingHandle);
+        }
+
+        protected override bool ReleaseHandle()
+        {
+            int rc = sqlite3_close_v2(handle);
+            if (rc != 0)
+                rc = sqlite3_close(handle);
+            return rc == 0;
+        }
+    }
+
+    readonly SafeSqliteHandle database;
+    internal SafeSqliteHandle Handle => database;
 
     internal sealed class Row() : Dictionary<string,string>(StringComparer.OrdinalIgnoreCase)
     {
@@ -29,8 +51,10 @@ internal sealed class ToolboxTables : IDisposable
         if (!File.Exists(file)) throw new FileNotFoundException("找不到 Toolbox 数据库。", file);
         if (sqlite3_open_v2(file, out database, 1, 0) != 0)
         {
-            var error = Error();
-            Dispose();
+            var error = database.IsInvalid
+                ? new InvalidOperationException("Toolbox 只读查询失败。")
+                : Error();
+            database.Dispose();
             throw error;
         }
     }
@@ -39,7 +63,7 @@ internal sealed class ToolboxTables : IDisposable
 
     internal Row[] Read(string table)
     {
-        ObjectDisposedException.ThrowIf(database == 0, this);
+        ObjectDisposedException.ThrowIf(database.IsClosed || database.IsInvalid, this);
         if (table.Length is 0 or > 200 || table.Contains('\0')) throw new InvalidDataException("表名无效。");
         var sql = "SELECT * FROM \"" + table.Replace("\"", "\"\"") + "\"";
         if (sqlite3_prepare_v2(database, sql, -1, out var stmt, 0) != 0) throw Error();
@@ -65,7 +89,6 @@ internal sealed class ToolboxTables : IDisposable
 
     public void Dispose()
     {
-        if (database != 0) sqlite3_close(database);
-        database = 0;
+        database.Dispose();
     }
 }

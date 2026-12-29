@@ -30,12 +30,12 @@ public sealed partial class SwTools
         string mountMode = "fastener", string? shaft = null, CancellationToken ct = default) => Do(w => w.Toolbox(action, new(standard, query, offset, limit, item, size,
             lengthMm, display, choices, path, document, part, component, hole, seat, confirm, mountMode, shaft)), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_featureworks"), Description("FeatureWorks。read 读取零件 document 的实体指标、导入节点及可识别类型的特征。recognize 需 confirm=true，指定活动单实体零件 document 或 Parasolid 绝对路径 path 二选一，可用 timeoutSeconds 设置识别超时（默认 120 秒）。SOLIDWORKS 2026 简中原生自动标准模式，在新零件中识别，仅读取当前选项。允许在工作零件中清除自动生成的空 Tables。返回新 document，核对 verified、误差和未识别节点后另存。")]
+    [McpServerTool(Name = "sw_featureworks"), Description("FeatureWorks。read 读取零件 document 的实体指标、导入节点及可识别类型的特征。recognize 需 confirm=true，指定活动单实体零件 document 或 Parasolid 绝对路径 path 二选一，可用 timeoutSeconds 设置识别超时（默认 120 秒）。优先尝试原生 IFeatureWorksApp COM 自动识别（返回 engine=featureworks_com，不要求简中界面）；若原生 COM 不可用或受前置状态阻断则自动记录诊断并无缝回退到 SOLIDWORKS 2026 简中原生 UI 自动标准模式（允许在工作零件中清除自动生成的空 Tables）。返回新 document，核对 verified、误差和未识别节点后另存。")]
     public Task<CallToolResult> FeatureWorks(string action = "read", string? document = null, string? path = null,
         bool confirm = false, int timeoutSeconds = 120, CancellationToken ct = default) =>
         Do(w => w.FeatureWorks(action, document, path, confirm, timeoutSeconds), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_scanto3d"), Description("SOLIDWORKS 2026 ScanTo3D。空实例 load。file 用 path 查看区域，多区域通过 region 从 1 逐一导入。import 读本地三角面 STL、PLY 或 OBJ 几何，mmPerUnit 默认为 1，创建零件。以下指定活动零件 document。read 读网格数。mesh 从 1 指定网格，offset、顶点和三角面索引从 0 开始，返回毫米点和三角面。surface 简中曲面向导对单一闭合网格自动重建，detail 0..100。fit 用网格或 facetIndices 拟合 plane/sphere/cylinder/cone，轴类可给 axis 方向。output=report 只分析，surface 或 solid 需指定 toleranceMm 限制最大拟合误差，生成完整规则面或实体。导入及写入需 confirm=true。需另行保存。")]
+    [McpServerTool(Name = "sw_scanto3d"), Description("SOLIDWORKS 2026 ScanTo3D。空实例 load。file 用 path 查看区域，多区域通过 region 从 1 逐一导入。import 读本地三角面 STL、PLY 或 OBJ 几何，mmPerUnit 默认为 1，创建零件。以下指定活动零件 document。read 读网格数与原生向导可用性（SurfaceWizard/MeshPrepWizard/CurveWizard/DeviationAnalysis）。export 需 path（.stl/.obj/.xyz/.wrl/.3ds，拒绝覆盖）与 confirm=true，调用原生 IReveng 无 UI 导出网格。mesh 从 1 指定网格，offset、顶点和三角面索引从 0 开始，返回毫米点和三角面。surface 曲面向导（支持简中与英文界面）对单一闭合网格自动重建，detail 0..100。fit 用网格或 facetIndices 拟合 plane/sphere/cylinder/cone，轴类可给 axis 方向。output=report 只分析，surface 或 solid 需指定 toleranceMm 限制最大拟合误差，生成完整规则面或实体。导入、导出及写入需 confirm=true。需另行保存。")]
     public Task<CallToolResult> ScanTo3D(string action = "read", string? document = null, string? path = null,
         double mmPerUnit = 1, int? region = null, int mesh = 1, int offset = 0, int limit = 50, string shape = "plane",
         string output = "report", double[]? axis = null, int[]? facetIndices = null, double? toleranceMm = null,
@@ -56,14 +56,17 @@ public sealed partial class SwTools
         }).ToArray(), note = "仅统计已进入服务操作的请求，重启清零。按实机验收报告确认结果。"
     }, ct, outsideComQueue: true);
 
-    [McpServerTool(Name = "sw_drawing"), Description("工程图 action=read 读取当前页、视图、比例、尺寸和引用。view 用已保存的 model 文档句柄、viewName（*Front 等）及图纸坐标 xMm/yMm 添加视图。section/detail 用 parentView 句柄、label 和目标 xMm/yMm。sectionLineMm 为图纸坐标的两端点 [x1,y1,x2,y2]（支持 reverse 翻转剖视方向），detail 需要 centerMm=[x,y]、radiusMm 和 scale。move 移动独立视图。layout 按当前独立视图的相对行列居中排版，marginsMm 按左下右上留白，gapMm 控制视图间距。dimensions 导入模型尺寸。mark 在当前尺寸旁放置独立的静态编号气泡，需检查排布，不创建 Inspection 工程。用 sw_document_save 导出 PDF 或 SLDDRW。")]
+    [McpServerTool(Name = "sw_drawing"), Description("工程图 action=read 读取当前页、视图、比例、尺寸和引用。view 用已保存的 model 文档句柄、viewName（*Front 等）及图纸坐标 xMm/yMm 添加视图。section/detail 用 parentView 句柄、label 和目标 xMm/yMm。sectionLineMm 为图纸坐标的两端点 [x1,y1,x2,y2]（支持 reverse 翻转剖视方向），detail 需要 centerMm=[x,y]、radiusMm 和 scale。move 移动独立视图。layout 按当前独立视图的相对行列居中排版，marginsMm 按左下右上留白，gapMm 控制视图间距。dimensions 导入模型尺寸。mark 在当前尺寸旁放置独立的静态编号气泡，需检查排布，不创建 Inspection 工程。auto_probe（document 可传 session）通过常驻 BridgeAddin 同进程探测 SW 2026 SWAutoDrawingsAddIn 与 ONNX 模型状态；auto_generate（需已保存的零件/装配体 document 或 model、saveFolder、confirm=true，可选 drawingStandard 与 template，拒绝覆盖已有 .slddrw）同进程触发 SW 2026 自动出图并轮询终态，不可用或失败时返回诊断并提示改用常规 sw_drawing 工作流。用 sw_document_save 导出 PDF 或 SLDDRW。")]
     public Task<CallToolResult> Drawing(string document, string action = "read", string? model = null,
         string viewName = "*Front", double? xMm = null, double? yMm = null, double scale = 1,
         string? parentView = null, string? label = null, double[]? sectionLineMm = null, bool reverse = false,
         double[]? centerMm = null, double? radiusMm = null, double[]? marginsMm = null, double gapMm = 15,
+        string? saveFolder = null, string? drawingStandard = null, string? template = null, bool confirm = false,
         CancellationToken ct = default) => Do(w => w.Drawing(document, action, model, viewName, xMm, yMm, scale,
-            parentView, label, sectionLineMm, reverse, centerMm, radiusMm, marginsMm, gapMm), ct,
-            quietEvents: !string.Equals(action?.Trim(), "read", StringComparison.OrdinalIgnoreCase));
+            parentView, label, sectionLineMm, reverse, centerMm, radiusMm, marginsMm, gapMm,
+            saveFolder, drawingStandard, template, confirm), ct,
+            quietEvents: !string.Equals(action?.Trim(), "read", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(action?.Trim(), "auto_probe", StringComparison.OrdinalIgnoreCase));
 
     [McpServerTool(Name = "sw_drawing_annotation"), Description("活动图纸的 BOM、技术要求和尺寸公差。read 回读表格、技术要求与各尺寸公差。bom 对装配视图 view 在 xMm/yMm 插入零件表，可传 .sldbomtbt 模板和 bomType=parts/top/indented。note 用 text、tag、xMm、yMm 添加技术要求。tolerance 对 display 句柄设置模型尺寸公差，必须指定同一已打开的可写 model 句柄及 confirm=true，toleranceType=bilateral/limits/symmetric/basic/none，lowerMm、upperMm 为带符号线性偏差。需另行保存模型和图纸。")]
     public Task<CallToolResult> DrawingAnnotation(string document, string action = "read", string? view = null,
@@ -97,14 +100,33 @@ public sealed partial class SwTools
         bool confirm = false, CancellationToken ct = default) =>
         Do(w => w.Visualize(document, action, outputDirectory, width, height, passes, settings, confirm, ct), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_dfmxpress"), Description("DFMXpress 原生规则检查。status（默认）查插件与面板状态，load 加载插件，start 打开面板。run 在活动零件运行原厂规则，读取任务窗格结果树，process=current/milling/turning/sheet-metal/injection。临时切换制造过程后恢复。results 仅读当前树，不保证仍对应最新模型。close 关闭面板。run/close 要求 confirm=true，需可见桌面。")]
+    [McpServerTool(Name = "sw_dfmxpress"), Description("DFMXpress 原生规则检查。status（默认）查插件与面板状态，load 加载插件，start 打开面板。run 在活动零件运行原厂规则，优先通过 IDFMEngine 原生 COM（SetPartType/InvokeValidator）触发，必要时平滑回退到控件点击路径；支持简体中文与英文结果树分组（含通过/失败/忽略规则），process=current/milling/turning/sheet-metal/injection，临时切换制造过程后恢复。results 仅读当前树，不保证仍对应最新模型。close 关闭面板。run/close 要求 confirm=true，需可见桌面。")]
     public Task<CallToolResult> DfmXpress(string action = "status", string? document = null, string process = "current",
         bool confirm = false, CancellationToken ct = default) => Do(w => w.DfmXpress(action, document, process, confirm), ct,
             quietEvents: action?.Trim().ToLowerInvariant() is not ("status" or "results"));
 
-    [McpServerTool(Name = "sw_events"), Description("通过 COM 连接点订阅应用和文档事件。start 可指定 document 和 trackAddIns=true。后者仅在查询时采样插件回调变化。read 读取 after 序号之后的记录（可用 limit 限制单次返回条数），stop 取消全部订阅。最多保留 512 条，重启清空。")]
+    [McpServerTool(Name = "sw_events"), Description("通过 COM 连接点订阅应用、文档及可选活动视图事件。start 可指定 document、trackAddIns=true（查询时采样插件回调变化）、trackIdle=true（>=1000ms 节流空闲事件）和 trackView=true（需指定 document，订阅活动视图显示模式/选集清除/销毁及 >=500ms 节流视图变换，不订阅每帧重绘）。read 读取 after 序号之后的记录（可用 limit 限制单次返回条数），stop 取消全部订阅。最多保留 512 条，重启清空。")]
     public Task<CallToolResult> Events(string action = "read", string? document = null, long after = 0, int limit = 100, bool trackAddIns = false,
-        CancellationToken ct = default) => Do(w => w.Events(action, document, after, limit, trackAddIns), ct);
+        bool trackIdle = false, bool trackView = false, CancellationToken ct = default) =>
+        Do(w => w.Events(action, document, after, limit, trackAddIns, trackIdle, trackView), ct);
+
+    [McpServerTool(Name = "sw_docmgr"), Description("SwDocumentMgr 无头文档读写服务（独立于 SwWorker COM 队列，不启动 SLDWORKS.exe）。仅从环境变量 SW_DM_LICENSE_KEY 读取用户自带授权密钥。action=status（默认）查询注册、Interop 与密钥状态；read（需 path，可选 configuration、includeReferences、includeComponents、includeTables）无头读取文件版本/摘要、自定义属性、配置、质量属性、切割清单、外部引用、组件树与 BOM 表格；set_property/delete_property（需 path、propertyName、confirm=true 及可选 configuration、propertyValue、propertyType=text/number/yesno/date/equation）无头修改属性并保存；thumbnail（需 path、outputPath，拒绝覆盖）导出预览 PNG 缩略图。")]
+    public Task<CallToolResult> DocMgr(string action = "status", string? path = null, string? configuration = null,
+        string? propertyName = null, string? propertyValue = null, string propertyType = "text",
+        string? outputPath = null, bool includeReferences = false, bool includeComponents = false,
+        bool includeTables = false, bool confirm = false, CancellationToken ct = default) =>
+        Do(_ => DocumentManagerService.Execute(action, path, configuration, propertyName, propertyValue,
+            propertyType, outputPath, includeReferences, includeComponents, includeTables, confirm),
+            ct, outsideComQueue: true);
+
+    [McpServerTool(Name = "sw_bridge"), Description("Tier 3 统一常驻轻量进程内桥接器（SolidworksMcp.BridgeAddin.dll，含 Shadow-Copy 热升级隔离）。action=status（默认）查询桥接部署、影子副本、协议版本、能力清单与 trackingCookie（load=false 纯只读不加载，load=true 按需加载并返回实时协议信息）；brep_summary（需零件 document）单次进程内汇总可见实体包围盒、面/边数、表面积与解析曲面类型统计（自动激活并在 finally 恢复）；assembly_transforms（需装配体 document）单次进程内批量读取组件位姿矩阵；undo_begin/undo_finish/undo_step/undo_marker（写操作需 document 与 confirm=true，可选 name、steps=1..20）控制事务撤销与进程内 ISwUndoAPIHandler 回调标记，undo_events（可选 after、limit、clear）读取撤销/重置日志；track_set/track_get/track_remove/track_find（需 document、entity 句柄或 trackingId 与 topoType=body/face/edge/vertex/all）经 RegisterTrackingDefinition 执行跨重建内存态实体追踪（不随文件保存持久化）。")]
+    public Task<CallToolResult> Bridge(string action = "status", string? document = null, bool load = false,
+        string? name = null, int steps = 1, string? entity = null, int? trackingId = null,
+        string topoType = "all", long after = 0, int limit = 100, bool clear = false, bool confirm = false,
+        CancellationToken ct = default) =>
+        Do(w => w.Bridge(action, document, load, name, steps, entity, trackingId, topoType, after, limit, clear, confirm),
+            ct,
+            quietEvents: action?.Trim().ToLowerInvariant() is not ("status" or "undo_events" or "brep_summary" or "assembly_transforms" or "track_get" or "track_find"));
 
     [McpServerTool(Name = "sw_flow_project"), Description("常规启动的 Flow 原生工程。read 列出文件、网格、特征、引用和参数。clone 从活动的 source 工程派生 projectName，template 用绝对路径 template 创建。set 更新边界常量，要求 uuid、feature、parameter、expected、value。set-mesh 需 uuid、confirm、parameter=7（网格等级）或 8（间隙 m）、expected、value。rebuild 以 uuid、confirm 重建工程并允许重置计算域及网格。build-mesh 用 uuid、confirm 给已保存的工程生成网格，可能使现有结果失效。export 用 uuid 和新 outputPath 导出参数 XML。修改后须另行保存并求解。")]
     public Task<CallToolResult> FlowProject(string document, string action = "read", string? projectName = null, string? source = null,

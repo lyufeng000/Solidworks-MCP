@@ -399,7 +399,7 @@ public sealed partial class SwWorker
         {
             var allBodies = Items(part.GetBodies2(-1, true)).Cast<IBody2>().ToArray();
             if (allBodies.Length > 0 && allBodies.All(b => b.GetType() == 0) && allBodies.Any(NeedsRefinement)
-                && !allBodies.All(b => PolynomialBoundaryVolume(b) != null))
+                && !allBodies.All(HasPolynomialBoundaryGeometry))
                 return SaveRefinedStep(d, allBodies, path);
         }
         var docPath = d.GetPathName();
@@ -417,14 +417,18 @@ public sealed partial class SwWorker
             precision = new { applied = false, method = isInPlaceNative ? "in_place_save3" : "native_export", requested = precise }, document = DocInfo(d) };
     }
 
-    IEnumerable<IFeature> Features(IModelDoc2 d)
+    static IEnumerable<IFeature> Features(IModelDoc2 d)
     {
-        var seen = new HashSet<string>();
+        var seen = new HashSet<nint>();
         IEnumerable<IFeature> Walk(IFeature? f, bool sub)
         {
             for (; f != null; f = (sub ? f.GetNextSubFeature() : f.GetNextFeature()) as IFeature)
             {
-                if (!seen.Add(Ref(f, Ref(d)))) continue;
+                nint ptr = Marshal.GetIUnknownForObject(f);
+                bool added;
+                try { added = seen.Add(ptr); }
+                finally { Marshal.Release(ptr); }
+                if (!added) continue;
                 if (seen.Count > 10000) throw new InvalidOperationException("特征树超过 10000 个节点，请使用底层 API 分段读取。");
                 yield return f;
                 foreach (var child in Walk(f.GetFirstSubFeature() as IFeature, true)) yield return child;
@@ -657,7 +661,14 @@ public sealed partial class SwWorker
         // write on a populated sketch or after a partial native creation.
         bool EmptySketch() => sm.ActiveSketch == sketch && sketch.GetSketchPointsCount2() == 0
             && !Items(sketch.GetSketchSegments()).Any();
-        var result = new List<object>(); bool old = sm.AddToDB; sm.AddToDB = !inferRelations;
+        var result = new List<object>();
+        bool oldAddToDb = sm.AddToDB;
+        bool suppressDisplay = parsed.Length > 1;
+        bool oldDisplay = suppressDisplay && sm.DisplayWhenAdded;
+        Exception? primaryError = null;
+        sm.AddToDB = !inferRelations;
+        if (suppressDisplay && oldDisplay)
+            sm.DisplayWhenAdded = false;
         try
         {
             foreach (var (kind, a, b, c, r) in parsed)
@@ -686,7 +697,23 @@ public sealed partial class SwWorker
                 result.Add(new { kind, objects = Pack(value, document) });
             }
         }
-        finally { sm.AddToDB = old; }
+        catch (Exception ex)
+        {
+            primaryError = ex;
+            throw;
+        }
+        finally
+        {
+            RunCleanup(primaryError, () =>
+            {
+                sm.AddToDB = oldAddToDb;
+                if (suppressDisplay && oldDisplay)
+                {
+                    sm.DisplayWhenAdded = oldDisplay;
+                    try { d.GraphicsRedraw2(); } catch { }
+                }
+            }, "批量创建草图实体后恢复草图状态失败");
+        }
         return new { entities = result, constrainedStatus = sm.ActiveSketch!.GetConstrainedStatus() };
     }
 
@@ -814,20 +841,58 @@ public sealed partial class SwWorker
         return new { name, systemValue = dim.SystemValue, validation = Validate(document) };
     }
 
+    static string? TryRenameFeature(IFeature feature, string? requestedName)
+    {
+        if (string.IsNullOrWhiteSpace(requestedName)) return null;
+        string target = requestedName.Trim();
+        try
+        {
+            feature.Name = target;
+        }
+        catch (Exception ex)
+        {
+            return $"特征重命名为 \"{target}\" 失败（{ex.Message}），保留实际名称 \"{feature.Name}\"。";
+        }
+        string actual = feature.Name ?? "";
+        if (!string.Equals(actual, target, StringComparison.Ordinal))
+            return $"请求的特征名 \"{target}\" 未生效（可能重名或包含非法字符），实际名称为 \"{actual}\"。";
+        return null;
+    }
+
     public object FullyDefine(string document, string? datum = null, int relationMask = 0)
     {
-        var d = Document(document); var sm = d.SketchManager; Need(sm.ActiveSketch != null, "需要编辑中的草图。");
+        var d = Document(document);
+        var sm = d.SketchManager;
+        var activeSketch = sm.ActiveSketch ?? throw new InvalidOperationException("需要编辑中的草图。");
+        Need(!activeSketch.Is3D(), "FullyDefineSketch 不支持三维草图，请对二维草图使用或手动添加三维草图尺寸与关系。");
         Need(relationMask is >= 0 and <= 1023, "relationMask 必须是 swSketchFullyDefineRelationType_e 的位掩码。");
-        object? origin = datum == null ? null : Resolve(datum);
-        if (origin == null)
+        var originSketch = Features(d).FirstOrDefault(f => f.GetTypeName2() == "OriginProfileFeature")?.GetSpecificFeature2() as ISketch;
+        object? origin;
+        if (datum != null)
         {
-            var originSketch = Features(d).FirstOrDefault(f => f.GetTypeName2() == "OriginProfileFeature")?.GetSpecificFeature2() as ISketch;
+            Need(!string.IsNullOrWhiteSpace(datum), "datum 句柄不能为空白。");
+            var resolved = Resolve(datum);
+            Need(owners.TryGetValue(datum, out var datumOwner) && datumOwner == document,
+                "datum 必须属于当前活动文档，不允许跨文档基准对象。");
+            bool validDatum = resolved switch
+            {
+                ISketchPoint sp => Same(sp.GetSketch(), activeSketch) || (originSketch != null && Same(sp.GetSketch(), originSketch)),
+                ISketchSegment seg => Same(seg.GetSketch(), activeSketch),
+                IFeature feat => feat.GetTypeName2() is "RefPlane" or "RefAxis" or "OriginProfileFeature" or "CoordSys" or "RefPoint",
+                IEdge or IVertex or IFace2 => true,
+                _ => false
+            };
+            Need(validDatum, "datum 必须是当前活动草图中的点/线段，或当前文档的原点、基准面、基准轴、边或顶点。");
+            origin = resolved;
+        }
+        else
+        {
             origin = Items(originSketch?.GetSketchPoints2()).FirstOrDefault();
         }
         Need(origin != null, "未找到原点，请通过 datum 指定尺寸基准实体句柄。");
         d.ClearSelection2(true);
         int result = sm.FullyDefineSketch(true, relationMask != 0, relationMask, true, 1, origin, 1, origin, 0, 0);
-        return new { apiStatus = result, constrainedStatus = sm.ActiveSketch!.GetConstrainedStatus(), note = "以明确基准补齐尺寸；API 返回码未定义，以实际约束状态为准。设计意图需核对尺寸、关系及读回。" };
+        return new { apiStatus = result, constrainedStatus = activeSketch.GetConstrainedStatus(), note = "以明确基准补齐尺寸；API 返回码未定义，以实际约束状态为准。设计意图需核对尺寸、关系及读回。" };
     }
 
     public object Extrude(string document, string sketch, double depthMm, bool cut, string endCondition, bool reverse, string? name)
@@ -851,9 +916,9 @@ public sealed partial class SwWorker
             IFeature f = Required<IFeature>(cut
                 ? d.FeatureManager.FeatureCut4(true, false, reverse, end, 0, depth, 0, false, false, false, false, 0, 0, false, false, false, false, false, true, true, false, false, false, 0, 0, false, false)
                 : d.FeatureManager.FeatureExtrusion3(true, false, reverse, end, 0, depth, 0, false, false, false, false, 0, 0, false, false, false, false, true, true, true, 0, 0, false), "拉伸");
-            if (!string.IsNullOrWhiteSpace(name)) f.Name = name;
+            string? renameWarning = TryRenameFeature(f, name);
             d.ClearSelection2(true);
-            return new { feature = Pack(f, document), name = f.Name, validation = Validate(document) };
+            return new { feature = Pack(f, document), name = f.Name, renameWarning, validation = Validate(document) };
         }
         catch (Exception ex)
         {
@@ -866,20 +931,107 @@ public sealed partial class SwWorker
         }
     }
 
+    void ReleaseIfUnregisteredCom(object? obj)
+    {
+        if (obj == null || !Marshal.IsComObject(obj)) return;
+        nint ptr = Marshal.GetIUnknownForObject(obj);
+        bool tracked;
+        try { tracked = identities.ContainsKey(ptr); }
+        finally { Marshal.Release(ptr); }
+        if (!tracked) SafeReleaseCom(obj);
+    }
+
     public object Geometry(string document, string kind, int offset, int limit)
     {
         var d = Document(document, false); Need(d is IPartDoc, "sw_geometry 用于零件；装配零件通过 component/model 及对应实体 API 查询。");
         Need(offset >= 0 && limit is > 0 and <= 200, "offset >= 0，limit 1..200。");
+        if (kind is not ("bodies" or "faces" or "edges"))
+            throw new ArgumentException("kind=bodies/faces/edges。");
+
         var bodies = Items(((IPartDoc)d).GetBodies2(-1, false)).Cast<IBody2>().ToArray();
-        var rows = new List<object>();
+        long windowStart = offset;
+        long windowEnd = (long)offset + limit;
+        var items = new List<object>(Math.Min(limit, 200));
+
+        if (kind == "bodies")
+        {
+            for (int i = 0; i < bodies.Length; i++)
+            {
+                var body = bodies[i];
+                if (i >= windowStart && i < windowEnd)
+                {
+                    items.Add(new
+                    {
+                        handle = Ref(body, document),
+                        name = body.Name,
+                        solid = body.GetType() == 0,
+                        exactBoxMm = ExactBox(body),
+                        faces = body.GetFaceCount(),
+                        edges = body.GetEdgeCount()
+                    });
+                }
+                else
+                {
+                    ReleaseIfUnregisteredCom(body);
+                }
+            }
+            return new { total = bodies.Length, offset, items, lengthUnit = "mm" };
+        }
+
+        int total = 0;
         foreach (var body in bodies)
         {
-            if (kind == "bodies") rows.Add(new { handle = Ref(body, document), name = body.Name, solid = body.GetType() == 0, exactBoxMm = ExactBox(body), faces = Items(body.GetFaces()).Length, edges = Items(body.GetEdges()).Length });
-            else if (kind == "faces") foreach (IFace2 f in Items(body.GetFaces())) rows.Add(new { handle = Ref(f, document), areaMm2 = f.GetArea() * 1e6, normal = Pack(f.Normal), approximateBoxMm = (f.GetBox() as double[])?.Select(v => v * 1000), surface = Pack(f.GetSurface(), document) });
-            else if (kind == "edges") foreach (IEdge e in Items(body.GetEdges())) rows.Add(new { handle = Ref(e, document), startMm = Point(e.GetStartVertex()), endMm = Point(e.GetEndVertex()), curve = Pack(e.GetCurve(), document) });
-            else throw new ArgumentException("kind=bodies/faces/edges。");
+            int count = kind == "faces" ? body.GetFaceCount() : body.GetEdgeCount();
+            long bodyStart = total;
+            bool overlapsWindow = count < 0 || (bodyStart < windowEnd && bodyStart + count > windowStart);
+
+            if (!overlapsWindow)
+            {
+                total += count;
+                ReleaseIfUnregisteredCom(body);
+                continue;
+            }
+
+            var rawItems = Items(kind == "faces" ? body.GetFaces() : body.GetEdges());
+            int actualCount = rawItems.Length;
+            for (int i = 0; i < actualCount; i++)
+            {
+                long globalIdx = bodyStart + i;
+                var raw = rawItems[i];
+                if (globalIdx >= windowStart && globalIdx < windowEnd)
+                {
+                    if (kind == "faces" && raw is IFace2 f)
+                    {
+                        items.Add(new
+                        {
+                            handle = Ref(f, document),
+                            areaMm2 = f.GetArea() * 1e6,
+                            normal = Pack(f.Normal),
+                            approximateBoxMm = (f.GetBox() as double[])?.Select(v => v * 1000).ToArray(),
+                            surface = Pack(f.GetSurface(), document)
+                        });
+                    }
+                    else if (kind == "edges" && raw is IEdge e)
+                    {
+                        items.Add(new
+                        {
+                            handle = Ref(e, document),
+                            startMm = Point(e.GetStartVertex()),
+                            endMm = Point(e.GetEndVertex()),
+                            curve = Pack(e.GetCurve(), document)
+                        });
+                    }
+                }
+                else
+                {
+                    ReleaseIfUnregisteredCom(raw);
+                }
+            }
+            total += actualCount;
+            ReleaseIfUnregisteredCom(body);
         }
-        return new { total = rows.Count, offset, items = rows.Skip(offset).Take(limit), lengthUnit = "mm" };
+
+        return new { total, offset, items, lengthUnit = "mm" };
     }
     static double[]? Point(object? vertex) => (vertex as IVertex)?.GetPoint() is double[] a ? a.Select(v => v * 1000).ToArray() : null;
     static double[] ExactBox(IBody2 b)

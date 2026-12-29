@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -13,6 +14,9 @@ internal sealed record ParsedInvocation(JsonObject Args, bool Pretty);
 
 internal static class CliArgParser
 {
+    static readonly ConcurrentDictionary<ToolDescriptor, Dictionary<string, ParamDescriptor>> ParamLookupCache = new();
+    static readonly ConcurrentDictionary<ToolDescriptor, Dictionary<string, ParamDescriptor>> ParamByNameCache = new();
+
     public static ParsedInvocation ParseForTool(ToolDescriptor tool, string[] tokens)
     {
         var paramLookup = BuildParamLookup(tool);
@@ -220,7 +224,7 @@ internal static class CliArgParser
         ValidateArgsObject(tool, argsObj);
         var methodParams = tool.Method.GetParameters();
         var bound = new object?[methodParams.Length];
-        var descByName = tool.Parameters.ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
+        var descByName = GetParamByNameLookup(tool);
 
         for (int i = 0; i < methodParams.Length; i++)
         {
@@ -239,7 +243,10 @@ internal static class CliArgParser
             else if (pd.HasDefault)
             {
                 if (mp.ParameterType == typeof(JsonElement) && pd.DefaultValue is JsonObject defObj)
-                    bound[i] = JsonDocument.Parse(defObj.ToJsonString(CliJson.Compact)).RootElement.Clone();
+                {
+                    using var doc = JsonDocument.Parse(defObj.ToJsonString(CliJson.Compact));
+                    bound[i] = doc.RootElement.Clone();
+                }
                 else
                     bound[i] = mp.HasDefaultValue ? mp.DefaultValue : pd.DefaultValue;
             }
@@ -251,22 +258,32 @@ internal static class CliArgParser
         return bound;
     }
 
-    public static Dictionary<string, ParamDescriptor> BuildParamLookup(ToolDescriptor tool)
-    {
-        var map = new Dictionary<string, ParamDescriptor>(StringComparer.OrdinalIgnoreCase);
-        foreach (var p in tool.Parameters)
+    static Dictionary<string, ParamDescriptor> GetParamByNameLookup(ToolDescriptor tool) =>
+        ParamByNameCache.GetOrAdd(tool, static t =>
         {
-            map[p.Name] = p;
-            map[p.NormalizedKey] = p;
-            foreach (var alias in p.Aliases)
+            var map = new Dictionary<string, ParamDescriptor>(t.Parameters.Length, StringComparer.OrdinalIgnoreCase);
+            foreach (var p in t.Parameters)
+                map[p.Name] = p;
+            return map;
+        });
+
+    public static Dictionary<string, ParamDescriptor> BuildParamLookup(ToolDescriptor tool) =>
+        ParamLookupCache.GetOrAdd(tool, static t =>
+        {
+            var map = new Dictionary<string, ParamDescriptor>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in t.Parameters)
             {
-                var trimmed = alias.TrimStart('-');
-                map[trimmed] = p;
-                map[ToolRegistry.NormalizeKey(trimmed)] = p;
+                map[p.Name] = p;
+                map[p.NormalizedKey] = p;
+                foreach (var alias in p.Aliases)
+                {
+                    var trimmed = alias.TrimStart('-');
+                    map[trimmed] = p;
+                    map[ToolRegistry.NormalizeKey(trimmed)] = p;
+                }
             }
-        }
-        return map;
-    }
+            return map;
+        });
 
     static ParamDescriptor? ResolveParam(Dictionary<string, ParamDescriptor> lookup, string rawKey)
     {

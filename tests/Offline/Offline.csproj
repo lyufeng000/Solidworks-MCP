@@ -8,12 +8,15 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/SolidworksMcp/ToolboxRules.cs" />
+    <Compile Include="../../src/SolidworksMcp/ToolboxTables.cs" />
+    <Compile Include="../../src/SolidworksMcp/SustainabilitySplashMatcher.cs" />
     <Compile Include="../../src/SolidworksMcp/VisualProject.cs" />
     <Compile Include="../../src/SolidworksMcp/ScanMesh.cs" />
     <Compile Include="../../src/SolidworksMcp/ScanFit.cs" />
     <Compile Include="../../src/SolidworksMcp/ScanFiles.cs" />
     <Compile Include="../../src/SolidworksMcp/EngineeringMath.cs" />
     <Compile Include="../../src/SolidworksMcp/SafeXml.cs" />
+    <Compile Include="../../src/SolidworksMcp/MaterialLibraryCache.cs" />
     <Compile Include="../../src/SolidworksMcp/SustainabilityXlsx.cs" />
     <Compile Include="../../src/SolidworksMcp/DesignCheckerStandard.cs" />
     <Compile Include="../../src/SolidworksMcp/PlasticsStudyFiles.cs" />
@@ -34,6 +37,14 @@
     <Compile Include="../../src/SolidworksMcp/Cli/CliArgParser.cs" />
     <Compile Include="../../src/SolidworksMcp/Cli/BatchEngine.cs" />
     <Compile Include="../../src/SolidworksMcp/NativeApiCatalog.cs" />
+    <Compile Include="../../src/SolidworksMcp/Cli/CliHelp.cs" />
     <Compile Include="../../src/SolidworksMcp/Cli/CliDoctor.cs" />
+    <Compile Include="../../src/SolidworksMcp/Cli/SwDaemonServer.Paths.cs" />
+    <Compile Include="../../src/SolidworksMcp/NativeCommands.cs" />
+    <Compile Include="../../src/SolidworksMcp/Events.cs" />
+    <Compile Include="../../src/SolidworksMcp/DfmXpress.cs" />
+    <Compile Include="../../src/SolidworksMcp/ScanSurface.cs" />
+    <Compile Include="../../src/SolidworksMcp/DocumentManagerService.cs" />
+    <Compile Include="../../src/SolidworksMcp/BridgeAddinHost.cs" />
   </ItemGroup>
 </Project>

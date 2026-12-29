@@ -13,6 +13,10 @@ internal static partial class BatchEngine
         string? cwd,
         CancellationToken ct);
 
+    public sealed record BatchUndoHooks(
+        Func<string, CancellationToken, Task<bool>> BeginUndoAsync,
+        Func<string, string, CancellationToken, Task<bool>> FinishUndoAsync);
+
     [GeneratedRegex(@"^\$(?<ref>[A-Za-z0-9_\-]+(?:\.[A-Za-z0-9_\-]+|\[\d+\])*)$", RegexOptions.Compiled)]
     private static partial Regex WholeRefRegex();
 
@@ -166,14 +170,33 @@ internal static partial class BatchEngine
         }
     }
 
+    static bool IsAtomicUndoCandidate(ToolDescriptor tool, JsonObject resolvedArgs, out string documentHandle)
+    {
+        documentHandle = "";
+        if (tool.ReadOnly) return false;
+        if (tool.Group.Equals("doc", StringComparison.OrdinalIgnoreCase) &&
+            tool.Action.ToLowerInvariant() is "new" or "open" or "close" or "connect" or "list" or "status" or "capabilities" or "headless" or "coverage" or "events" or "addins")
+            return false;
+        if (!TryGetPropertyIgnoreCase(resolvedArgs, "document", out var docNode)
+            || docNode is not JsonValue jv
+            || !jv.TryGetValue<string>(out var handle)
+            || string.IsNullOrWhiteSpace(handle)
+            || handle.Trim().Equals("session", StringComparison.OrdinalIgnoreCase))
+            return false;
+        documentHandle = handle.Trim();
+        return true;
+    }
+
     public static async Task<(bool Ok, JsonObject Payload)> ExecuteAsync(
         JsonNode batchInput,
         string? cwd,
         StepInvoker invoker,
-        CancellationToken ct)
+        CancellationToken ct,
+        BatchUndoHooks? undoHooks = null)
     {
         JsonArray stepsArray;
         bool stopOnError = true;
+        bool atomicUndo = false;
 
         if (batchInput is JsonArray arr)
         {
@@ -185,13 +208,18 @@ internal static partial class BatchEngine
                 throw new CliArgumentException("batch JSON 必须包含 \"steps\" 数组，或直接传入步骤数组 [...] 。");
             stepsArray = s;
             foreach (var field in obj)
-                if (field.Key is not ("steps" or "stopOnError" or "stop_on_error"))
+                if (field.Key is not ("steps" or "stopOnError" or "stop_on_error" or "atomicUndo" or "atomic_undo"))
                     throw new CliArgumentException($"batch 未知字段 {field.Key}。");
             if (obj.ContainsKey("stopOnError") && obj.ContainsKey("stop_on_error"))
                 throw new CliArgumentException("stopOnError 重复。");
             if ((obj.TryGetPropertyValue("stopOnError", out var option) || obj.TryGetPropertyValue("stop_on_error", out option))
                 && (option is not JsonValue sv || !sv.TryGetValue<bool>(out stopOnError)))
                 throw new CliArgumentException("stopOnError 必须是布尔值。");
+            if (obj.ContainsKey("atomicUndo") && obj.ContainsKey("atomic_undo"))
+                throw new CliArgumentException("atomicUndo 重复。");
+            if ((obj.TryGetPropertyValue("atomicUndo", out var undoOpt) || obj.TryGetPropertyValue("atomic_undo", out undoOpt))
+                && (undoOpt is not JsonValue uv || !uv.TryGetValue<bool>(out atomicUndo)))
+                throw new CliArgumentException("atomicUndo 必须是布尔值。");
         }
         else
         {
@@ -211,74 +239,113 @@ internal static partial class BatchEngine
         int completed = 0;
         string? failedStep = null;
         bool allOk = true;
+        string? undoDocument = null;
+        bool undoRecorded = false;
+        bool undoFinished = false;
+        string? undoWarning = null;
 
-        for (int i = 0; i < plan.Count; i++)
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            var (stepId, tool, rawArgs, require) = plan[i];
-            try
+            for (int i = 0; i < plan.Count; i++)
             {
-                var resolvedArgs = (JsonObject)ResolveNode(rawArgs, stepId, dataById, envById, prevData, prevEnv)!;
-                var (stepOk, data, err, env) = await invoker(tool, resolvedArgs, cwd, ct);
-                var stepRes = new JsonObject
+                ct.ThrowIfCancellationRequested();
+                var (stepId, tool, rawArgs, require) = plan[i];
+                try
                 {
-                    ["id"] = stepId,
-                    ["cmd"] = tool.FullCommand,
-                    ["ok"] = stepOk
-                };
-                if (stepOk)
-                {
-                    stepRes["data"] = data?.DeepClone();
-                    // A postcondition is a hard stop. The COM operation has already run.
-                    if (require != null && CheckResult(data, require) is string failure)
+                    var resolvedArgs = (JsonObject)ResolveNode(rawArgs, stepId, dataById, envById, prevData, prevEnv)!;
+                    if (atomicUndo && !undoRecorded && undoHooks != null && IsAtomicUndoCandidate(tool, resolvedArgs, out var docHandle))
                     {
-                        stepRes["ok"] = false;
-                        stepRes["executed"] = true;
-                        stepRes["type"] = "RequirementFailed";
-                        stepRes["error"] = failure;
-                        results.Add(stepRes);
-                        failedStep ??= stepId;
-                        allOk = false;
-                        break;
+                        try
+                        {
+                            if (await undoHooks.BeginUndoAsync(docHandle, ct))
+                            {
+                                undoDocument = docHandle;
+                                undoRecorded = true;
+                            }
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            undoWarning = $"开启 atomicUndo 失败：{ex.Message}";
+                        }
                     }
-                    completed++;
+
+                    var (stepOk, data, err, env) = await invoker(tool, resolvedArgs, cwd, ct);
+                    var stepRes = new JsonObject
+                    {
+                        ["id"] = stepId,
+                        ["cmd"] = tool.FullCommand,
+                        ["ok"] = stepOk
+                    };
+                    if (stepOk)
+                    {
+                        stepRes["data"] = data?.DeepClone();
+                        // A postcondition is a hard stop. The COM operation has already run.
+                        if (require != null && CheckResult(data, require) is string failure)
+                        {
+                            stepRes["ok"] = false;
+                            stepRes["executed"] = true;
+                            stepRes["type"] = "RequirementFailed";
+                            stepRes["error"] = failure;
+                            results.Add(stepRes);
+                            failedStep ??= stepId;
+                            allOk = false;
+                            break;
+                        }
+                        completed++;
+                    }
+                    else
+                    {
+                        stepRes["error"] = err ?? "命令执行失败。";
+                        if (env != null && env["type"] != null) stepRes["type"] = env["type"]?.DeepClone();
+                        allOk = false;
+                        failedStep ??= stepId;
+                    }
+                    results.Add(stepRes);
+
+                    dataById[stepId] = data;
+                    dataById[i.ToString(CultureInfo.InvariantCulture)] = data;
+                    envById[stepId] = env;
+                    envById[i.ToString(CultureInfo.InvariantCulture)] = env;
+                    prevData = data;
+                    prevEnv = env;
+
+                    if (!stepOk && (stopOnError || require != null)) break;
                 }
-                else
+                catch (OperationCanceledException)
                 {
-                    stepRes["error"] = err ?? "命令执行失败。";
-                    if (env != null && env["type"] != null) stepRes["type"] = env["type"]?.DeepClone();
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    prevData = null;
+                    prevEnv = null;
+                    results.Add(new JsonObject
+                    {
+                        ["id"] = stepId,
+                        ["cmd"] = tool.FullCommand,
+                        ["ok"] = false,
+                        ["error"] = ex.Message
+                    });
                     allOk = false;
                     failedStep ??= stepId;
+                    if (stopOnError || require != null) break;
                 }
-                results.Add(stepRes);
-
-                dataById[stepId] = data;
-                dataById[i.ToString(CultureInfo.InvariantCulture)] = data;
-                envById[stepId] = env;
-                envById[i.ToString(CultureInfo.InvariantCulture)] = env;
-                prevData = data;
-                prevEnv = env;
-
-                if (!stepOk && (stopOnError || require != null)) break;
             }
-            catch (OperationCanceledException)
+        }
+        finally
+        {
+            if (undoRecorded && undoDocument != null && undoHooks != null)
             {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                prevData = null;
-                prevEnv = null;
-                results.Add(new JsonObject
+                try
                 {
-                    ["id"] = stepId,
-                    ["cmd"] = tool.FullCommand,
-                    ["ok"] = false,
-                    ["error"] = ex.Message
-                });
-                allOk = false;
-                failedStep ??= stepId;
-                if (stopOnError || require != null) break;
+                    undoFinished = await undoHooks.FinishUndoAsync(undoDocument, "SolidworksMcp.Batch", CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    undoWarning = string.IsNullOrEmpty(undoWarning)
+                        ? $"关闭 atomicUndo 失败：{ex.Message}"
+                        : $"{undoWarning}; 关闭 atomicUndo 失败：{ex.Message}";
+                }
             }
         }
 
@@ -290,6 +357,15 @@ internal static partial class BatchEngine
             ["failedStep"] = failedStep,
             ["results"] = results
         };
+        if (atomicUndo)
+        {
+            payload["atomicUndo"] = true;
+            payload["atomicUndoDocument"] = undoDocument;
+            payload["atomicUndoRecorded"] = undoRecorded;
+            payload["atomicUndoFinished"] = undoFinished;
+            if (!string.IsNullOrEmpty(undoWarning))
+                payload["atomicUndoWarning"] = undoWarning;
+        }
         return (allOk, payload);
     }
 

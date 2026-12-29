@@ -110,6 +110,8 @@ class Client:
             timeout = 360
         if tool_name == "sw_flow_project" and arguments.get("action") == "build-mesh":
             timeout = 900
+        if tool_name == "sw_drawing" and arguments.get("action") == "auto_generate":
+            timeout = 240
         if tool_name == "sw_flow_run" and arguments.get("nativeExistingProject"):
             timeout = 900
         request_id = self.seq + 1

@@ -829,15 +829,12 @@ public sealed partial class SwWorker
     [MethodImpl(MethodImplOptions.NoInlining)]
     static string ApplySldmatMaterialViaSolidBody(ICWSolidBody cwBody, string dbPath, string materialName, bool preserveNonlinearModelType = false)
     {
-        var xdoc = SafeXml.LoadFile(dbPath);
-        var matElem = xdoc.Descendants("material")
-            .FirstOrDefault(e => string.Equals(e.Attribute("name")?.Value, materialName, StringComparison.Ordinal))
-            ?? xdoc.Descendants("material")
-                .FirstOrDefault(e => string.Equals(e.Attribute("name")?.Value, materialName, StringComparison.OrdinalIgnoreCase))
+        var index = MaterialLibraryCache.GetSldmat(dbPath);
+        var matEntry = index.FindByName(materialName)
             ?? throw new InvalidOperationException($"在材料库 \"{dbPath}\" 中未找到材料节点 \"{materialName}\"。");
 
-        var phys = matElem.Element("physicalproperties")
-            ?? throw new InvalidOperationException($"材料 \"{materialName}\" 缺少 physicalproperties 力学属性定义。");
+        if (!matEntry.HasPhysicalProperties)
+            throw new InvalidOperationException($"材料 \"{materialName}\" 缺少 physicalproperties 力学属性定义。");
 
         CWMaterial? existing = null;
         if (preserveNonlinearModelType)
@@ -857,13 +854,8 @@ public sealed partial class SwWorker
         string[] isotropicProps = ["EX", "NUXY", "DENS", "SIGYLD", "SIGXT", "ALPX", "KX", "C"];
         foreach (var propName in isotropicProps)
         {
-            string? rawVal = phys.Element(propName)?.Attribute("value")?.Value;
-            if (!string.IsNullOrWhiteSpace(rawVal)
-                && double.TryParse(rawVal, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double val)
-                && double.IsFinite(val))
-            {
+            if (matEntry.PhysicalProperties.TryGetValue(propName, out double val) && double.IsFinite(val))
                 cwMat.SetPropertyByName(propName, val, 0);
-            }
         }
 
         int mErr = cwBody.SetSolidBodyMaterial(cwMat);
@@ -933,20 +925,8 @@ public sealed partial class SwWorker
         throw new ArgumentException($"未在 SOLIDWORKS 材料库（{string.Join(", ", candidates.Select(Path.GetFileName).Distinct())}）中找到材料 \"{requestedName}\"；请核对材料名称或改用 custom=true 自定义参数。");
     }
 
-    static string? FindMaterialNameInSldmat(string path, string requestedName)
-    {
-        try
-        {
-            var xdoc = SafeXml.LoadFile(path);
-            var names = xdoc.Descendants("material")
-                .Select(e => e.Attribute("name")?.Value)
-                .Where(n => !string.IsNullOrEmpty(n))
-                .ToList();
-            return names.FirstOrDefault(n => string.Equals(n, requestedName, StringComparison.Ordinal))
-                ?? names.FirstOrDefault(n => string.Equals(n, requestedName, StringComparison.OrdinalIgnoreCase));
-        }
-        catch { return null; }
-    }
+    static string? FindMaterialNameInSldmat(string path, string requestedName) =>
+        MaterialLibraryCache.TryGetSldmat(path)?.FindByName(requestedName)?.Name;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     object AddStudyRestraint(string documentId, ICWStudy study, JsonElement item)

@@ -31,30 +31,29 @@ public sealed partial class SwWorker
 
     // The command availability is not proof that the server granted a seat.
     // Never pass arbitrary IDs from the client to RunCommand.
-    static readonly Dictionary<string, string> SimulationCommands = new(StringComparer.OrdinalIgnoreCase)
+    static readonly Dictionary<string, SwKnownCommand> SimulationCommands = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["standard"] = "swCommands_SimulationStd",
-        ["professional"] = "swCommands_SimulationPro",
-        ["premium"] = "swCommands_SimulationPremium",
-        ["designer"] = "swCommands_SimulationDesigner"
+        ["standard"] = SwKnownCommand.SimulationStd,
+        ["professional"] = SwKnownCommand.SimulationPro,
+        ["premium"] = SwKnownCommand.SimulationPremium,
+        ["designer"] = SwKnownCommand.SimulationDesigner
     };
 
     Dictionary<string, int> EnabledSimulationCommands()
     {
         var enabled = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        if (!catalog.Enums.TryGetValue("swCommands_e", out var commands)) return enabled;
-        foreach (var (edition, name) in SimulationCommands)
+        foreach (var (edition, command) in SimulationCommands)
         {
-            if (!Enum.TryParse(commands, name, out var value)) continue;
-            int id = Convert.ToInt32(value);
+            if (!TryResolveKnownCommandId(command, out int id)) continue;
             if (App.IsCommandEnabled(id)) enabled.Add(edition, id);
         }
         return enabled;
     }
 
-    object RequestSimulationEdition(string edition, int command)
+    object RequestSimulationEdition(string edition, SwKnownCommand command)
     {
-        Need(App.RunCommand(command, ""), $"SOLIDWORKS 未接受 Simulation {edition} 命令，请检查原生插件菜单及许可。");
+        Need(RunKnownCommand(null, command, allowActiveCommand: false, requireEnabled: true),
+            $"SOLIDWORKS 未接受 Simulation {edition} 命令，请检查原生插件菜单及许可。");
         requestedSimulationEdition = edition;
         return TryGetSimulationAddIn() ?? throw new InvalidOperationException(
             $"已发送 Simulation {edition} 命令，但插件尚未就绪。请核对窗口和许可状态，未提交求解。");
@@ -69,7 +68,7 @@ public sealed partial class SwWorker
         // If several seats are possible, respect the administrator's default order.
         if (enabled.Count != 1 || enabled.ContainsKey("designer")) return null;
         var choice = enabled.Single();
-        return RequestSimulationEdition(choice.Key, choice.Value);
+        return RequestSimulationEdition(choice.Key, SimulationCommands[choice.Key]);
     }
 
     sealed record Registration(string Clsid, string? Title, string? ProgId, bool? UserStartup, string Category, bool ServerExists);
@@ -324,10 +323,10 @@ public sealed partial class SwWorker
         if (op == "simulation")
         {
             string edition = (license ?? "").Trim().ToLowerInvariant();
-            Need(SimulationCommands.ContainsKey(edition), "license 必须是 standard/professional/premium/designer。");
+            Need(SimulationCommands.TryGetValue(edition, out var knownCommand), "license 必须是 standard/professional/premium/designer。");
             var available = EnabledSimulationCommands();
             Need(available.TryGetValue(edition, out int command), $"Simulation {edition} 命令未启用。请核对原生插件菜单及许可。");
-            RequestSimulationEdition(edition, command);
+            RequestSimulationEdition(edition, knownCommand);
             return new { action = op, requestedEdition = edition, command, callbackAvailable = true,
                 note = "命令已接受。许可是否满足当前算例须由实际求解确认，不自动重算。" };
         }

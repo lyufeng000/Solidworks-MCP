@@ -1,19 +1,19 @@
 # 实机验证记录
 
-## 当前基线状态（SOLIDWORKS 2026 / 89 工具）
+## 当前基线状态（SOLIDWORKS 2026 / 91 工具）
 
-当前仓库主线已切换至 **SOLIDWORKS 2026（目标主版本 `34`，已对齐审查基线 `34.5.2`）**，共提供 **89 个 MCP 工具**（对应 `scripts/suites.json` 的 14 套常规套件与 `scripts/native-suites.json` 的 14 个原生专项）。SW 2025 已弃用并归档于 `v1.1.1`。
+当前仓库主线已切换至 **SOLIDWORKS 2026（目标主版本 `34`，已对齐审查基线 `34.5.2`）**，共提供 **91 个 MCP 工具**（对应 `scripts/suites.json` 的 14 套常规套件与 `scripts/native-suites.json` 的 14 个原生专项）。SW 2025 已弃用并归档于 `v1.1.1`。
 
 | 阶段 | 状态 | 范围与说明 |
 |---|---|---|
-| 离线构建与静态门禁 | **已覆盖（离线验证）** | `scripts/build.ps1 -TargetYear 2026`（0 错误 0 警告）、`tests/Offline` 离线单测（`-warnaserror`）、`tests/protocol.py`（89 项工具 Schema 全量一致校验）、`tests/release_pipeline.py`（含 `artifacts/launcher/sw.exe` 启动器哈希与桥接 DLL 校验）、`scripts/audit-release.py`（含全部 Markdown 相对链接与页内/跨页 `#anchor` 校验）。 |
+| 离线构建与静态门禁 | **已覆盖（离线验证）** | `scripts/build.ps1 -TargetYear 2026`（含 `SolidworksMcp.BridgeAddin.dll` / `InspectionBridge.dll` / `NativeBridge.dll` 三桥接，0 错误 0 警告）、`tests/Offline` 离线单测（`-warnaserror`）、`tests/protocol.py`（91 项工具 Schema 全量一致校验）、`tests/release_pipeline.py`（含 `artifacts/launcher/sw.exe` 启动器哈希与三桥接 DLL 校验）、`scripts/audit-release.py`（含全部 Markdown 相对链接与页内/跨页 `#anchor` 校验）。 |
 | SW 2026 完整实机回归 | **待执行** | 尚未在本轮离线修复阶段执行 `scripts/verify.ps1` 全量实机回归（14 常规套件 + 14 原生专项 + 独立 OCCT STEP 复核 + `tests/cli_e2e.py`）；完成最终部署后在真实 SOLIDWORKS 2026 SP5.2 桌面串行执行并补充正式证据与产物哈希。 |
 
 ---
 
 ## v1.1.0 历史发布验收（SW 2025 SP5 / 70 工具）
 
-以下均为历史归档版本的实机记录，仅对应当时的 2025 构建与工具数，不代表当前 89 工具 SW 2026 主线的实机验收结论。
+以下均为历史归档版本的实机记录，仅对应当时的 2025 构建与工具数，不代表当前 91 工具 SW 2026 主线的实机验收结论。
 
 [正式版 v1.1.0](https://github.com/lyufeng000/Solidworks-MCP/releases/tag/v1.1.0) 在 Windows x64、SOLIDWORKS Premium 2025 SP5.0 上验证，见[兼容说明](compatibility.md)。
 

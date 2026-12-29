@@ -81,6 +81,7 @@ public sealed partial class SwWorker : IDisposable
                 {
                     var warnings = new List<string>();
                     UnloadTemporaryAddIns(warnings);
+                    UnloadResidentBridgeOnExit(warnings);
                     foreach (var w in warnings)
                         Console.Error.WriteLine($"[sw-worker] 退出时卸载临时插件警告: {w}");
                 }
@@ -114,6 +115,7 @@ public sealed partial class SwWorker : IDisposable
             identities.Clear();
             temporaryAddIns.Clear();
             companionStartup.Clear();
+            ResetResidentBridgeState();
             app = null;
             CoRegisterMessageFilter(old, out _);
         }
@@ -154,6 +156,7 @@ public sealed partial class SwWorker : IDisposable
         eventErrors.Clear();
         temporaryAddIns.Clear();
         companionStartup.Clear();
+        ResetResidentBridgeState();
         requestedSimulationEdition = null;
         camPausedForOpen = false;
         _flowDocs.Clear();
@@ -549,12 +552,14 @@ public sealed partial class SwWorker : IDisposable
         }
     }
 
-    object? RunningCommandInfo()
+    object? RunningCommandInfo() => RunningCommandInfo(app);
+
+    internal static object? RunningCommandInfo(ISldWorks? sw)
     {
-        if (app == null) return null;
+        if (sw == null) return null;
         try
         {
-            app.GetRunningCommandInfo(out int commandId, out string pmTitle, out bool isUiActive);
+            sw.GetRunningCommandInfo(out int commandId, out string pmTitle, out bool isUiActive);
             if (isUiActive || !string.IsNullOrEmpty(pmTitle))
                 return new { commandId, title = pmTitle ?? "", uiActive = isUiActive };
         }

@@ -12,6 +12,24 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
     static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string,
         (long Ok, long Error, string? Message, string Last)> attempts = new();
+
+    internal sealed class DirectEnvelopeCapture
+    {
+        public JsonObject? Envelope { get; set; }
+        public bool IsError { get; set; }
+    }
+
+    static readonly AsyncLocal<DirectEnvelopeCapture?> DirectCapture = new();
+    static readonly CallToolResult DirectOkPlaceholder = new() { Content = [] };
+    static readonly CallToolResult DirectErrorPlaceholder = new() { IsError = true, Content = [] };
+
+    internal static DirectEnvelopeCapture? SwapDirectCapture(DirectEnvelopeCapture? next)
+    {
+        var prev = DirectCapture.Value;
+        DirectCapture.Value = next;
+        return prev;
+    }
+
     internal static void RecordAttempt(string methodName, bool ok, string? error = null)
     {
         if (ok)
@@ -26,15 +44,30 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
             var value = outsideComQueue ? action(worker) : await worker.Run(action, ct, quietEvents);
             var node = JsonSerializer.SerializeToNode(new { ok = true, data = value }, Json)!.AsObject();
             RecordAttempt(caller, ok: true);
+            if (DirectCapture.Value is { } directOk)
+            {
+                directOk.Envelope = node;
+                directOk.IsError = false;
+                return DirectOkPlaceholder;
+            }
             return new CallToolResult { Content = [new TextContentBlock { Text = node.ToJsonString(Json) }], StructuredContent = JsonSerializer.SerializeToElement(node) };
         }
-        catch (Exception e)
+        catch (Exception raw)
         {
+            var e = raw;
+            while (outsideComQueue && e is System.Reflection.TargetInvocationException { InnerException: { } inner })
+                e = inner;
             RecordAttempt(caller, ok: false, e.Message);
             Console.Error.WriteLine(e.ToString());
             var node = JsonSerializer.SerializeToNode(new { ok = false, error = e.Message, type = e.GetType().Name, hresult = $"0x{e.HResult:X8}", recovery = "先读取文档、特征和几何状态；失败操作可能已产生部分更改，不要盲目重复。" }, Json)!.AsObject();
             if (e is UtilitiesException utilities)
                 node["utilitiesReport"] = JsonSerializer.SerializeToNode(utilities.Report, Json);
+            if (DirectCapture.Value is { } directErr)
+            {
+                directErr.Envelope = node;
+                directErr.IsError = true;
+                return DirectErrorPlaceholder;
+            }
             return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = node.ToJsonString(Json) }], StructuredContent = JsonSerializer.SerializeToElement(node) };
         }
     }

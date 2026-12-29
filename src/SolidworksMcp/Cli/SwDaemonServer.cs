@@ -7,7 +7,7 @@ using ModelContextProtocol.Protocol;
 
 namespace SolidworksMcp.Cli;
 
-internal sealed class SwDaemonServer : IDisposable
+internal sealed partial class SwDaemonServer : IDisposable
 {
     readonly string pipeName;
     readonly TimeSpan idleTimeout;
@@ -515,11 +515,24 @@ internal sealed class SwDaemonServer : IDisposable
 
         try
         {
+            var undoHooks = new BatchEngine.BatchUndoHooks(
+                BeginUndoAsync: async (docHandle, token) =>
+                {
+                    var ctx = await runtimeTask.Value.WaitAsync(token);
+                    return await ctx.Worker.Run(w => w.TryBeginBatchUndo(docHandle), token);
+                },
+                FinishUndoAsync: async (docHandle, undoName, token) =>
+                {
+                    var ctx = await runtimeTask.Value.WaitAsync(token);
+                    return await ctx.Worker.Run(w => w.TryFinishBatchUndo(docHandle, undoName), token);
+                });
+
             var (allOk, payload) = await BatchEngine.ExecuteAsync(
                 req.Batch,
                 req.Cwd,
                 ExecuteSingleToolAsync,
-                ct);
+                ct,
+                undoHooks);
 
             return new IpcResponse
             {
@@ -559,11 +572,32 @@ internal sealed class SwDaemonServer : IDisposable
             return await ExecuteCaptureCliAsync(ctx.Worker, tool, argsObj, cwd, ct);
 
         var boundArgs = CliArgParser.BindToMethodArguments(tool, argsObj, ct);
-        var invokeResult = tool.Method.Invoke(ctx.Tools, boundArgs);
-        if (invokeResult is not Task<CallToolResult> task)
-            throw new InvalidOperationException($"工具方法 {tool.Method.Name} 返回类型异常。");
+        var capture = new SwTools.DirectEnvelopeCapture();
+        var prevCapture = SwTools.SwapDirectCapture(capture);
+        CallToolResult callResult;
+        try
+        {
+            var invokeResult = tool.Method.Invoke(ctx.Tools, boundArgs);
+            if (invokeResult is not Task<CallToolResult> task)
+                throw new InvalidOperationException($"工具方法 {tool.Method.Name} 返回类型异常。");
+            callResult = await task;
+        }
+        finally
+        {
+            SwTools.SwapDirectCapture(prevCapture);
+        }
 
-        var callResult = await task;
+        if (capture.Envelope is { } directEnvelope)
+        {
+            bool directError = capture.IsError || directEnvelope["ok"]?.GetValue<bool>() == false;
+            if (directError)
+            {
+                string err = directEnvelope["error"]?.GetValue<string>() ?? "工具调用失败。";
+                return (false, null, err, directEnvelope);
+            }
+            return (true, directEnvelope["data"], null, directEnvelope);
+        }
+
         string? text = callResult.Content.OfType<TextContentBlock>().FirstOrDefault()?.Text;
         JsonObject? envelope = null;
         if (!string.IsNullOrWhiteSpace(text))
@@ -610,7 +644,7 @@ internal sealed class SwDaemonServer : IDisposable
         int height = GetNormalizedArg("height", 960);
 
         string outPngPath = ResolveCapturePngPath(requestedOut, cwd, view);
-        string tempBmp = Path.Combine(Path.GetTempPath(), $"sw-cap-{Guid.NewGuid():N}.bmp");
+        string tempBmp = CreateCaptureTempBmpPath();
 
         try
         {
@@ -661,73 +695,6 @@ internal sealed class SwDaemonServer : IDisposable
         {
             try { if (File.Exists(tempBmp)) File.Delete(tempBmp); } catch { }
         }
-    }
-
-    internal static string ResolveCapturePngPath(string? requestedOut, string? cwd, int view)
-    {
-        string autoName = $"capture-{DateTime.Now:yyyyMMdd-HHmmss-fff}-v{view}-{Guid.NewGuid().ToString("N")[..6]}.png";
-
-        if (string.IsNullOrWhiteSpace(requestedOut))
-        {
-            string dir = ResolveDefaultCaptureDir();
-            return Path.Combine(dir, autoName);
-        }
-
-        string trimmed = requestedOut.Trim();
-        bool hadTrailingSeparator = trimmed.EndsWith('\\') || trimmed.EndsWith('/');
-        string candidate = trimmed;
-        if (!Path.IsPathFullyQualified(candidate))
-        {
-            string baseDir = !string.IsNullOrWhiteSpace(cwd) && Directory.Exists(cwd)
-                ? cwd
-                : Environment.CurrentDirectory;
-            candidate = Path.Combine(baseDir, candidate);
-        }
-        candidate = Path.GetFullPath(candidate);
-
-        bool looksLikeDir = hadTrailingSeparator
-            || Directory.Exists(candidate)
-            || string.IsNullOrEmpty(Path.GetFileName(candidate));
-        if (looksLikeDir)
-        {
-            Directory.CreateDirectory(candidate);
-            return Path.Combine(candidate, autoName);
-        }
-
-        string ext = Path.GetExtension(candidate);
-        if (string.IsNullOrEmpty(ext) || ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase))
-            candidate = Path.ChangeExtension(candidate, ".png");
-
-        if (!Path.GetExtension(candidate).Equals(".png", StringComparison.OrdinalIgnoreCase)
-            || Path.GetFileName(candidate).Contains(':'))
-            throw new CliArgumentException("截图仅可输出到 PNG 文件或目录。");
-        if (File.Exists(candidate))
-            throw new CliArgumentException("截图目标已存在，拒绝覆盖。请指定新的 PNG 文件或目录。");
-        return candidate;
-    }
-
-    internal static string ResolveDefaultCaptureDirPath(
-        string? captureDirEnv = null,
-        string? tempDirEnv = null,
-        string? systemTempPath = null)
-    {
-        string? explicitCapture = captureDirEnv ?? Environment.GetEnvironmentVariable("SW_CAPTURE_DIR");
-        if (!string.IsNullOrWhiteSpace(explicitCapture))
-            return Path.GetFullPath(Environment.ExpandEnvironmentVariables(explicitCapture.Trim()));
-
-        string? explicitTemp = tempDirEnv ?? Environment.GetEnvironmentVariable("SW_TEMP_DIR");
-        if (!string.IsNullOrWhiteSpace(explicitTemp))
-            return Path.Combine(Path.GetFullPath(Environment.ExpandEnvironmentVariables(explicitTemp.Trim())), "sw-captures");
-
-        string baseTemp = string.IsNullOrWhiteSpace(systemTempPath) ? Path.GetTempPath() : systemTempPath;
-        return Path.Combine(baseTemp, "sw-captures");
-    }
-
-    static string ResolveDefaultCaptureDir()
-    {
-        string dir = ResolveDefaultCaptureDirPath();
-        Directory.CreateDirectory(dir);
-        return dir;
     }
 
     static IpcResponse ErrorResponse(int exitCode, string message, string? hint = null)

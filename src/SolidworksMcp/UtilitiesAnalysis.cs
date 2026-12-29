@@ -308,13 +308,7 @@ public sealed partial class SwWorker
         }
 
         addInLoaded = true;
-        string? prevActiveTitle = (App.ActiveDoc as IModelDoc2)?.GetTitle();
-        bool switchedActive = false;
-        if (!Same(doc, App.ActiveDoc))
-        {
-            Activate(documentId);
-            switchedActive = true;
-        }
+        using var activateScope = ActivateScope(doc, documentId);
 
         int toolErr = 0;
         var ga = util.GetToolInterface((int)gtSwTools_e.gtSwToolGeomCheck, out toolErr) as IGeometryAnalysis
@@ -322,11 +316,6 @@ public sealed partial class SwWorker
         if (ga == null)
         {
             diagnostic = $"获取 IGeometryAnalysis 失败（gtError={toolErr}）；已回退原生 B-rep 几何分析引擎。";
-            if (switchedActive && !string.IsNullOrEmpty(prevActiveTitle))
-            {
-                int actErr = 0;
-                try { App.ActivateDoc3(prevActiveTitle, false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref actErr); } catch { }
-            }
             if (requireAddIn) throw new InvalidOperationException(diagnostic);
             return null;
         }
@@ -335,11 +324,6 @@ public sealed partial class SwWorker
         if (initErr != 0)
         {
             diagnostic = $"SOLIDWORKS Utilities IGeometryAnalysis.Init() 初始化失败（返回码={initErr}）；已回退原生 B-rep 几何分析引擎。";
-            if (switchedActive && !string.IsNullOrEmpty(prevActiveTitle))
-            {
-                int actErr = 0;
-                try { App.ActivateDoc3(prevActiveTitle, false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref actErr); } catch { }
-            }
             if (requireAddIn) throw new InvalidOperationException(diagnostic);
             return null;
         }
@@ -382,11 +366,6 @@ public sealed partial class SwWorker
         finally
         {
             try { ga.Close(); } catch { }
-            if (switchedActive && !string.IsNullOrEmpty(prevActiveTitle))
-            {
-                int actErr = 0;
-                try { App.ActivateDoc3(prevActiveTitle, false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref actErr); } catch { }
-            }
         }
     }
 
@@ -421,113 +400,101 @@ public sealed partial class SwWorker
             "high" => (int)gttckResolutionOptions_e.gttckHighResolution,
             _ => (int)gttckResolutionOptions_e.gttckMediumResolution
         };
-        string? prevActiveTitle = (App.ActiveDoc as IModelDoc2)?.GetTitle();
-        bool switchedActive = !Same(doc, App.ActiveDoc);
-        if (switchedActive) Activate(documentId);
-        try
+        using var activateScope = ActivateScope(doc, documentId);
+
+        WallReport RunBodyMode(IBody2 body, string kind, string? bodyRoot) => WallReport.Run(kind, dllPath, (report, attempt) =>
         {
-            WallReport RunBodyMode(IBody2 body, string kind, string? bodyRoot) => WallReport.Run(kind, dllPath, (report, attempt) =>
+            string? path = bodyRoot == null ? null : mode == "both" ? Path.Combine(bodyRoot, kind) : bodyRoot;
+            RunWallAttempt(util, body, targetThicknessMm, thickLimitMm, resCode, path, report, attempt);
+        });
+
+        if (targetBodies.Length == 1)
+        {
+            var singleBody = targetBodies[0];
+            var reports = mode == "both"
+                ? new[] { RunBodyMode(singleBody, "thin", root), RunBodyMode(singleBody, "thick", root) }
+                : new[] { RunBodyMode(singleBody, mode, root) };
+            var summary = WallReport.Finish(requireAddIn, reports);
+            nativeStatus = summary.Status;
+            diagnostic = summary.Diagnostic;
+            return summary.Report;
+        }
+
+        // 多实体零件：逐实体执行原生壁厚分析并汇总结果
+        var allReports = new List<WallReport>();
+        var perBodyEntries = new List<object>(targetBodies.Length);
+        var perBodyDiagnostics = new List<string>();
+        for (int bIdx = 0; bIdx < targetBodies.Length; bIdx++)
+        {
+            var body = targetBodies[bIdx];
+            string? bodyRoot = root == null ? null : Path.Combine(root, $"body_{bIdx + 1}");
+            var bodyReports = mode == "both"
+                ? new[] { RunBodyMode(body, "thin", bodyRoot), RunBodyMode(body, "thick", bodyRoot) }
+                : new[] { RunBodyMode(body, mode, bodyRoot) };
+            allReports.AddRange(bodyReports);
+
+            bool bPassed = bodyReports.All(r => r.Passed);
+            string bStatus = !bPassed ? "unverified" : bodyReports.Any(r => r.Attempts.Count > 1) ? "recovered" : "verified";
+            bool bExhausted = bodyReports.Any(r => r.RetryExhausted);
+            object bPayload = bodyReports.Length == 1 ? bodyReports[0] :
+                new { passed = bPassed, status = bStatus, retryExhausted = bExhausted, thin = bodyReports[0], thick = bodyReports[1] };
+
+            string bodyLabel = string.IsNullOrWhiteSpace(body.Name) ? $"Body_{bIdx + 1}" : body.Name;
+            if (!bPassed || bodyReports.Any(r => r.Attempts.Count > 1))
             {
-                string? path = bodyRoot == null ? null : mode == "both" ? Path.Combine(bodyRoot, kind) : bodyRoot;
-                RunWallAttempt(util, body, targetThicknessMm, thickLimitMm, resCode, path, report, attempt);
+                perBodyDiagnostics.Add($"{bodyLabel}({string.Join(" | ", bodyReports.Where(r => !r.Passed || r.Attempts.Count > 1).Select(r => $"{r.Mode}: {(r.Passed ? r.Attempts[0] : r.Attempts[^1]).Describe()}"))})");
+            }
+            perBodyEntries.Add(new
+            {
+                bodyIndex = bIdx + 1,
+                bodyName = bodyLabel,
+                bodyHandle = Ref(body, documentId),
+                passed = bPassed,
+                status = bStatus,
+                retryExhausted = bExhausted,
+                report = bPayload
             });
+        }
 
-            if (targetBodies.Length == 1)
-            {
-                var singleBody = targetBodies[0];
-                var reports = mode == "both"
-                    ? new[] { RunBodyMode(singleBody, "thin", root), RunBodyMode(singleBody, "thick", root) }
-                    : new[] { RunBodyMode(singleBody, mode, root) };
-                var summary = WallReport.Finish(requireAddIn, reports);
-                nativeStatus = summary.Status;
-                diagnostic = summary.Diagnostic;
-                return summary.Report;
-            }
+        bool allPassed = allReports.All(r => r.Passed);
+        var exhaustedReports = allReports.Where(r => r.RetryExhausted).ToArray();
+        nativeStatus = !allPassed ? "unverified" : allReports.Any(r => r.Attempts.Count > 1) ? "recovered" : "verified";
 
-            // 多实体零件：逐实体执行原生壁厚分析并汇总结果
-            var allReports = new List<WallReport>();
-            var perBodyEntries = new List<object>(targetBodies.Length);
-            var perBodyDiagnostics = new List<string>();
-            for (int bIdx = 0; bIdx < targetBodies.Length; bIdx++)
-            {
-                var body = targetBodies[bIdx];
-                string? bodyRoot = root == null ? null : Path.Combine(root, $"body_{bIdx + 1}");
-                var bodyReports = mode == "both"
-                    ? new[] { RunBodyMode(body, "thin", bodyRoot), RunBodyMode(body, "thick", bodyRoot) }
-                    : new[] { RunBodyMode(body, mode, bodyRoot) };
-                allReports.AddRange(bodyReports);
+        var primaryModeReports = mode == "both"
+            ? allReports.Where(r => r.Mode == "thin" && r.Passed).ToArray()
+            : allReports.Where(r => r.Passed).ToArray();
 
-                bool bPassed = bodyReports.All(r => r.Passed);
-                string bStatus = !bPassed ? "unverified" : bodyReports.Any(r => r.Attempts.Count > 1) ? "recovered" : "verified";
-                bool bExhausted = bodyReports.Any(r => r.RetryExhausted);
-                object bPayload = bodyReports.Length == 1 ? bodyReports[0] :
-                    new { passed = bPassed, status = bStatus, retryExhausted = bExhausted, thin = bodyReports[0], thick = bodyReports[1] };
+        object aggregated = new
+        {
+            passed = allPassed,
+            status = nativeStatus,
+            retryExhausted = exhaustedReports.Length > 0,
+            bodyCount = targetBodies.Length,
+            totalSurfaceAreaMm2 = primaryModeReports.Length > 0 && primaryModeReports.All(r => r.TotalSurfaceAreaMm2.HasValue)
+                ? (double?)Math.Round(primaryModeReports.Sum(r => r.TotalSurfaceAreaMm2!.Value), 6) : null,
+            criticalSurfaceAreaMm2 = primaryModeReports.Length > 0 && primaryModeReports.All(r => r.CriticalSurfaceAreaMm2.HasValue)
+                ? (double?)Math.Round(primaryModeReports.Sum(r => r.CriticalSurfaceAreaMm2!.Value), 6) : null,
+            minThicknessMm = primaryModeReports.Any(r => r.MinThicknessMm.HasValue)
+                ? (double?)primaryModeReports.Where(r => r.MinThicknessMm.HasValue).Min(r => r.MinThicknessMm!.Value) : null,
+            maxThicknessMm = primaryModeReports.Any(r => r.MaxThicknessMm.HasValue)
+                ? (double?)primaryModeReports.Where(r => r.MaxThicknessMm.HasValue).Max(r => r.MaxThicknessMm!.Value) : null,
+            criticalFaceCount = primaryModeReports.Length > 0 && primaryModeReports.All(r => r.CriticalFaceCount.HasValue)
+                ? (int?)primaryModeReports.Sum(r => r.CriticalFaceCount!.Value) : null,
+            criticalFeatureNames = primaryModeReports.SelectMany(r => r.CriticalFeatureNames).Distinct(StringComparer.Ordinal).OrderBy(n => n).ToArray(),
+            bodies = perBodyEntries.ToArray()
+        };
 
-                string bodyLabel = string.IsNullOrWhiteSpace(body.Name) ? $"Body_{bIdx + 1}" : body.Name;
-                if (!bPassed || bodyReports.Any(r => r.Attempts.Count > 1))
-                {
-                    perBodyDiagnostics.Add($"{bodyLabel}({string.Join(" | ", bodyReports.Where(r => !r.Passed || r.Attempts.Count > 1).Select(r => $"{r.Mode}: {(r.Passed ? r.Attempts[0] : r.Attempts[^1]).Describe()}"))})");
-                }
-                perBodyEntries.Add(new
-                {
-                    bodyIndex = bIdx + 1,
-                    bodyName = bodyLabel,
-                    bodyHandle = Ref(body, documentId),
-                    passed = bPassed,
-                    status = bStatus,
-                    retryExhausted = bExhausted,
-                    report = bPayload
-                });
-            }
-
-            bool allPassed = allReports.All(r => r.Passed);
-            var exhaustedReports = allReports.Where(r => r.RetryExhausted).ToArray();
-            nativeStatus = !allPassed ? "unverified" : allReports.Any(r => r.Attempts.Count > 1) ? "recovered" : "verified";
-
-            var primaryModeReports = mode == "both"
-                ? allReports.Where(r => r.Mode == "thin" && r.Passed).ToArray()
-                : allReports.Where(r => r.Passed).ToArray();
-
-            object aggregated = new
-            {
-                passed = allPassed,
-                status = nativeStatus,
-                retryExhausted = exhaustedReports.Length > 0,
-                bodyCount = targetBodies.Length,
-                totalSurfaceAreaMm2 = primaryModeReports.Length > 0 && primaryModeReports.All(r => r.TotalSurfaceAreaMm2.HasValue)
-                    ? (double?)Math.Round(primaryModeReports.Sum(r => r.TotalSurfaceAreaMm2!.Value), 6) : null,
-                criticalSurfaceAreaMm2 = primaryModeReports.Length > 0 && primaryModeReports.All(r => r.CriticalSurfaceAreaMm2.HasValue)
-                    ? (double?)Math.Round(primaryModeReports.Sum(r => r.CriticalSurfaceAreaMm2!.Value), 6) : null,
-                minThicknessMm = primaryModeReports.Any(r => r.MinThicknessMm.HasValue)
-                    ? (double?)primaryModeReports.Where(r => r.MinThicknessMm.HasValue).Min(r => r.MinThicknessMm!.Value) : null,
-                maxThicknessMm = primaryModeReports.Any(r => r.MaxThicknessMm.HasValue)
-                    ? (double?)primaryModeReports.Where(r => r.MaxThicknessMm.HasValue).Max(r => r.MaxThicknessMm!.Value) : null,
-                criticalFaceCount = primaryModeReports.Length > 0 && primaryModeReports.All(r => r.CriticalFaceCount.HasValue)
-                    ? (int?)primaryModeReports.Sum(r => r.CriticalFaceCount!.Value) : null,
-                criticalFeatureNames = primaryModeReports.SelectMany(r => r.CriticalFeatureNames).Distinct(StringComparer.Ordinal).OrderBy(n => n).ToArray(),
-                bodies = perBodyEntries.ToArray()
-            };
-
-            if (nativeStatus == "verified")
-            {
-                diagnostic = "";
-                return aggregated;
-            }
-
-            diagnostic = (allPassed ? "多实体原生壁厚检查重试通过。" : "多实体原生壁厚检查失败。")
-                + string.Join(" ; ", perBodyDiagnostics);
-            if (!allPassed && (requireAddIn || exhaustedReports.Length > 0))
-                throw new UtilitiesException(diagnostic, aggregated);
+        if (nativeStatus == "verified")
+        {
+            diagnostic = "";
             return aggregated;
         }
-        finally
-        {
-            if (switchedActive && !string.IsNullOrEmpty(prevActiveTitle))
-            {
-                int actErr = 0;
-                try { App.ActivateDoc3(prevActiveTitle, false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref actErr); } catch { }
-            }
-        }
+
+        diagnostic = (allPassed ? "多实体原生壁厚检查重试通过。" : "多实体原生壁厚检查失败。")
+            + string.Join(" ; ", perBodyDiagnostics);
+        if (!allPassed && (requireAddIn || exhaustedReports.Length > 0))
+            throw new UtilitiesException(diagnostic, aggregated);
+        return aggregated;
     }
 
     static void RunWallAttempt(IUtilities util, IBody2 body, double targetMm, double limitMm, int resolution,
@@ -771,7 +738,8 @@ public sealed partial class SwWorker
         double shortEdgeMm,
         double smallFaceMm2,
         double sliverFaceMm,
-        double knifeAngleDeg)
+        double knifeAngleDeg,
+        FaceAnalysisCache? faceCache = null)
     {
         var bodies = Items(part.GetBodies2((int)swBodyType_e.swSolidBody, false)).Cast<IBody2>().ToArray();
         if (bodies.Length == 0)
@@ -882,14 +850,14 @@ public sealed partial class SwWorker
             }
 
             // 2. Scan Faces (small faces + sliver faces + loop corner angles for knife vertices)
-            foreach (IFace2 face in Items(body.GetFaces()).OfType<IFace2>())
+            foreach (IFace2 face in (IEnumerable<IFace2>)(faceCache != null ? faceCache.GetBodyFaces(body) : Items(body.GetFaces()).OfType<IFace2>().ToArray()))
             {
                 string fh = Ref(face, document);
                 if (!seenFaces.Add(fh)) continue;
 
-                var surface = face.GetSurface() as ISurface;
-                string sType = InspGeo.SurfaceTypeName(surface?.Identity() ?? 0);
-                double areaMm2 = Math.Max(0, face.GetArea() * 1e6);
+                var cachedFace = faceCache?.GetFace(face, fh);
+                string sType = cachedFace != null ? cachedFace.SurfaceType : InspGeo.SurfaceTypeName((face.GetSurface() as ISurface)?.Identity() ?? 0);
+                double areaMm2 = cachedFace != null ? cachedFace.AreaMm2 : Math.Max(0, face.GetArea() * 1e6);
 
                 if (areaMm2 < smallFaceMm2)
                 {
@@ -899,7 +867,7 @@ public sealed partial class SwWorker
                 // Sliver face check: compute outer-loop perimeter & max edge length
                 double perimeterMm = 0;
                 double maxEdgeMm = 0;
-                var faceEdges = Items(face.GetEdges()).OfType<IEdge>().ToArray();
+                var faceEdges = cachedFace != null ? cachedFace.Edges : Items(face.GetEdges()).OfType<IEdge>().ToArray();
                 foreach (var fe in faceEdges)
                 {
                     string feh = Ref(fe, document);
@@ -949,7 +917,7 @@ public sealed partial class SwWorker
                 }
 
                 // Knife vertices: check interior corner angles between consecutive coedges on each loop
-                foreach (ILoop2 loop in Items(face.GetLoops()).OfType<ILoop2>())
+                foreach (ILoop2 loop in (IEnumerable<ILoop2>)(cachedFace != null ? cachedFace.Loops : Items(face.GetLoops()).OfType<ILoop2>().ToArray()))
                 {
                     var coedges = Items(loop.GetCoEdges()).OfType<ICoEdge>().ToArray();
                     if (coedges.Length < 2) continue;
@@ -1142,7 +1110,8 @@ public sealed partial class SwWorker
         double targetThicknessMm,
         double thickLimitMm,
         string mode,
-        string resolution)
+        string resolution,
+        FaceAnalysisCache? faceCache = null)
     {
         int maxSamplesPerFace = resolution switch
         {
@@ -1157,23 +1126,34 @@ public sealed partial class SwWorker
 
         foreach (var body in bodies)
         {
-            foreach (IFace2 face in Items(body.GetFaces()).OfType<IFace2>())
+            foreach (IFace2 face in (IEnumerable<IFace2>)(faceCache != null ? faceCache.GetBodyFaces(body) : Items(body.GetFaces()).OfType<IFace2>().ToArray()))
             {
                 string fh = Ref(face, document);
-                var surf = face.GetSurface() as ISurface;
-                string sType = InspGeo.SurfaceTypeName(surf?.Identity() ?? 0);
-                string? featName = (face.GetFeature() as IFeature)?.Name;
-                double areaMm2 = Math.Max(0, face.GetArea() * 1e6);
+                var cachedFace = faceCache?.GetFace(face, fh);
+                string sType = cachedFace != null ? cachedFace.SurfaceType : InspGeo.SurfaceTypeName((face.GetSurface() as ISurface)?.Identity() ?? 0);
+                string? featName = cachedFace != null ? cachedFace.FeatureName : (face.GetFeature() as IFeature)?.Name;
+                double areaMm2 = cachedFace != null ? cachedFace.AreaMm2 : Math.Max(0, face.GetArea() * 1e6);
                 int fIdx = allFaces.Count;
                 allFaces.Add((face, fh, sType, featName, areaMm2));
                 totalAreaMm2 += areaMm2;
 
-                var faceSamples = InspGeo.SampleFacePointsWithAreaWeights(face, areaMm2, maxSamplesPerFace);
-                foreach (var (ptM, weightMm2) in faceSamples)
+                if (cachedFace != null)
                 {
-                    if (InspGeo.TryEvaluateFaceOutwardNormal(face, ptM[0], ptM[1], ptM[2], out double[] nOut))
+                    foreach (var (ptM, weightMm2, nOut) in cachedFace.GetAreaSamplesWithNormals(maxSamplesPerFace))
                     {
-                        samples.Add(new RaySample(fIdx, weightMm2, ptM, [-nOut[0], -nOut[1], -nOut[2]]));
+                        if (nOut != null)
+                            samples.Add(new RaySample(fIdx, weightMm2, ptM, [-nOut[0], -nOut[1], -nOut[2]]));
+                    }
+                }
+                else
+                {
+                    var faceSamples = InspGeo.SampleFacePointsWithAreaWeights(face, areaMm2, maxSamplesPerFace);
+                    foreach (var (ptM, weightMm2) in faceSamples)
+                    {
+                        if (InspGeo.TryEvaluateFaceOutwardNormal(face, ptM[0], ptM[1], ptM[2], out double[] nOut))
+                        {
+                            samples.Add(new RaySample(fIdx, weightMm2, ptM, [-nOut[0], -nOut[1], -nOut[2]]));
+                        }
                     }
                 }
             }
@@ -1196,50 +1176,32 @@ public sealed partial class SwWorker
                 vectors[i * 3 + 2] = s.InwardDir[2];
             }
 
-            string? prevActiveTitle = (App.ActiveDoc as IModelDoc2)?.GetTitle();
-            bool switched = false;
-            if (!Same(doc, App.ActiveDoc))
+            using var activateScope = ActivateScope(doc, document);
+            int options = (int)swRayPtsOpts_e.swRayPtsOptsNORMALS | (int)swRayPtsOpts_e.swRayPtsOptsENTRY_EXIT;
+            int hitCount = InvokeRayIntersections(doc, bodies, basePoints, vectors, options);
+            if (hitCount > 0 && doc.GetRayIntersectionsPoints() is double[] rawHits && rawHits.Length >= hitCount * 6)
             {
-                Activate(document);
-                switched = true;
-            }
-
-            try
-            {
-                int options = (int)swRayPtsOpts_e.swRayPtsOptsNORMALS | (int)swRayPtsOpts_e.swRayPtsOptsENTRY_EXIT;
-                int hitCount = InvokeRayIntersections(doc, bodies, basePoints, vectors, options);
-                if (hitCount > 0 && doc.GetRayIntersectionsPoints() is double[] rawHits && rawHits.Length >= hitCount * 6)
+                int stride = rawHits.Length % hitCount == 0 ? rawHits.Length / hitCount : 9;
+                for (int h = 0; h < hitCount; h++)
                 {
-                    int stride = rawHits.Length % hitCount == 0 ? rawHits.Length / hitCount : 9;
-                    for (int h = 0; h < hitCount; h++)
-                    {
-                        int baseIdx = h * stride;
-                        if (baseIdx + 5 >= rawHits.Length) break;
-                        int rIdx = (int)Math.Round(rawHits[baseIdx + 1]);
-                        if ((uint)rIdx >= (uint)samples.Count) continue;
+                    int baseIdx = h * stride;
+                    if (baseIdx + 5 >= rawHits.Length) break;
+                    int rIdx = (int)Math.Round(rawHits[baseIdx + 1]);
+                    if ((uint)rIdx >= (uint)samples.Count) continue;
 
-                        var s = samples[rIdx];
-                        double hx = rawHits[baseIdx + 3];
-                        double hy = rawHits[baseIdx + 4];
-                        double hz = rawHits[baseIdx + 5];
-                        double projM = (hx - s.PointM[0]) * s.InwardDir[0]
-                                     + (hy - s.PointM[1]) * s.InwardDir[1]
-                                     + (hz - s.PointM[2]) * s.InwardDir[2];
+                    var s = samples[rIdx];
+                    double hx = rawHits[baseIdx + 3];
+                    double hy = rawHits[baseIdx + 4];
+                    double hz = rawHits[baseIdx + 5];
+                    double projM = (hx - s.PointM[0]) * s.InwardDir[0]
+                                 + (hy - s.PointM[1]) * s.InwardDir[1]
+                                 + (hz - s.PointM[2]) * s.InwardDir[2];
 
-                        // Ignore numerical self-intersection near origin (< 2 um)
-                        if (projM <= 2e-6) continue;
-                        double tMm = projM * 1000.0;
-                        if (!rayThicknessMm[rIdx].HasValue || tMm < rayThicknessMm[rIdx]!.Value)
-                            rayThicknessMm[rIdx] = tMm;
-                    }
-                }
-            }
-            finally
-            {
-                if (switched && !string.IsNullOrEmpty(prevActiveTitle))
-                {
-                    int actErr = 0;
-                    try { App.ActivateDoc3(prevActiveTitle, false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref actErr); } catch { }
+                    // Ignore numerical self-intersection near origin (< 2 um)
+                    if (projM <= 2e-6) continue;
+                    double tMm = projM * 1000.0;
+                    if (!rayThicknessMm[rIdx].HasValue || tMm < rayThicknessMm[rIdx]!.Value)
+                        rayThicknessMm[rIdx] = tMm;
                 }
             }
         }

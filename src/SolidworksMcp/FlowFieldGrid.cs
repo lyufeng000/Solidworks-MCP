@@ -54,47 +54,157 @@ internal sealed class FlowFieldGrid
         return [Axis(0,n%counts[0]), Axis(1,n/counts[0]%counts[1]), Axis(2,n/(counts[0]*counts[1]))];
     }
 
+    sealed class HashingWriteStream(Stream inner) : Stream
+    {
+        readonly IncrementalHash hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        long bytesWritten;
+
+        public long BytesWritten => bytesWritten;
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => bytesWritten;
+        public override long Position
+        {
+            get => bytesWritten;
+            set => throw new NotSupportedException();
+        }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            inner.Write(buffer, offset, count);
+            hasher.AppendData(buffer, offset, count);
+            bytesWritten += count;
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            inner.Write(buffer);
+            hasher.AppendData(buffer);
+            bytesWritten += buffer.Length;
+        }
+
+        public override void WriteByte(byte value)
+        {
+            Span<byte> one = stackalloc byte[1];
+            one[0] = value;
+            inner.Write(one);
+            hasher.AppendData(one);
+            bytesWritten++;
+        }
+
+        public override void Flush() => inner.Flush();
+
+        public string CompleteHashHex() =>
+            Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) hasher.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
     static string Plain(double x) => x.ToString("R", CultureInfo.InvariantCulture);
+
+    static void WriteDoubleInvariant(StreamWriter writer, double value, Span<char> scratch)
+    {
+        if (value.TryFormat(scratch, out int written, "R", CultureInfo.InvariantCulture))
+            writer.Write(scratch[..written]);
+        else
+            writer.Write(Plain(value));
+    }
+
+    static void WriteIntInvariant(StreamWriter writer, int value, Span<char> scratch)
+    {
+        if (value.TryFormat(scratch, out int written, default, CultureInfo.InvariantCulture))
+            writer.Write(scratch[..written]);
+        else
+            writer.Write(value.ToString(CultureInfo.InvariantCulture));
+    }
 
     internal Summary Export(int[] markers, Func<double[],double?[]> sample, CancellationToken ct)
     {
         if (markers.Length != fieldCount || markers.Any(m => m < 0) || markers.Distinct().Count() != fieldCount)
             throw new ArgumentException("场量编号不正确。");
-        var columns = markers.Select(m => "marker_" + m.ToString(CultureInfo.InvariantCulture)).ToArray();
+        var columns = new string[fieldCount];
+        for (int k = 0; k < fieldCount; k++)
+            columns[k] = "marker_" + markers[k].ToString(CultureInfo.InvariantCulture);
+
         var values = new double[total*fieldCount];
         var valid = new int[total];
         var available = new int[fieldCount];
+        int full = 0, empty = 0;
         for (int i = 0; i < total; ++i)
         {
             ct.ThrowIfCancellationRequested();
             var row = sample(At(i));
             if (row.Length != fieldCount) throw new InvalidDataException("原生采样结果长度不匹配。");
+            int validCount = 0;
+            int rowBase = i * fieldCount;
             for (int k = 0; k < fieldCount; ++k)
             {
                 var value = row[k];
                 if (value.HasValue && double.IsFinite(value.Value))
                 {
-                    valid[i]++;
+                    validCount++;
                     available[k]++;
-                    values[i*fieldCount+k] = value.Value;
+                    values[rowBase + k] = value.Value;
                 }
-                else values[i*fieldCount+k] = double.NaN;
+                else values[rowBase + k] = double.NaN;
+            }
+            valid[i] = validCount;
+            if (validCount == fieldCount) full++;
+            else if (validCount == 0) empty++;
+        }
+
+        bool anyAvailable = false;
+        for (int k = 0; k < fieldCount; k++)
+        {
+            if (available[k] > 0) { anyAvailable = true; break; }
+        }
+        if (!anyAvailable) throw new InvalidOperationException("规则网格无可用测点，请核对模型坐标和场量。");
+        ct.ThrowIfCancellationRequested();
+        if (Path.Exists(path))
+            throw new IOException($"目标文件已存在：{path}");
+
+        bool csv = Path.GetExtension(path).Equals(".csv", StringComparison.OrdinalIgnoreCase);
+        string dir = Path.GetDirectoryName(path)!;
+        string tempPath = Path.Combine(dir, $".{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
+        string hash;
+        long bytesWritten;
+        bool moved = false;
+
+        try
+        {
+            using (var fileStream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536))
+            using (var hashingStream = new HashingWriteStream(fileStream))
+            {
+                if (csv) WriteCsv(hashingStream, columns, values, valid, ct);
+                else WriteVti(hashingStream, columns, values, valid, ct);
+                ct.ThrowIfCancellationRequested();
+                hashingStream.Flush();
+                hash = hashingStream.CompleteHashHex();
+                bytesWritten = hashingStream.BytesWritten;
+            }
+
+            ct.ThrowIfCancellationRequested();
+            File.Move(tempPath, path, overwrite: false);
+            moved = true;
+        }
+        finally
+        {
+            if (!moved)
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
             }
         }
-        if (available.All(n => n == 0)) throw new InvalidOperationException("规则网格无可用测点，请核对模型坐标和场量。");
-        ct.ThrowIfCancellationRequested();
-        bool csv = Path.GetExtension(path).Equals(".csv", StringComparison.OrdinalIgnoreCase);
-        using var buffer = new MemoryStream();
-        if (csv) WriteCsv(buffer, columns, values, valid, ct);
-        else WriteVti(buffer, columns, values, valid, ct);
-        ct.ThrowIfCancellationRequested();
-        buffer.Position = 0;
-        var hash = Convert.ToHexString(SHA256.HashData(buffer)).ToLowerInvariant();
-        buffer.Position = 0;
-        using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            buffer.CopyTo(output);
-        int full = valid.Count(n => n == fieldCount), empty = valid.Count(n => n == 0);
-        return new(path, hash, buffer.Length, limits, step, counts, total, full, total-full-empty, empty,
+
+        return new(path, hash, bytesWritten, limits, step, counts, total, full, total-full-empty, empty,
             available, columns, "原生场量规则采样，非求解器单元。X 最快，Z 最慢。坐标 mm，数值 SI，字段顺序同 fields。valid_fields 是可求值的场量数，不能用作流体区域掩码。" +
             (csv ? "不可用值为空。" : "不可用值为 NaN，单层方向在 VTI 中按单位间距表示。"));
     }
@@ -103,19 +213,41 @@ internal sealed class FlowFieldGrid
     {
         using var text = new StreamWriter(buffer, new UTF8Encoding(false), 65536, true);
         text.WriteLine("x_mm,y_mm,z_mm,valid_fields," + string.Join(',', names));
-        for (int i = 0; i < total; i++)
+        Span<char> scratch = stackalloc char[64];
+        int nx = counts[0], ny = counts[1], nz = counts[2];
+        double x0 = limits[0], y0 = limits[1], z0 = limits[2];
+        double x1 = limits[3], y1 = limits[4], z1 = limits[5];
+        double sx = step[0], sy = step[1], sz = step[2];
+        int idx = 0;
+
+        for (int iz = 0; iz < nz; iz++)
         {
-            ct.ThrowIfCancellationRequested();
-            text.Write(string.Join(',', At(i).Select(Plain)));
-            text.Write(',');
-            text.Write(valid[i].ToString(CultureInfo.InvariantCulture));
-            for (int k = 0; k < fieldCount; k++)
+            double z = iz + 1 == nz ? z1 : z0 + iz * sz;
+            for (int iy = 0; iy < ny; iy++)
             {
-                var number = values[i*fieldCount+k];
-                text.Write(',');
-                if (double.IsFinite(number)) text.Write(Plain(number));
+                double y = iy + 1 == ny ? y1 : y0 + iy * sy;
+                for (int ix = 0; ix < nx; ix++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    double x = ix + 1 == nx ? x1 : x0 + ix * sx;
+                    WriteDoubleInvariant(text, x, scratch);
+                    text.Write(',');
+                    WriteDoubleInvariant(text, y, scratch);
+                    text.Write(',');
+                    WriteDoubleInvariant(text, z, scratch);
+                    text.Write(',');
+                    WriteIntInvariant(text, valid[idx], scratch);
+                    int rowBase = idx * fieldCount;
+                    for (int k = 0; k < fieldCount; k++)
+                    {
+                        double number = values[rowBase + k];
+                        text.Write(',');
+                        if (double.IsFinite(number)) WriteDoubleInvariant(text, number, scratch);
+                    }
+                    text.WriteLine();
+                    idx++;
+                }
             }
-            text.WriteLine();
         }
     }
 
@@ -136,29 +268,108 @@ internal sealed class FlowFieldGrid
         xml.WriteAttributeString("Extent",extent);
         xml.WriteStartElement("PointData");
         xml.WriteAttributeString("Scalars",names[0]);
-        int[] velocity = new[] {"marker_6","marker_7","marker_8"}.Select(name => Array.IndexOf(names,name)).ToArray();
-        if (velocity.All(i => i >= 0)) xml.WriteAttributeString("Vectors","velocity_m_s");
-        void ArrayData(string name, string type, int components, Func<int,string> value)
+        int v0 = Array.IndexOf(names, "marker_6");
+        int v1 = Array.IndexOf(names, "marker_7");
+        int v2 = Array.IndexOf(names, "marker_8");
+        bool hasVelocity = v0 >= 0 && v1 >= 0 && v2 >= 0;
+        if (hasVelocity) xml.WriteAttributeString("Vectors","velocity_m_s");
+
+        char[] chunkBuf = new char[8192];
+        int chunkPos = 0;
+
+        void FlushChars()
+        {
+            if (chunkPos > 0)
+            {
+                xml.WriteChars(chunkBuf, 0, chunkPos);
+                chunkPos = 0;
+            }
+        }
+
+        void AppendDouble(double val)
+        {
+            if (chunkBuf.Length - chunkPos < 40) FlushChars();
+            if (val.TryFormat(chunkBuf.AsSpan(chunkPos), out int written, "R", CultureInfo.InvariantCulture))
+            {
+                chunkPos += written;
+            }
+            else
+            {
+                FlushChars();
+                xml.WriteString(Plain(val));
+            }
+        }
+
+        void AppendInt(int val)
+        {
+            if (chunkBuf.Length - chunkPos < 16) FlushChars();
+            if (val.TryFormat(chunkBuf.AsSpan(chunkPos), out int written, default, CultureInfo.InvariantCulture))
+            {
+                chunkPos += written;
+            }
+            else
+            {
+                FlushChars();
+                xml.WriteString(val.ToString(CultureInfo.InvariantCulture));
+            }
+        }
+
+        void AppendChar(char c)
+        {
+            if (chunkPos >= chunkBuf.Length) FlushChars();
+            chunkBuf[chunkPos++] = c;
+        }
+
+        void StartDataArray(string name, string type, int components)
         {
             xml.WriteStartElement("DataArray");
-            xml.WriteAttributeString("type",type);
-            xml.WriteAttributeString("Name",name);
-            xml.WriteAttributeString("NumberOfComponents",components.ToString(CultureInfo.InvariantCulture));
-            xml.WriteAttributeString("format","ascii");
+            xml.WriteAttributeString("type", type);
+            xml.WriteAttributeString("Name", name);
+            xml.WriteAttributeString("NumberOfComponents", components.ToString(CultureInfo.InvariantCulture));
+            xml.WriteAttributeString("format", "ascii");
+        }
+
+        for (int k = 0; k < fieldCount; ++k)
+        {
+            StartDataArray(names[k], "Float64", 1);
             for (int i = 0; i < total; i++)
             {
                 ct.ThrowIfCancellationRequested();
-                xml.WriteString(value(i));
-                xml.WriteString(i%8 == 7 ? "\n" : " ");
+                AppendDouble(data[i * fieldCount + k]);
+                AppendChar(i % 8 == 7 ? '\n' : ' ');
             }
+            FlushChars();
             xml.WriteEndElement();
         }
 
-        for (int k = 0; k < fieldCount; ++k) ArrayData(names[k], "Float64",1, i => Plain(data[i*fieldCount+k]));
-        if (velocity.All(i => i >= 0))
-            ArrayData("velocity_m_s","Float64",3, i =>
-                $"{Plain(data[i*fieldCount+velocity[0]])} {Plain(data[i*fieldCount+velocity[1]])} {Plain(data[i*fieldCount+velocity[2]])}");
-        ArrayData("valid_fields","UInt8",1, i => valid[i].ToString(CultureInfo.InvariantCulture));
+        if (hasVelocity)
+        {
+            StartDataArray("velocity_m_s", "Float64", 3);
+            for (int i = 0; i < total; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                int rowBase = i * fieldCount;
+                AppendDouble(data[rowBase + v0]);
+                AppendChar(' ');
+                AppendDouble(data[rowBase + v1]);
+                AppendChar(' ');
+                AppendDouble(data[rowBase + v2]);
+                AppendChar(i % 8 == 7 ? '\n' : ' ');
+            }
+            FlushChars();
+            xml.WriteEndElement();
+        }
+
+        StartDataArray("valid_fields", "UInt8", 1);
+        for (int i = 0; i < total; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            AppendInt(valid[i]);
+            AppendChar(i % 8 == 7 ? '\n' : ' ');
+        }
+        FlushChars();
+        xml.WriteEndElement();
+
         xml.WriteEndElement(); // PointData
         xml.WriteElementString("CellData","");
         xml.WriteEndElement(); // Piece

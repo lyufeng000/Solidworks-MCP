@@ -8,6 +8,11 @@
     <Nullable>enable</Nullable>
     <Version>1.1.1</Version>
     <SwInstallDir Condition="'$(SwInstallDir)' == ''">C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS</SwInstallDir>
+    <SwFWorksInteropPath Condition="Exists('$(SwInstallDir)\api\redist\SolidWorks.Interop.fworks.dll')">$(SwInstallDir)\api\redist\SolidWorks.Interop.fworks.dll</SwFWorksInteropPath>
+    <SwDmInteropPath Condition="Exists('$(SwInstallDir)\api\redist\SolidWorks.Interop.swdocumentmgr.dll')">$(SwInstallDir)\api\redist\SolidWorks.Interop.swdocumentmgr.dll</SwDmInteropPath>
+    <SwDmInteropPath Condition="'$(SwDmInteropPath)' == '' and Exists('$(CommonProgramFiles)\SOLIDWORKS Shared\SolidWorks.Interop.swdocumentmgr.dll')">$(CommonProgramFiles)\SOLIDWORKS Shared\SolidWorks.Interop.swdocumentmgr.dll</SwDmInteropPath>
+    <DefineConstants Condition="'$(SwFWorksInteropPath)' != ''">$(DefineConstants);HAS_FWORKS_INTEROP</DefineConstants>
+    <DefineConstants Condition="'$(SwDmInteropPath)' != ''">$(DefineConstants);HAS_SWDM_INTEROP</DefineConstants>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
@@ -48,6 +53,14 @@
     </Reference>
     <Reference Include="SolidWorks.Interop.swdimxpert">
       <HintPath>$(SwInstallDir)\api\redist\SolidWorks.Interop.swdimxpert.dll</HintPath>
+      <EmbedInteropTypes>false</EmbedInteropTypes><Private>false</Private>
+    </Reference>
+    <Reference Include="SolidWorks.Interop.fworks" Condition="'$(SwFWorksInteropPath)' != ''">
+      <HintPath>$(SwFWorksInteropPath)</HintPath>
+      <EmbedInteropTypes>false</EmbedInteropTypes><Private>false</Private>
+    </Reference>
+    <Reference Include="SolidWorks.Interop.swdocumentmgr" Condition="'$(SwDmInteropPath)' != ''">
+      <HintPath>$(SwDmInteropPath)</HintPath>
       <EmbedInteropTypes>false</EmbedInteropTypes><Private>false</Private>
     </Reference>
   </ItemGroup>

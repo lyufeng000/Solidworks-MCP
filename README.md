@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D4?style=flat-square" alt="Windows x64" />
   <img src="https://img.shields.io/badge/SOLIDWORKS-2026%20(Baseline)%20%7C%202025%20(Legacy)-DA291C?style=flat-square" alt="SOLIDWORKS 2026 | 2025 Legacy" />
   <img src="https://img.shields.io/badge/.NET-10%20Desktop-512BD4?style=flat-square" alt=".NET 10 Desktop" />
-  <img src="https://img.shields.io/badge/Tools-89%20Commands%20%C2%B7%2010%20Groups-0F766E?style=flat-square" alt="89 Tools" />
+  <img src="https://img.shields.io/badge/Tools-91%20Commands%20%C2%B7%2010%20Groups-0F766E?style=flat-square" alt="91 Tools" />
   <img src="https://img.shields.io/badge/COM%20Catalog-Local%20Interop%20%2B%20TLB-1E293B?style=flat-square" alt="Local COM catalog" />
   <img src="https://img.shields.io/badge/v1.1.0%20Archive-1%2C323%2F1%2C323%20Checks-16A34A?style=flat-square" alt="v1.1.0 Historical Checks" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-B91C1C?style=flat-square" alt="MITNC-1.0 License" /></a>
@@ -36,7 +36,7 @@
 
 ## 快速安装
 
-当前主线面向 Windows x64 和已授权的 **SOLIDWORKS 2026**（共 89 项工具）。SOLIDWORKS 2025 已弃用并归档于 [v1.1.1](https://github.com/lyufeng000/Solidworks-MCP/releases/tag/v1.1.1)，请勿混用 2025 与 2026 安装包。
+当前主线面向 Windows x64 和已授权的 **SOLIDWORKS 2026**（共 91 项工具）。SOLIDWORKS 2025 已弃用并归档于 [v1.1.1](https://github.com/lyufeng000/Solidworks-MCP/releases/tag/v1.1.1)，请勿混用 2025 与 2026 安装包。
 
 **只选一种方式。** 已装过 `sw` 的用户先运行 `sw doctor` 和 `sw skill status`。
 
@@ -118,11 +118,11 @@ sw skill status
 
 ## 架构演进
 
-当 CAD 工具扩展至 89 项时，传统 MCP 将全部 JSON Schema 常驻注入上下文并逐次工具往返，会带来显著的 Token 消耗与交互延迟。本项目采用 **CLI + Daemon + Skill** 分层架构解决这一瓶颈，同时保持对传统 MCP 客户端的完整兼容：
+当 CAD 工具扩展至 91 项时，传统 MCP 将全部 JSON Schema 常驻注入上下文并逐次工具往返，会带来显著的 Token 消耗与交互延迟。本项目采用 **CLI + Daemon + Skill** 分层架构解决这一瓶颈，同时保持对传统 MCP 客户端的完整兼容：
 
 | 对比维度 | 传统常驻 MCP Server | `sw` CLI + 热守护进程 + 渐进式 Skill |
 |---|---|---|
-| **上下文开销** | 启动即注入全部 89 份工具 Schema，持续占用窗口 | **零常驻开销**；通过 `sw --help` / `sw schema` / `sw search` 三层按需披露 |
+| **上下文开销** | 启动即注入全部 91 份工具 Schema，持续占用窗口 | **零常驻开销**；通过 `sw --help` / `sw schema` / `sw search` 三层按需披露 |
 | **建模吞吐** | 每步几何操作独立往返，反复触发 LLM 推理轮次 | 原生 `sw.exe` 直连热命名管道 Daemon；`sw batch` 单次提交多步流水线 |
 | **视图截图** | Base64 图像直出易撑爆模型上下文 | `sw view capture` 默认落盘 `%TEMP%\sw-captures\` PNG，stdout 仅返回精简 JSON |
 | **版本隔离** | 多版本 Interop 混用易在运行期崩溃 | 构建、启动、连接三阶段校验 9 个 Interop 主版本（`33` → 2025 / `34` → 2026） |
@@ -253,7 +253,7 @@ CLI 业务请求默认等待 600 秒。Visualize 动画按每项 120 秒加每�
 | 命令组 | 工具数 | 领域与职责 |
 |---|---:|---|
 | `daemon` | — | 热命名管道守护进程管理：`status` / `start [--idle-minutes N]` / `stop` / `restart` / `serve` |
-| `doc` | 14 | 会话与文档、插件、工程图和标注、事件与工具调用记录 |
+| `doc` | 16 | 会话与文档、常驻桥接/撤销/追踪、无头文档读写、插件、工程图和标注、事件与工具调用记录 |
 | `sketch` | 8 | 二维草图、三维点线、样条、几何关系、驱动尺寸和完全定义 |
 | `feature` | 12 | 三维特征、ScanTo3D 网格重建与 FeatureWorks 识别 |
 | `asm` | 8 | 组件定位、配合与干涉检查、Toolbox、Routing |
@@ -289,15 +289,17 @@ sw select api-search --library camworks --query "ICWApp5 GetVersion"
 **SW 2026 SP5.2 注意事项**　加载 CAM 时，自动重开文件或新建装配可能导致 SW 退出。CLI 默认在空实例创建或打开首个文档前临时停用 CAM，通过同一会话关闭最后一个文档后恢复。保留 CAM 的交互式操作请先阅读上述保护说明。
 
 <details>
-<summary><strong>展开查看全部 54 项核心建模、装配、核验与通用 COM API 命令映射</strong></summary>
+<summary><strong>展开查看全部 56 项核心建模、装配、核验与通用 COM API 命令映射</strong></summary>
 
 <br />
 
 | 分组 | CLI 命令 | 兼容旧名 | 能力说明 |
 |---|---|---|---|
-| `doc` | `sw doc drawing` | `sw_drawing` | 工程图视图、剖视、局部放大、自动排版与尺寸 |
+| `doc` | `sw doc drawing` | `sw_drawing` | 工程图视图、剖视、局部放大、自动排版、尺寸与 SW 2026 `auto_probe`/`auto_generate` 自动出图 |
 | `doc` | `sw doc drawing-annotation` | `sw_drawing_annotation` | 明细表、技术要求与模型尺寸公差 |
-| `doc` | `sw doc events` | `sw_events` | 订阅或读取文档与应用事件 |
+| `doc` | `sw doc events` | `sw_events` | 订阅或读取应用、文档及可选活动视图事件 |
+| `doc` | `sw doc headless` | `sw_docmgr` | SwDocumentMgr 无头读取/写入属性、配置、引用、BOM 与预览 PNG（不启动 SW） |
+| `doc` | `sw doc bridge` | `sw_bridge` | Tier 3 统一常驻桥接器状态、进程内 B-Rep/装配位姿批读、事务撤销与跨重建内存态拓扑追踪 |
 | `doc` | `sw doc coverage` | `sw_coverage` | 查询当前服务的工具调用成功与失败统计 |
 | `doc` | `sw doc capabilities` | `sw_capabilities` | 查询能力规模、单位规范、目标版本兼容性与 Interop 加载统计 |
 | `doc` | `sw doc addins` | `sw_addins` | 查询或绑定插件、选择 Simulation 许可、读取 CAM 版本与控制临时停用 |
@@ -430,7 +432,7 @@ sw select api-search --library camworks --query "ICWApp5 GetVersion"
 
 | 目标版本 | Interop 主版本 | ProgID 后缀 | 状态 |
 |---|:---:|:---:|---|
-| **SOLIDWORKS 2026** | `34` | `.34` | **当前主线基线**（89 项工具与原生工作流面向 SW 2026 构建；完整实机回归状态见 [docs/verification.md](docs/verification.md)） |
+| **SOLIDWORKS 2026** | `34` | `.34` | **当前主线基线**（91 项工具与原生工作流面向 SW 2026 构建；完整实机回归状态见 [docs/verification.md](docs/verification.md)） |
 | **SOLIDWORKS 2025** | `33` | `.33` | **已弃用 / 历史归档**（`v1.1.1` 为最终 SW 2025 归档版，曾在 SW 2025 SP5.0 完成 70 工具 14 套件实机验收） |
 
 ### v1.1.0 历史实测结果
@@ -477,7 +479,7 @@ python tests/cli_e2e.py
 
 | 分类 | 文档 | 内容简介 |
 |---|---|---|
-| **架构与工具** | [docs/architecture.md](docs/architecture.md) · [docs/tools.md](docs/tools.md) | STA COM 调度、句柄生命周期、数据流与 89 项工具详细定义 |
+| **架构与工具** | [docs/architecture.md](docs/architecture.md) · [docs/tools.md](docs/tools.md) | STA COM 调度、Tier 3 桥接架构、句柄生命周期、数据流与 91 项工具详细定义 |
 | **工程验收** | [docs/engineering.md](docs/engineering.md) | 配置与尺寸目标、孔位、装配间隙、工艺筛查、公差链与批处理条件 |
 | **兼容与验证** | [docs/compatibility.md](docs/compatibility.md) · [docs/verification.md](docs/verification.md) · [docs/production-readiness.md](docs/production-readiness.md) | SW 2025/2026 分版本策略、完整实机证据与正式准入范围 |
 | **高级建模与精度** | [docs/precision.md](docs/precision.md) · [docs/guided-modeling.md](docs/guided-modeling.md) · [docs/freeform-modeling.md](docs/freeform-modeling.md) | 细分积分、解析导引、三次样条与受控扭转的算法边界 |

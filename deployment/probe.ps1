@@ -39,7 +39,7 @@ try {
         return $body.data
     }
     $bundleVer=if ($context.manifest.ContainsKey('bundleVersion') -and $context.manifest.bundleVersion) { [string]$context.manifest.bundleVersion } else { [Reflection.AssemblyName]::GetAssemblyName($context.server).Version.ToString(3) }
-    $expectedTools=if ($context.manifest.ContainsKey('expectedToolCount') -and $context.manifest.expectedToolCount) { [int]$context.manifest.expectedToolCount } else { 89 }
+    $expectedTools=if ($context.manifest.ContainsKey('expectedToolCount') -and $context.manifest.expectedToolCount) { [int]$context.manifest.expectedToolCount } else { 91 }
     $initialized=Send-Rpc 'initialize' @{protocolVersion='2025-06-18';capabilities=@{};clientInfo=@{name='solidworks-portability-probe';version=$bundleVer}}
     if ($context.manifest.ContainsKey('serverVersion') -and $initialized.serverInfo.version -ne $context.manifest.serverVersion) {
         throw "MCP server version mismatch: $($initialized.serverInfo.version) / $($context.manifest.serverVersion)"

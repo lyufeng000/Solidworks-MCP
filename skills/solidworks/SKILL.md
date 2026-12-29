@@ -33,14 +33,14 @@ sw --help                        # 第 1 层：查看 10 个一级命令组与�
 sw <group> --help                # 第 2 层：查看该分组全部子命令
 sw <group> <action> --help       # 第 3 层：查看具体命令完整参数、类型、默认值与示例
 sw schema <group> <action>       # 获取机器可读 JSON Schema（兼容 sw schema <legacy_sw_name>）
-sw search <keyword>              # 按关键词跨全部 89 项能力检索对应命令
-sw doctor                        # 只读检查本机 SW、Interop、运行时与 Skill 同步状态
+sw search <keyword>              # 按关键词跨全部 91 项能力检索对应命令
+sw doctor                        # 只读检查本机 SW、Interop、三桥接组件、运行时与 Skill 同步状态
 sw skill status                  # 检查内置 Skill 与各 Agent 宿主目录同步状态
 ```
 
-下列命令组包含 89 项工具及守护进程和批处理命令。
+下列命令组包含 91 项工具及守护进程和批处理命令。
 - `daemon`：守护进程管理（`status` / `start` / `stop` / `restart` / `serve`，支持 `--idle-minutes N`）
-- `doc`（14）包含会话与文档、插件、工程图和标注、事件与工具调用记录。可用操作为 `drawing` / `drawing-annotation` / `events` / `coverage` / `capabilities` / `addins` / `connect` / `status` / `list` / `new` / `open` / `activate` / `save` / `close`。
+- `doc`（16）包含会话与文档、Tier 3 常驻桥接/撤销/追踪、无头文档读写、插件、工程图和标注、事件与工具调用记录。可用操作为 `drawing` / `drawing-annotation` / `events` / `headless` / `bridge` / `coverage` / `capabilities` / `addins` / `connect` / `status` / `list` / `new` / `open` / `activate` / `save` / `close`。
 - `sketch`（8）包含二维草图、三维点线、样条、几何关系、驱动尺寸和完全定义。可用操作为 `begin` / `entities` / `spline` / `relation` / `dim-add` / `dim-set` / `fully-define` / `end`。
 - `feature`（12）包含三维特征、ScanTo3D 网格重建与 FeatureWorks 识别。可用操作为 `list` / `plane` / `extrude` / `revolve` / `fillet` / `chamfer` / `linear-pattern` / `circular-pattern` / `sweep` / `loft` / `recognize` / `scan`。
 - `asm`（8）包含组件定位、配合与干涉检查、Toolbox、Routing。可用操作为 `add` / `list` / `transform` / `entity` / `mate` / `interference` / `routing` / `toolbox`。
@@ -85,7 +85,7 @@ sw batch --json '[{"id":"c","cmd":"doc capabilities"}]'
 - 插值：整值 `"$s1.document"`、`"$prev.feature.ref"`、`"$s2.entities[0].objects[0].ref"` 保留原始 JSON 类型；字符串内嵌用 `"${s1.title}.sldprt"`；引用根默认指向步骤返回的 `data`（兼容 `$s1.data.xxx`）。
 - 每个步骤的 `id` 必须唯一，不区分大小写。可用英文字母、数字、下划线和短横线。不要用纯数字或 `prev`。省略时自动分配 `step1` 等名称。
 - 在步骤顶层写 `require`。如 `{"constrainedStatus":3}`、`{"acceptance.status":"pass","volumeMm3":{"value":12000,"absTol":0.001}}`。路径相对于本步 `data`。字段缺失或不满足时保留读数，立即停止后续写入，即使 `stopOnError=false` 也会停止。实际操作已执行，检查活动草图后再恢复。
-- `phase=preflight` 表示输入检查失败，尚未执行任何步骤。运行时失败时先检查 `failedStep` 和 `results`。已执行的步骤不会自动回滚。
+- `phase=preflight` 表示输入检查失败，尚未执行任何步骤。运行时失败时先检查 `failedStep` 和 `results`。已执行的步骤不会自动回滚；需要合并为单个撤销记录时可在对象顶层传 `"atomicUndo": true`（首个建模步骤自动调用 `StartRecordingUndoObject`，结束或异常时安全封口，仍不自动回滚）。
 - 句柄绑定当前服务会话。守护进程重启后重新连接并读取文档和实体。禁止手写、截断或复用旧句柄。
 - CLI 默认等待业务响应 600 秒。长任务可在启动客户端前设置 `SW_CLI_TIMEOUT_SECONDS`（1 到 86400 秒）。超时或断连后不要重发写请求。运行中的 COM 调用仍可能完成。先用 `sw doc status` 检查窗口，再核对文档和模型。
 - 截图请指定新 PNG 文件或目录。CLI 拒绝覆盖已有文件。选择失败后，用 `sw select --document <doc> --read-only true` 核对选择集。

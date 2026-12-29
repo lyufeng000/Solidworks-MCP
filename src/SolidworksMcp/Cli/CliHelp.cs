@@ -95,7 +95,7 @@ internal static class CliHelp
         sb.AppendLine("  sw skill status    [--source <dir>] [--pretty]");
         sb.AppendLine("  sw skill install   [--target <spec>] [--source <dir>] [--adopt] [--pretty]");
         sb.AppendLine("  sw skill sync      [--target <spec>] [--source <dir>] [--adopt] [--pretty]");
-        sb.AppendLine("  sw skill dedupe    [--pretty]  仅移除与 .agents 相同且均受管的独立 .codex 副本");
+        sb.AppendLine("  sw skill dedupe    [--pretty]  仅移除与 .agents/插件相同且受管的冗余 .codex 或 Antigravity 松散副本");
         sb.AppendLine("  sw skill uninstall [--target <spec>] [--pretty]");
         sb.AppendLine();
         sb.AppendLine("目标宿主 (--target，支持逗号分隔):");
@@ -127,6 +127,110 @@ internal static class CliHelp
         Console.Out.Write(sb.ToString());
     }
 
+    public static void PrintSchemaHelp()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("sw schema — 输出指定命令的完整参数 Schema JSON");
+        sb.AppendLine();
+        sb.AppendLine("用法:");
+        sb.AppendLine("  sw schema <group> <action> [--pretty]");
+        sb.AppendLine("  sw schema <legacy_sw_name> [--pretty]");
+        sb.AppendLine();
+        sb.AppendLine("示例:");
+        sb.AppendLine("  sw schema feature extrude");
+        sb.AppendLine("  sw schema sw_extrude --pretty");
+        Console.Out.Write(sb.ToString());
+    }
+
+    public static void PrintSearchHelp()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("sw search — 本地关键词检索全部建模、分析与仿真命令");
+        sb.AppendLine();
+        sb.AppendLine("用法:");
+        sb.AppendLine("  sw search <keyword...> [--pretty]");
+        sb.AppendLine();
+        sb.AppendLine("示例:");
+        sb.AppendLine("  sw search fillet");
+        sb.AppendLine("  sw search simulation --pretty");
+        sb.AppendLine("  sw search 倒扣");
+        Console.Out.Write(sb.ToString());
+    }
+
+    public static void PrintCallHelp()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("sw call — 按兼容旧 sw_* 工具名直通调用命令");
+        sb.AppendLine();
+        sb.AppendLine("用法:");
+        sb.AppendLine("  sw call <legacy_sw_name> [flags | --json '{...}' | --json-file <path> | --stdin]");
+        sb.AppendLine();
+        sb.AppendLine("示例:");
+        sb.AppendLine("  sw call sw_document_new --kind part");
+        sb.AppendLine("  sw call sw_extrude --json '{\"document\":\"sw:1\",\"sketch\":\"sw:2\",\"depthMm\":10}'");
+        Console.Out.Write(sb.ToString());
+    }
+
+    public static int HandleHelpCommand(string[] rest)
+    {
+        if (rest.Length == 0)
+        {
+            PrintTopLevel();
+            return CliExitCodes.Ok;
+        }
+        if (rest.Length == 1)
+        {
+            switch (rest[0].Trim().ToLowerInvariant())
+            {
+                case "doctor":
+                    PrintDoctorHelp();
+                    return CliExitCodes.Ok;
+                case "skill":
+                    PrintSkillHelp();
+                    return CliExitCodes.Ok;
+                case "mcp":
+                    PrintMcpHelp();
+                    return CliExitCodes.Ok;
+                case "daemon":
+                    PrintDaemonHelp();
+                    return CliExitCodes.Ok;
+                case "batch":
+                    PrintBatchHelp();
+                    return CliExitCodes.Ok;
+                case "schema":
+                    PrintSchemaHelp();
+                    return CliExitCodes.Ok;
+                case "search":
+                    PrintSearchHelp();
+                    return CliExitCodes.Ok;
+                case "call":
+                    PrintCallHelp();
+                    return CliExitCodes.Ok;
+            }
+            if (ToolRegistry.GetGroup(rest[0]) != null)
+            {
+                PrintGroupHelp(rest[0]);
+                return CliExitCodes.Ok;
+            }
+            var legacy = ToolRegistry.ResolveLegacy(rest[0]);
+            if (legacy != null)
+            {
+                PrintActionHelp(legacy);
+                return CliExitCodes.Ok;
+            }
+            CliJson.WriteErrorJson($"未知命令或分组 \"{rest[0]}\"。", CliExitCodes.ArgumentError, "unknown_command", "运行 sw --help 查看帮助。");
+            return CliExitCodes.ArgumentError;
+        }
+        var tool = ToolRegistry.Resolve(rest[0], rest[1]);
+        if (tool == null)
+        {
+            CliJson.WriteErrorJson($"未找到命令 \"{rest[0]} {rest[1]}\"。", CliExitCodes.ArgumentError, "unknown_command", $"运行 sw {rest[0]} --help 查看可用子命令。");
+            return CliExitCodes.ArgumentError;
+        }
+        PrintActionHelp(tool);
+        return CliExitCodes.Ok;
+    }
+
     public static void PrintMcpHelp()
     {
         var sb = new StringBuilder();
@@ -155,6 +259,7 @@ internal static class CliHelp
         sb.AppendLine("""
   {
     "stopOnError": true,
+    "atomicUndo": false,
     "steps": [
       { "id": "doc",  "cmd": "doc new",             "args": { "kind": "part" } },
       { "id": "sk",   "cmd": "sketch begin",        "args": { "document": "$doc.document", "planeIndex": 1 } },
@@ -165,6 +270,7 @@ internal static class CliHelp
     ]
   }
 """);
+        sb.AppendLine("可选顶层 atomicUndo=true 在首个建模步骤自动开启 StartRecordingUndoObject，并在结束或异常时安全封口为单一撤销项（不自动回滚）。");
         sb.AppendLine("每步可选 require，按 data 的字段路径精确匹配，数值可用 {value,absTol}。");
         sb.AppendLine("带 require 的步骤失败始终停止。RequirementFailed 保留已执行步骤的 data，不回滚。");
         sb.AppendLine("插值语法:");

@@ -39,7 +39,8 @@ internal static class CliDoctor
     internal static readonly string[] BridgeDlls =
     [
         "SolidworksMcp.InspectionBridge.dll",
-        "SolidworksMcp.NativeBridge.dll"
+        "SolidworksMcp.NativeBridge.dll",
+        "SolidworksMcp.BridgeAddin.dll"
     ];
 
     internal sealed record InteropProbe(string Name, bool Required, string Path, bool Exists, string? Version, bool MajorMatches);

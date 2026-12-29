@@ -57,6 +57,16 @@ $targetMetaPath = Join-Path $ServerDirectory 'sw-target.json'
 if (-not (Test-Path -LiteralPath $targetMetaPath -PathType Leaf)) {
     throw "缺少 $targetMetaPath，请先运行 scripts\build.ps1。"
 }
+foreach ($bridgeName in @(
+    'SolidworksMcp.InspectionBridge.dll',
+    'SolidworksMcp.NativeBridge.dll',
+    'SolidworksMcp.BridgeAddin.dll'
+)) {
+    $bridgePath = Join-Path $ServerDirectory $bridgeName
+    if (-not (Test-Path -LiteralPath $bridgePath -PathType Leaf)) {
+        throw "缺少必需的进程内桥接组件：$bridgePath，请先运行 scripts\build.ps1。"
+    }
+}
 $targetMeta = Get-Content -LiteralPath $targetMetaPath -Raw | ConvertFrom-Json
 $year = [int]$targetMeta.year
 if ($year -eq 2025) { throw $sw2025Message }

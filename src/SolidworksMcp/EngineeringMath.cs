@@ -290,4 +290,288 @@ internal static class EngineeringMath
         }
         return true;
     }
+
+    // ======================== Batch 7A: AABB Pruning, Affine Transform & Iterative Cox-de Boor ========================
+
+    internal static bool IsValidAabb(double[]? box) =>
+        box is { Length: >= 6 }
+        && double.IsFinite(box[0]) && double.IsFinite(box[1]) && double.IsFinite(box[2])
+        && double.IsFinite(box[3]) && double.IsFinite(box[4]) && double.IsFinite(box[5])
+        && box[0] <= box[3] && box[1] <= box[4] && box[2] <= box[5];
+
+    internal static double[] ReflectAabb(double[] box, double[] planeOrigin, double[] planeNormalUnit)
+    {
+        double ox = planeOrigin[0], oy = planeOrigin[1], oz = planeOrigin[2];
+        double nx = planeNormalUnit[0], ny = planeNormalUnit[1], nz = planeNormalUnit[2];
+        double minX = double.PositiveInfinity, minY = double.PositiveInfinity, minZ = double.PositiveInfinity;
+        double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity, maxZ = double.NegativeInfinity;
+
+        for (int ix = 0; ix < 2; ix++)
+        {
+            double x = box[ix == 0 ? 0 : 3];
+            for (int iy = 0; iy < 2; iy++)
+            {
+                double y = box[iy == 0 ? 1 : 4];
+                for (int iz = 0; iz < 2; iz++)
+                {
+                    double z = box[iz == 0 ? 2 : 5];
+                    double d = 2.0 * ((x - ox) * nx + (y - oy) * ny + (z - oz) * nz);
+                    double rx = x - d * nx;
+                    double ry = y - d * ny;
+                    double rz = z - d * nz;
+                    if (rx < minX) minX = rx;
+                    if (rx > maxX) maxX = rx;
+                    if (ry < minY) minY = ry;
+                    if (ry > maxY) maxY = ry;
+                    if (rz < minZ) minZ = rz;
+                    if (rz > maxZ) maxZ = rz;
+                }
+            }
+        }
+        return [minX, minY, minZ, maxX, maxY, maxZ];
+    }
+
+    internal static double[] TransformAabb(double[] box, Func<double[], double[]> transformPoint)
+    {
+        double minX = double.PositiveInfinity, minY = double.PositiveInfinity, minZ = double.PositiveInfinity;
+        double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity, maxZ = double.NegativeInfinity;
+        double[] corner = new double[3];
+
+        for (int ix = 0; ix < 2; ix++)
+        {
+            corner[0] = box[ix == 0 ? 0 : 3];
+            for (int iy = 0; iy < 2; iy++)
+            {
+                corner[1] = box[iy == 0 ? 1 : 4];
+                for (int iz = 0; iz < 2; iz++)
+                {
+                    corner[2] = box[iz == 0 ? 2 : 5];
+                    var tp = transformPoint(corner);
+                    if (tp[0] < minX) minX = tp[0];
+                    if (tp[0] > maxX) maxX = tp[0];
+                    if (tp[1] < minY) minY = tp[1];
+                    if (tp[1] > maxY) maxY = tp[1];
+                    if (tp[2] < minZ) minZ = tp[2];
+                    if (tp[2] > maxZ) maxZ = tp[2];
+                }
+            }
+        }
+        return [minX, minY, minZ, maxX, maxY, maxZ];
+    }
+
+    internal static bool AabbIntersectsExpanded(double[] boxA, double[] boxB, double expand)
+    {
+        if (!IsValidAabb(boxA) || !IsValidAabb(boxB)) return true;
+        if (!double.IsFinite(expand) || expand < 0) expand = 0;
+        return boxA[0] - expand <= boxB[3] && boxA[3] + expand >= boxB[0]
+            && boxA[1] - expand <= boxB[4] && boxA[4] + expand >= boxB[1]
+            && boxA[2] - expand <= boxB[5] && boxA[5] + expand >= boxB[2];
+    }
+
+    internal static bool PointInExpandedAabb(double[] point, double[] box, double expand)
+    {
+        if (!IsValidAabb(box)) return true;
+        if (!double.IsFinite(expand) || expand < 0) expand = 0;
+        return point[0] >= box[0] - expand && point[0] <= box[3] + expand
+            && point[1] >= box[1] - expand && point[1] <= box[4] + expand
+            && point[2] >= box[2] - expand && point[2] <= box[5] + expand;
+    }
+
+    internal static bool MirroredAabbIntersects(
+        double[] srcBoxMm,
+        double[] candBoxMm,
+        double[] planeOriginMm,
+        double[] planeNormalUnit,
+        double toleranceMm)
+    {
+        if (!IsValidAabb(srcBoxMm) || !IsValidAabb(candBoxMm)) return true;
+        var reflectedSrc = ReflectAabb(srcBoxMm, planeOriginMm, planeNormalUnit);
+        if (!AabbIntersectsExpanded(reflectedSrc, candBoxMm, toleranceMm))
+            return false;
+        var reflectedCand = ReflectAabb(candBoxMm, planeOriginMm, planeNormalUnit);
+        return AabbIntersectsExpanded(srcBoxMm, reflectedCand, toleranceMm);
+    }
+
+    internal static double PointToAabbDistance(double[] point, double[] box)
+    {
+        double dx = point[0] < box[0] ? box[0] - point[0] : (point[0] > box[3] ? point[0] - box[3] : 0.0);
+        double dy = point[1] < box[1] ? box[1] - point[1] : (point[1] > box[4] ? point[1] - box[4] : 0.0);
+        double dz = point[2] < box[2] ? box[2] - point[2] : (point[2] > box[5] ? point[2] - box[5] : 0.0);
+        return Math.Sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    /// <summary>
+    /// Iterative Cox-de Boor B-spline basis values and first derivatives in O(p^2) time.
+    /// Matches Piegl &amp; Tiller Algorithm A2.2/A2.3 with zero-denominator guard for repeated knots.
+    /// </summary>
+    internal static (int Start, double[] N, double[] D) BSplineBasis(int n, int p, double[] knots, double t)
+    {
+        int lo = p, hi = n;
+        while (hi - lo > 1)
+        {
+            int mid = (lo + hi) / 2;
+            if (t < knots[mid]) hi = mid;
+            else lo = mid;
+        }
+        int start = lo - p;
+        if (p == 0)
+            return (start, [1.0], [0.0]);
+
+        var prev = new double[p + 1];
+        var curr = new double[p + 1];
+        prev[0] = 1.0;
+
+        for (int k = 1; k < p; k++)
+        {
+            double saved = 0.0;
+            for (int r = 0; r < k; r++)
+            {
+                int idx = lo - k + 1 + r;
+                double denom = knots[idx + k] - knots[idx];
+                if (denom > 0.0)
+                {
+                    double temp = prev[r] / denom;
+                    curr[r] = saved + (knots[idx + k] - t) * temp;
+                    saved = (t - knots[idx]) * temp;
+                }
+                else
+                {
+                    curr[r] = saved;
+                    saved = 0.0;
+                }
+            }
+            curr[k] = saved;
+            (prev, curr) = (curr, prev);
+        }
+
+        // Now prev[0..p-1] holds degree (p - 1) basis values B(start + 1 + r, p - 1).
+        var values = new double[p + 1];
+        var derivative = new double[p + 1];
+
+        double savedFinal = 0.0;
+        for (int r = 0; r < p; r++)
+        {
+            int idx = lo - p + 1 + r;
+            double denom = knots[idx + p] - knots[idx];
+            if (denom > 0.0)
+            {
+                double temp = prev[r] / denom;
+                values[r] = savedFinal + (knots[idx + p] - t) * temp;
+                savedFinal = (t - knots[idx]) * temp;
+            }
+            else
+            {
+                values[r] = savedFinal;
+                savedFinal = 0.0;
+            }
+        }
+        values[p] = savedFinal;
+
+        for (int j = 0; j <= p; j++)
+        {
+            int i = start + j;
+            double a = knots[i + p] - knots[i];
+            double b = knots[i + p + 1] - knots[i + 1];
+            double left = j > 0 && a > 0.0 ? p / a * prev[j - 1] : 0.0;
+            double right = j < p && b > 0.0 ? p / b * prev[j] : 0.0;
+            derivative[j] = left - right;
+        }
+
+        return (start, values, derivative);
+    }
+}
+
+/// <summary>
+/// Pure-C# 3D affine transform compatible with SOLIDWORKS IMathTransform.ArrayData layout:
+/// [r00, r10, r20, r01, r11, r21, r02, r12, r22, tx, ty, tz, scale, ...].
+/// Evaluates p' = scale * R * p + t without allocating COM IMathPoint / IMathVector objects.
+/// </summary>
+internal readonly struct AffineTransform3D
+{
+    public readonly double M00, M01, M02;
+    public readonly double M10, M11, M12;
+    public readonly double M20, M21, M22;
+    public readonly double Tx, Ty, Tz;
+    public readonly double Scale;
+
+    public AffineTransform3D(
+        double m00, double m01, double m02,
+        double m10, double m11, double m12,
+        double m20, double m21, double m22,
+        double tx, double ty, double tz,
+        double scale = 1.0)
+    {
+        M00 = m00; M01 = m01; M02 = m02;
+        M10 = m10; M11 = m11; M12 = m12;
+        M20 = m20; M21 = m21; M22 = m22;
+        Tx = tx; Ty = ty; Tz = tz;
+        Scale = scale;
+    }
+
+    public static AffineTransform3D FromSwArrayData(double[] data)
+    {
+        if (data == null || data.Length < 12)
+            throw new ArgumentException("SOLIDWORKS IMathTransform ArrayData 长度必须至少为 12。", nameof(data));
+        double s = data.Length >= 13 ? data[12] : 1.0;
+        return new AffineTransform3D(
+            s * data[0], s * data[3], s * data[6],
+            s * data[1], s * data[4], s * data[7],
+            s * data[2], s * data[5], s * data[8],
+            data[9], data[10], data[11],
+            s);
+    }
+
+    public double[] Origin => [Tx, Ty, Tz];
+
+    public double[,] LinearMatrix3x3 => new double[,]
+    {
+        { M00, M01, M02 },
+        { M10, M11, M12 },
+        { M20, M21, M22 }
+    };
+
+    public double[] TransformPoint(double x, double y, double z) =>
+    [
+        M00 * x + M01 * y + M02 * z + Tx,
+        M10 * x + M11 * y + M12 * z + Ty,
+        M20 * x + M21 * y + M22 * z + Tz
+    ];
+
+    public double[] TransformPoint(double[] p) => TransformPoint(p[0], p[1], p[2]);
+
+    public double[] TransformVector(double x, double y, double z) =>
+    [
+        M00 * x + M01 * y + M02 * z,
+        M10 * x + M11 * y + M12 * z,
+        M20 * x + M21 * y + M22 * z
+    ];
+
+    public double[] TransformVector(double[] v) => TransformVector(v[0], v[1], v[2]);
+
+    public AffineTransform3D Inverse()
+    {
+        double c00 = M11 * M22 - M12 * M21;
+        double c01 = -(M10 * M22 - M12 * M20);
+        double c02 = M10 * M21 - M11 * M20;
+        double c10 = -(M01 * M22 - M02 * M21);
+        double c11 = M00 * M22 - M02 * M20;
+        double c12 = -(M00 * M21 - M01 * M20);
+        double c20 = M01 * M12 - M02 * M11;
+        double c21 = -(M00 * M12 - M02 * M10);
+        double c22 = M00 * M11 - M01 * M10;
+
+        double det = M00 * c00 + M01 * c01 + M02 * c02;
+        if (!double.IsFinite(det) || Math.Abs(det) <= 1e-18)
+            throw new InvalidOperationException("仿射变换矩阵奇异，无法求逆。");
+
+        double invDet = 1.0 / det;
+        double i00 = c00 * invDet, i01 = c10 * invDet, i02 = c20 * invDet;
+        double i10 = c01 * invDet, i11 = c11 * invDet, i12 = c21 * invDet;
+        double i20 = c02 * invDet, i21 = c12 * invDet, i22 = c22 * invDet;
+        double itx = -(i00 * Tx + i01 * Ty + i02 * Tz);
+        double ity = -(i10 * Tx + i11 * Ty + i12 * Tz);
+        double itz = -(i20 * Tx + i21 * Ty + i22 * Tz);
+        double invScale = Math.Abs(Scale) > 1e-18 ? 1.0 / Scale : 1.0;
+        return new AffineTransform3D(i00, i01, i02, i10, i11, i12, i20, i21, i22, itx, ity, itz, invScale);
+    }
 }

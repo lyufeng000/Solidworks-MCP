@@ -1071,12 +1071,13 @@ internal static class InspGeo
     internal static List<(double[] PointM, double WeightAreaMm2)> SampleFacePointsWithAreaWeights(
         IFace2 face,
         double faceAreaMm2,
-        int maxSamples)
+        int maxSamples,
+        float[]? cachedTriangles = null)
     {
         var results = new List<(double[] PointM, double WeightAreaMm2)>();
         try
         {
-            if (face.GetTessTriangles(true) is float[] tris && tris.Length >= 9)
+            if ((cachedTriangles ?? face.GetTessTriangles(true) as float[]) is float[] tris && tris.Length >= 9)
             {
                 int triCount = tris.Length / 9;
                 var validTris = new List<(double[] CentroidM, double AreaMm2)>(triCount);
@@ -1172,20 +1173,29 @@ internal static class InspGeo
         IFace2 face,
         ISurface? surf,
         double faceAreaMm2,
-        double[] pullDir)
+        double[] pullDir,
+        FaceAnalysisCache.FaceEntry? cachedFace = null)
     {
         if (surf == null) return (0.0, 0.0);
 
         // 1. Exact analytical Plane
-        if (surf.IsPlane() && TryGetPlanarFaceOutwardNormal(face, surf, out double[] planeN))
+        if (cachedFace != null ? cachedFace.IsPlane : surf.IsPlane())
         {
-            double deg = DraftAngleDegFromNormal(planeN, pullDir);
-            if (Math.Abs(deg) < 1e-7) deg = 0.0;
-            return (deg, deg);
+            double[]? planeN = null;
+            bool ok = cachedFace != null
+                ? cachedFace.TryGetPlanarOutwardNormal(out planeN)
+                : TryGetPlanarFaceOutwardNormal(face, surf, out planeN);
+            if (ok && planeN != null)
+            {
+                double deg = DraftAngleDegFromNormal(planeN, pullDir);
+                if (Math.Abs(deg) < 1e-7) deg = 0.0;
+                return (deg, deg);
+            }
         }
 
         // 2. Exact analytical Cylinder parallel check & extremum probe
-        if (surf.IsCylinder() && surf.CylinderParams is double[] cyl && cyl.Length >= 7)
+        if ((cachedFace != null ? cachedFace.IsCylinder : surf.IsCylinder())
+            && (cachedFace != null ? cachedFace.CylinderParams : surf.CylinderParams as double[]) is double[] cyl && cyl.Length >= 7)
         {
             double[] origin = [cyl[0], cyl[1], cyl[2]];
             if (TryNormalize([cyl[3], cyl[4], cyl[5]], out double[] cylAxis))
@@ -1198,10 +1208,13 @@ internal static class InspGeo
                     return (0.0, 0.0);
                 }
 
-                ComputeAxialSpanAndAzimuthSectors(
-                    face, origin, cylAxis,
-                    out double sMin, out double sMax,
-                    out bool[] sectors, out bool hasFullCircle, out _);
+                double sMin, sMax;
+                bool[] sectors;
+                bool hasFullCircle;
+                if (cachedFace != null)
+                    cachedFace.GetOrComputeAxialSpan(origin, cylAxis, out sMin, out sMax, out sectors, out hasFullCircle, out _);
+                else
+                    ComputeAxialSpanAndAzimuthSectors(face, origin, cylAxis, out sMin, out sMax, out sectors, out hasFullCircle, out _);
 
                 if (hasFullCircle || sectors.All(x => x))
                 {
@@ -1220,12 +1233,13 @@ internal static class InspGeo
                     extraProbes.Add([axisMid[0] + r * pUnit[0], axisMid[1] + r * pUnit[1], axisMid[2] + r * pUnit[2]]);
                     extraProbes.Add([axisMid[0] - r * pUnit[0], axisMid[1] - r * pUnit[1], axisMid[2] - r * pUnit[2]]);
                 }
-                return SampleGeneralFaceDraftRangeDeg(face, faceAreaMm2, pullDir, extraProbes);
+                return SampleGeneralFaceDraftRangeDeg(face, faceAreaMm2, pullDir, extraProbes, cachedFace);
             }
         }
 
         // 3. Exact analytical Cone coaxial check & radial extremum probe
-        if (surf.IsCone() && surf.ConeParams is double[] cone && cone.Length >= 8)
+        if ((cachedFace != null ? cachedFace.IsCone : surf.IsCone())
+            && (cachedFace != null ? cachedFace.ConeParams : surf.ConeParams as double[]) is double[] cone && cone.Length >= 8)
         {
             double[] origin = [cone[0], cone[1], cone[2]];
             if (TryNormalize([cone[3], cone[4], cone[5]], out double[] coneAxis))
@@ -1235,12 +1249,25 @@ internal static class InspGeo
                 if (sinPsi < 1e-7)
                 {
                     // Cone axis is strictly parallel to pull direction -> constant draft angle everywhere on the cone!
-                    var oneSample = SampleFacePointsWithAreaWeights(face, faceAreaMm2, 1);
-                    if (oneSample.Count > 0 && TryEvaluateFaceOutwardNormal(face, oneSample[0].PointM[0], oneSample[0].PointM[1], oneSample[0].PointM[2], out double[] nCone))
+                    if (cachedFace != null)
                     {
-                        double deg = DraftAngleDegFromNormal(nCone, pullDir);
-                        if (Math.Abs(deg) < 1e-7) deg = 0.0;
-                        return (deg, deg);
+                        var oneCached = cachedFace.GetAreaSamplesWithNormals(1);
+                        if (oneCached.Count > 0 && oneCached[0].NormalOut is double[] nConeCached)
+                        {
+                            double deg = DraftAngleDegFromNormal(nConeCached, pullDir);
+                            if (Math.Abs(deg) < 1e-7) deg = 0.0;
+                            return (deg, deg);
+                        }
+                    }
+                    else
+                    {
+                        var oneSample = SampleFacePointsWithAreaWeights(face, faceAreaMm2, 1);
+                        if (oneSample.Count > 0 && TryEvaluateFaceOutwardNormal(face, oneSample[0].PointM[0], oneSample[0].PointM[1], oneSample[0].PointM[2], out double[] nCone))
+                        {
+                            double deg = DraftAngleDegFromNormal(nCone, pullDir);
+                            if (Math.Abs(deg) < 1e-7) deg = 0.0;
+                            return (deg, deg);
+                        }
                     }
                 }
             }
@@ -1248,51 +1275,66 @@ internal static class InspGeo
 
         // 4. General surface (Sphere, Torus, B-spline, Blend, tilted Cone, etc.)
         var boxProbes = new List<double[]>();
-        if (face.GetBox() is double[] box && box.Length >= 6)
+        double[]? box = cachedFace != null ? cachedFace.BoxM : face.GetBox() as double[];
+        if (box is { Length: >= 6 })
         {
             double cx = 0.5 * (box[0] + box[3]), cy = 0.5 * (box[1] + box[4]), cz = 0.5 * (box[2] + box[5]);
             double diag = Math.Max(0.01, VecDist([box[0], box[1], box[2]], [box[3], box[4], box[5]]));
             boxProbes.Add([cx + diag * pullDir[0], cy + diag * pullDir[1], cz + diag * pullDir[2]]);
             boxProbes.Add([cx - diag * pullDir[0], cy - diag * pullDir[1], cz - diag * pullDir[2]]);
         }
-        return SampleGeneralFaceDraftRangeDeg(face, faceAreaMm2, pullDir, boxProbes);
+        return SampleGeneralFaceDraftRangeDeg(face, faceAreaMm2, pullDir, boxProbes, cachedFace);
     }
 
     static (double MinAngleDeg, double MaxAngleDeg) SampleGeneralFaceDraftRangeDeg(
         IFace2 face,
         double faceAreaMm2,
         double[] pullDir,
-        List<double[]> extraCandidatePointsM)
+        List<double[]> extraCandidatePointsM,
+        FaceAnalysisCache.FaceEntry? cachedFace = null)
     {
         double minDeg = double.PositiveInfinity;
         double maxDeg = double.NegativeInfinity;
 
+        void EvalNormal(double[] nOut)
+        {
+            double deg = DraftAngleDegFromNormal(nOut, pullDir);
+            if (deg < minDeg) minDeg = deg;
+            if (deg > maxDeg) maxDeg = deg;
+        }
+
         void EvalPoint(double[] ptM)
         {
             if (TryEvaluateFaceOutwardNormal(face, ptM[0], ptM[1], ptM[2], out double[] nOut))
-            {
-                double deg = DraftAngleDegFromNormal(nOut, pullDir);
-                if (deg < minDeg) minDeg = deg;
-                if (deg > maxDeg) maxDeg = deg;
-            }
+                EvalNormal(nOut);
         }
 
-        foreach (var (ptM, _) in SampleFacePointsWithAreaWeights(face, faceAreaMm2, 64))
-            EvalPoint(ptM);
-
-        // Boundary loop points catch exact edge extrema on fillets, lofts, and trimmed B-splines
-        foreach (ILoop2 loop in SwWorker.Items(face.GetLoops()).OfType<ILoop2>())
+        if (cachedFace != null)
         {
-            foreach (ICoEdge ce in SwWorker.Items(loop.GetCoEdges()).OfType<ICoEdge>())
+            foreach (var (_, _, nOut) in cachedFace.GetAreaSamplesWithNormals(64))
+                if (nOut != null) EvalNormal(nOut);
+            foreach (var nOut in cachedFace.GetBoundarySampleNormals())
+                EvalNormal(nOut);
+        }
+        else
+        {
+            foreach (var (ptM, _) in SampleFacePointsWithAreaWeights(face, faceAreaMm2, 64))
+                EvalPoint(ptM);
+
+            // Boundary loop points catch exact edge extrema on fillets, lofts, and trimmed B-splines
+            foreach (ILoop2 loop in SwWorker.Items(face.GetLoops()).OfType<ILoop2>())
             {
-                if (ce.GetCurveParams() is double[] cp && cp.Length >= 8)
+                foreach (ICoEdge ce in SwWorker.Items(loop.GetCoEdges()).OfType<ICoEdge>())
                 {
-                    double t0 = cp[6], t1 = cp[7];
-                    foreach (double frac in new[] { 0.0, 0.25, 0.5, 0.75, 1.0 })
+                    if (ce.GetCurveParams() is double[] cp && cp.Length >= 8)
                     {
-                        double t = t0 + frac * (t1 - t0);
-                        if (ce.Evaluate2(t, 0) is double[] ev && ev.Length >= 3)
-                            EvalPoint(ProjectOntoTrimmedFace(face, [ev[0], ev[1], ev[2]]));
+                        double t0 = cp[6], t1 = cp[7];
+                        foreach (double frac in new[] { 0.0, 0.25, 0.5, 0.75, 1.0 })
+                        {
+                            double t = t0 + frac * (t1 - t0);
+                            if (ce.Evaluate2(t, 0) is double[] ev && ev.Length >= 3)
+                                EvalPoint(ProjectOntoTrimmedFace(face, [ev[0], ev[1], ev[2]]));
+                        }
                     }
                 }
             }
@@ -1328,7 +1370,9 @@ internal static class InspGeo
         out double sMaxM,
         out bool[] coveredSectors,
         out bool hasFullCircleEdge,
-        out double meanRadiusM)
+        out double meanRadiusM,
+        IEdge[]? cachedEdges = null,
+        float[]? cachedTriangles = null)
     {
         const int sectorCount = 72; // 5° per bin
         var sectors = new bool[sectorCount];
@@ -1362,7 +1406,7 @@ internal static class InspGeo
         }
 
         // Check circular edges for closed 360° circle
-        foreach (IEdge edge in SwWorker.Items(face.GetEdges()).OfType<IEdge>())
+        foreach (IEdge edge in (IEnumerable<IEdge>)(cachedEdges ?? SwWorker.Items(face.GetEdges()).OfType<IEdge>().ToArray()))
         {
             var curve = edge.GetCurve() as ICurve;
             if (curve != null && curve.IsCircle())
@@ -1390,7 +1434,7 @@ internal static class InspGeo
         // Use tessellation triangles to mark continuous azimuth intervals covered by each triangle
         try
         {
-            if (face.GetTessTriangles(true) is float[] tris && tris.Length >= 9)
+            if ((cachedTriangles ?? face.GetTessTriangles(true) as float[]) is float[] tris && tris.Length >= 9)
             {
                 int triCount = tris.Length / 9;
                 for (int t = 0; t < triCount; t++)
@@ -1461,15 +1505,19 @@ internal static class InspGeo
         string handle,
         int samplesPerFace,
         double minAllowedRadiusMm,
-        bool concaveOnly)
+        bool concaveOnly,
+        FaceAnalysisCache.FaceEntry? cachedFace = null)
     {
-        var surf = face.GetSurface() as ISurface;
-        string sType = SurfaceTypeName(surf?.Identity() ?? 0);
-        double areaMm2 = Math.Max(0, face.GetArea() * 1e6);
+        if (cachedFace != null && cachedFace.TryGetCurvatureReport(samplesPerFace, minAllowedRadiusMm, concaveOnly, out var cachedReport))
+            return cachedReport;
 
-        if (surf == null || surf.IsPlane())
+        var surf = cachedFace != null ? cachedFace.Surface : face.GetSurface() as ISurface;
+        string sType = cachedFace != null ? cachedFace.SurfaceType : SurfaceTypeName(surf?.Identity() ?? 0);
+        double areaMm2 = cachedFace != null ? cachedFace.AreaMm2 : Math.Max(0, face.GetArea() * 1e6);
+
+        if (surf == null || (cachedFace != null ? cachedFace.IsPlane : surf.IsPlane()))
         {
-            return new SwWorker.FaceCurvatureReport(
+            var planar = new SwWorker.FaceCurvatureReport(
                 handle,
                 sType,
                 Math.Round(areaMm2, 6),
@@ -1487,11 +1535,16 @@ internal static class InspGeo
                 [0.0, 0.0],
                 [0.0, 0.0],
                 [0.0, 0.0]);
+            cachedFace?.SetCurvatureReport(samplesPerFace, minAllowedRadiusMm, concaveOnly, planar);
+            return planar;
         }
 
         // Gather candidate 3D points on the trimmed face (meters)
         var evalPointsM = new List<double[]>();
-        foreach (var (ptM, _) in SampleFacePointsWithAreaWeights(face, areaMm2, samplesPerFace))
+        var sampledPts = cachedFace != null
+            ? cachedFace.GetAreaSamples(samplesPerFace)
+            : SampleFacePointsWithAreaWeights(face, areaMm2, samplesPerFace);
+        foreach (var (ptM, _) in sampledPts)
             evalPointsM.Add(ptM);
 
         // UV grid interior probe
@@ -1546,7 +1599,7 @@ internal static class InspGeo
         }
 
         // Boundary coedge midpoints (minimum fillet/loft radius often lies on trimmed boundary)
-        foreach (ILoop2 loop in SwWorker.Items(face.GetLoops()).OfType<ILoop2>())
+        foreach (ILoop2 loop in (IEnumerable<ILoop2>)(cachedFace != null ? cachedFace.Loops : SwWorker.Items(face.GetLoops()).OfType<ILoop2>().ToArray()))
         {
             foreach (ICoEdge ce in SwWorker.Items(loop.GetCoEdges()).OfType<ICoEdge>())
             {
@@ -1607,37 +1660,80 @@ internal static class InspGeo
             if (-k2 > maxConcaveKPerMm) maxConcaveKPerMm = -k2;
 
             double relevantK = concaveOnly ? Math.Max(0.0, -k2) : Math.Max(Math.Abs(k1), Math.Abs(k2));
-            double absMaxHere = Math.Max(Math.Abs(k1), Math.Abs(k2));
-            if ((concaveOnly ? relevantK > maxAbsKPerMm : absMaxHere > maxAbsKPerMm) || critPointMm == null)
+            if (relevantK > maxAbsKPerMm || critPointMm == null)
             {
-                if ((concaveOnly && relevantK > maxAbsKPerMm) || (!concaveOnly && absMaxHere > maxAbsKPerMm) || critPointMm == null)
+                maxAbsKPerMm = relevantK;
+                critK1 = k1;
+                critK2 = k2;
+                critPointMm = [Math.Round(pt[0] * 1000.0, 6), Math.Round(pt[1] * 1000.0, 6), Math.Round(pt[2] * 1000.0, 6)];
+            }
+        }
+
+        // Cross-check analytical exact radius for analytic surfaces (cylinder, sphere, cone, torus)
+        double overallMaxAbsK = Math.Max(maxConvexKPerMm, maxConcaveKPerMm);
+        bool hasAnalyticCurvature = false;
+        double analyticK1 = 0.0, analyticK2 = 0.0;
+        bool analyticConcave = face.FaceInSurfaceSense();
+
+        void ApplyAnalyticCurvature(double exactK, double secondaryK, bool overrideSampled)
+        {
+            if (overrideSampled || validCount == 0)
+            {
+                hasAnalyticCurvature = true;
+                overallMaxAbsK = exactK;
+                bool useConcave = validCount > 0 && (maxConcaveKPerMm > 0 || maxConvexKPerMm > 0)
+                    ? maxConcaveKPerMm >= maxConvexKPerMm
+                    : analyticConcave;
+                if (useConcave)
                 {
-                    maxAbsKPerMm = concaveOnly ? relevantK : absMaxHere;
-                    critK1 = k1;
-                    critK2 = k2;
-                    critPointMm = [Math.Round(pt[0] * 1000.0, 6), Math.Round(pt[1] * 1000.0, 6), Math.Round(pt[2] * 1000.0, 6)];
+                    maxConcaveKPerMm = exactK;
+                    if (validCount == 0) maxConvexKPerMm = 0.0;
+                    analyticK1 = -secondaryK;
+                    analyticK2 = -exactK;
+                }
+                else
+                {
+                    maxConvexKPerMm = exactK;
+                    if (validCount == 0) maxConcaveKPerMm = 0.0;
+                    analyticK1 = exactK;
+                    analyticK2 = secondaryK;
                 }
             }
         }
 
-        // Cross-check analytical exact radius for cylinder & sphere
-        double overallMaxAbsK = Math.Max(maxConvexKPerMm, maxConcaveKPerMm);
-        if (surf.IsCylinder() && surf.CylinderParams is double[] cpCyl && cpCyl.Length >= 7 && cpCyl[6] > 1e-9)
+        if (surf.IsCylinder() && surf.CylinderParams is double[] cpCyl && cpCyl.Length >= 7
+            && double.IsFinite(cpCyl[6]) && Math.Abs(cpCyl[6]) > 1e-9)
         {
             double exactK = 1.0 / (Math.Abs(cpCyl[6]) * 1000.0);
-            overallMaxAbsK = exactK;
-            if (maxConcaveKPerMm >= maxConvexKPerMm && maxConcaveKPerMm > 0) maxConcaveKPerMm = exactK;
-            else maxConvexKPerMm = exactK;
+            ApplyAnalyticCurvature(exactK, 0.0, overrideSampled: true);
         }
-        else if (surf.IsSphere() && surf.SphereParams is double[] spSph && spSph.Length >= 4 && spSph[3] > 1e-9)
+        else if (surf.IsSphere() && surf.SphereParams is double[] spSph && spSph.Length >= 4
+            && double.IsFinite(spSph[3]) && Math.Abs(spSph[3]) > 1e-9)
         {
             double exactK = 1.0 / (Math.Abs(spSph[3]) * 1000.0);
-            overallMaxAbsK = exactK;
-            if (maxConcaveKPerMm >= maxConvexKPerMm && maxConcaveKPerMm > 0) maxConcaveKPerMm = exactK;
-            else maxConvexKPerMm = exactK;
+            ApplyAnalyticCurvature(exactK, exactK, overrideSampled: true);
+        }
+        else if (surf.IsCone() && surf.ConeParams is double[] knCone && knCone.Length >= 8
+            && double.IsFinite(knCone[6]) && double.IsFinite(knCone[7]) && Math.Abs(knCone[6]) > 1e-9)
+        {
+            double cosHalf = Math.Abs(Math.Cos(knCone[7]));
+            if (cosHalf > 1e-9)
+            {
+                double exactK = cosHalf / (Math.Abs(knCone[6]) * 1000.0);
+                ApplyAnalyticCurvature(exactK, 0.0, overrideSampled: false);
+            }
+        }
+        else if (surf.IsTorus() && surf.TorusParams is double[] tpTor && tpTor.Length >= 8
+            && double.IsFinite(tpTor[6]) && double.IsFinite(tpTor[7]) && Math.Abs(tpTor[7]) > 1e-9)
+        {
+            double minorR = Math.Abs(tpTor[7]);
+            double majorR = Math.Abs(tpTor[6]);
+            double exactK = 1.0 / (minorR * 1000.0);
+            double secondaryK = majorR > 1e-9 ? 1.0 / ((majorR + minorR) * 1000.0) : 0.0;
+            ApplyAnalyticCurvature(exactK, secondaryK, overrideSampled: false);
         }
 
-        if (validCount == 0 || overallMaxAbsK <= 1e-9)
+        if ((!hasAnalyticCurvature && validCount == 0) || overallMaxAbsK <= 1e-9)
         {
             return new SwWorker.FaceCurvatureReport(
                 handle,
@@ -1659,6 +1755,18 @@ internal static class InspGeo
                 [0.0, 0.0]);
         }
 
+        if (validCount == 0 && hasAnalyticCurvature)
+        {
+            critK1 = analyticK1;
+            critK2 = analyticK2;
+            k1Min = k1Max = analyticK1;
+            k2Min = k2Max = analyticK2;
+            double g = analyticK1 * analyticK2;
+            double h = 0.5 * (analyticK1 + analyticK2);
+            gMin = gMax = g;
+            hMin = hMax = h;
+        }
+
         double? minRadiusMm = Math.Round(1.0 / overallMaxAbsK, 6);
         double? minConcaveRadiusMm = maxConcaveKPerMm > 1e-9 ? Math.Round(1.0 / maxConcaveKPerMm, 6) : null;
         double? minConvexRadiusMm = maxConvexKPerMm > 1e-9 ? Math.Round(1.0 / maxConvexKPerMm, 6) : null;
@@ -1672,7 +1780,7 @@ internal static class InspGeo
             ? (minConcaveRadiusMm.HasValue && minConcaveRadiusMm.Value < minAllowedRadiusMm - 1e-6)
             : (minRadiusMm.HasValue && minRadiusMm.Value < minAllowedRadiusMm - 1e-6);
 
-        return new SwWorker.FaceCurvatureReport(
+        var resultReport = new SwWorker.FaceCurvatureReport(
             handle,
             sType,
             Math.Round(areaMm2, 6),
@@ -1690,6 +1798,8 @@ internal static class InspGeo
             [Math.Round(k2Min, 6), Math.Round(k2Max, 6)],
             [Math.Round(gMin, 8), Math.Round(gMax, 8)],
             [Math.Round(hMin, 6), Math.Round(hMax, 6)]);
+        cachedFace?.SetCurvatureReport(samplesPerFace, minAllowedRadiusMm, concaveOnly, resultReport);
+        return resultReport;
     }
 
     static double DetermineConvexPositiveSignMultiplier(IFace2 face, ISurface surf, List<double[]> pointsM)
