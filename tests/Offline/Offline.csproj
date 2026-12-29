@@ -15,6 +15,7 @@
     <Compile Include="../../src/SolidworksMcp/ScanMesh.cs" />
     <Compile Include="../../src/SolidworksMcp/ScanFit.cs" />
     <Compile Include="../../src/SolidworksMcp/ScanPatch.cs" />
+    <Compile Include="../../src/SolidworksMcp/ScanPatchGrid.cs" />
     <Compile Include="../../src/SolidworksMcp/ScanFiles.cs" />
     <Compile Include="../../src/SolidworksMcp/EngineeringMath.cs" />
     <Compile Include="../../src/SolidworksMcp/SafeXml.cs" />
@@ -22,6 +23,7 @@
     <Compile Include="../../src/SolidworksMcp/SustainabilityXlsx.cs" />
     <Compile Include="../../src/SolidworksMcp/DesignCheckerStandard.cs" />
     <Compile Include="../../src/SolidworksMcp/PlasticsStudyFiles.cs" />
+    <Compile Include="../../src/SolidworksMcp/PlasticsPreflight.cs" />
     <Compile Include="../../src/SolidworksMcp/PlasticsProcessFile.cs" />
     <Compile Include="../../src/SolidworksMcp/MaterialClassification.cs" />
     <Compile Include="../../src/SolidworksMcp/DrawingLogic.cs" />

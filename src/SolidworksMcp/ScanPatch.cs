@@ -3,9 +3,16 @@ namespace SolidworksMcp;
 // One bicubic Bezier patch is a clamped, single-span tensor product B-spline.
 // Fit height only. The two in-plane coordinates stay affine, so a successful
 // fit cannot fold back on itself or grow an arbitrary skirt around the scan.
-internal sealed record ScanPatch(ScanPoint[] ControlsMm, double[] Normal, double WidthMm, double HeightMm,
+internal sealed partial record ScanPatch(ScanPoint[] ControlsMm, double[] Normal, double WidthMm, double HeightMm,
     double RmsVertexErrorMm, double MaxVertexErrorMm, double MeshErrorBoundMm)
 {
+    public double[] UBreaks { get; init; } = [0,1];
+    public double[] VBreaks { get; init; } = [0,1];
+    public int PatchCount => (UBreaks.Length-1)*(VBreaks.Length-1);
+    public int UCount => 3*(UBreaks.Length-1)+1;
+    public int VCount => 3*(VBreaks.Length-1)+1;
+    internal static double[] Knots(double[] breaks) =>
+        [0,..breaks.SelectMany(b => Enumerable.Repeat(b,3)),1];
     internal const int MaxFacets = 100_000;
     const int Count = 16;
 
@@ -26,7 +33,7 @@ internal sealed record ScanPatch(ScanPoint[] ControlsMm, double[] Normal, double
             for (int i = 0; i < 4; i++) row[j*4+i] = a[i]*b[j];
     }
 
-    internal static ScanPatch Fit(ScanMesh mesh, ScanSummary summary, double[]? axis)
+    internal static ScanPatch Fit(ScanMesh mesh, ScanSummary summary, double[]? axis, double? toleranceMm = null)
     {
         var p = mesh.Points;
         var t = mesh.Indices;
@@ -144,6 +151,8 @@ internal sealed record ScanPatch(ScanPoint[] ControlsMm, double[] Normal, double
         }
         if (!double.IsFinite(sum+extra) || controls.Any(q => !q.IsValid()))
             throw new ArgumentException("曲面拟合数值溢出。");
-        return new(controls, n.Values(), width, height, Math.Sqrt(sum/p.Length), max, max+extra);
+        var single = new ScanPatch(controls,n.Values(),width,height,Math.Sqrt(sum/p.Length),max,max+extra);
+        return toleranceMm is > 0 && single.MeshErrorBoundMm > toleranceMm
+            ? single.Refine(mesh,uv,n,origin,u,v,toleranceMm.Value) : single;
     }
 }

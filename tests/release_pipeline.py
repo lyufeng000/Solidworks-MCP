@@ -123,6 +123,13 @@ def main():
                 tool, allowed, denied = ACTION_SCOPE[suite[7:]]
                 for op in sorted(allowed):
                     entry = call(tool, op)
+                    if tool == 'sw_tolanalyst_study' and op == 'map':
+                        entry['response']['data'].update(engine='dimxpert_assembly_projection',nativeSolved=False,
+                            nativeStudyCreated=False,fromMm=1,toMm=3,signedDistanceMm=2,
+                            features=[dict(faces=[dict(reference='synthetic')])])
+                    if tool == 'sw_dfmxpress' and op == 'drill':
+                        entry['response']['data'].update(engine='brep_drilling_rules',analysisVerified=False,
+                            nativeExecuted=False,checkedSegments=1,holes=[dict(diameterMm=2,depthMm=20,ratio=10)])
                     if tool == 'sw_featureworks' and op == 'reconstruct':
                         entry['arguments'].update(confirm=True, document='input')
                         entry['response']['data'].update(engine='brep_extrusion', verified=True, document='output',
@@ -229,6 +236,13 @@ def main():
         rebuild['response']['data']['overlapMm3'] = 10
         reject({raw: fake})
         print("PASS unequal reconstructed geometry rejected")
+        for case,action,key in (('tolerance','map','nativeSolved'), ('dfm','drill','nativeExecuted')):
+            raw = 'native-'+case+'/result.json'
+            fake = read(raw)
+            operation = next(row for row in fake['calls'] if row['arguments'].get('action')==action)
+            operation['response']['data'][key] = True
+            reject({raw:fake})
+        print("PASS independent measurements mislabeled as plugin execution rejected")
         raw = 'native-scanto3d/result.json'
         for preview in (True, False):
             fake = read(raw)

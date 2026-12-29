@@ -312,7 +312,21 @@ def tolerance(c, folder, owned):
     assert {name for pair in constraints for name in pair} <= features
     denied = unavailable(c, "sw_tolanalyst_study", doc, ["solve"], **params)
     assert study() == before
-    return dict(components=before["components"], featureCount=len(features), notImplemented=denied)
+    mapped = study("map",**params)
+    assert mapped["engine"] == "dimxpert_assembly_projection"
+    assert not mapped["nativeSolved"] and not mapped["nativeStudyCreated"]
+    assert mapped["sequence"] == sequence and mapped["constraints"] == constraints
+    assert len(mapped["features"])==14 and mapped["faces"]==26
+    assert all(f["faces"] and all(face["reference"] and face["minMm"]<=face["maxMm"]+1e-7
+        for face in f["faces"]) for f in mapped["features"])
+    assert math.isclose(mapped["fromMm"],6.25,abs_tol=1e-6)
+    assert math.isclose(mapped["toMm"],8.05,abs_tol=1e-6)
+    assert math.isclose(mapped["signedDistanceMm"],1.80,abs_tol=1e-6)
+    for invalid in (dict(sequence=sequence[::-1]),dict(sequence=sequence+[sequence[-1]]),
+                    dict(constraints=constraints[:2]),dict(toFeature="missing@housing-1"),dict(axis="xy")):
+        study("map",expect_error=True,**{**params,**invalid})
+    assert study()==before
+    return dict(components=before["components"],featureCount=len(features),mapped=mapped,notImplemented=denied)
 
 
 def routing(c, folder, owned):
@@ -615,7 +629,52 @@ def featureworks(c, folder, owned):
             owned.remove(temp)
     c.tool("sw_document_activate",document=doc)
     assert [d["document"] for d in c.tool("sw_documents")] == [doc]
-    return dict(read=before,notImplemented=denied,reconstructions=reconstructions)
+    layered = []
+    for test in ("blind","stair","corners"):
+        stock = plate(c,folder,owned,False,filename=test)
+        def extrude_at(z, entity, depth, cut=False):
+            plane = next(f["handle"] for f in c.tool("sw_features",document=stock) if f["type"]=="RefPlane")
+            support = c.tool("sw_reference_plane",document=stock,reference=plane,offsetMm=z)["feature"]["ref"]
+            c.tool("sw_sketch_begin",document=stock,support=support)
+            c.tool("sw_sketch_entities",document=stock,entities=[entity],inferRelations=False)
+            sketch = c.tool("sw_sketch_end",document=stock)["feature"]["ref"]
+            return c.tool("sw_extrude",document=stock,sketch=sketch,depthMm=depth,cut=cut)["validation"]["volumeMm3"]
+        if test == "blind":
+            volume = extrude_at(20,dict(kind="circle",center=[27,24],radiusMm=4),7,True)
+            assert math.isclose(volume,120000-112*math.pi,abs_tol=1e-4),volume
+        elif test == "stair":
+            extrude_at(20,dict(kind="rectangle",start=[12,8],end=[88,52]),6)
+            volume = extrude_at(26,dict(kind="circle",center=[50,30],radiusMm=12),9)
+            assert math.isclose(volume,120000+76*44*6+144*math.pi*9,abs_tol=1e-4)
+        else:
+            for operation,x,y,kw in (("sw_fillet",0,0,dict(radiusMm=2)),("sw_chamfer",100,60,dict(widthMm=3,angleDeg=45))):
+                edges = c.tool("sw_geometry",document=stock,kind="edges")["items"]
+                edge = next(e for e in edges if all(e.get(k) and math.dist(e[k][:2],[x,y])<1e-6 for k in ("startMm","endMm")))
+                volume = c.tool(operation,document=stock,edges=[edge["handle"]],**kw)["validation"]["volumeMm3"]
+        before_stock = c.tool("sw_featureworks",document=stock)
+        rebuilt = c.tool("sw_featureworks",action="reconstruct",document=stock,confirm=True)
+        part = rebuilt["document"]
+        owned.append(part)
+        assert rebuilt["verified"] and math.isclose(rebuilt["overlapMm3"],volume,abs_tol=1e-4)
+        assert rebuilt["nativeFeatureWorks"] is False and rebuilt["throughProfiles"] == 0
+        assert len(rebuilt["features"]) == (2 if test == "blind" else 3),rebuilt
+        if test == "blind":
+            assert math.isclose(rebuilt["layers"][0]["blindDepthMm"],7,abs_tol=1e-6)
+        elif test == "stair":
+            assert len(rebuilt["layers"])==3
+        else:
+            assert {v["kind"] for v in rebuilt["finishes"]}=={"fillet","chamfer"}
+            assert {v["type"] for v in rebuilt["features"]}>={"Fillet","Chamfer"}
+        layered.append(rebuilt)
+        c.tool("sw_document_close",document=part,discardChanges=True)
+        owned.remove(part)
+        c.tool("sw_document_activate",document=stock)
+        assert c.tool("sw_featureworks",document=stock) == before_stock
+        c.tool("sw_document_close",document=stock,discardChanges=True)
+        owned.remove(stock)
+    c.tool("sw_document_activate",document=doc)
+    assert [d["document"] for d in c.tool("sw_documents")] == [doc]
+    return dict(read=before,notImplemented=denied,reconstructions=reconstructions,layered=layered)
 
 
 def scan_ball(path, n=48, m=24):
@@ -797,6 +856,38 @@ def scanto3d(c, folder, owned):
     assert saddle["feature"] in {name for name, _ in nodes()}
     close(doc)
 
+    # A non-square regular grid with alternating curvature needs more
+    # than one bicubic span at this tolerance. Keep the same surface feature.
+    wave = folder/"wave.obj"
+    nx,ny=32,8
+    lines=[]
+    for j in range(ny+1):
+        for i in range(nx+1):
+            z=1.5*math.cos(i*math.pi/16)+.15*math.cos(j*math.pi/4)
+            lines.append("v %.10g %.10g %.10g\n"%(i*1.5,j*2,z))
+    for j in range(ny):
+        for i in range(nx):
+            a=j*(nx+1)+i+1
+            lines.append("f %d %d %d\nf %d %d %d\n"%(a,a+1,a+nx+1,a+1,a+nx+2,a+nx+1))
+    wave.write_text("".join(lines),encoding="ascii")
+    doc,_=load(wave)
+    initial=run("surface",doc,axis=[0,0,1])
+    assert initial["fit"]["meshErrorBoundMm"] > .08
+    better=run("surface",doc,axis=[0,0,1],toleranceMm=.08)
+    fit=better["fit"]
+    assert 1 < fit["patchCount"] <= 256 and fit["meshErrorBoundMm"] <= .08, (fit["patchCount"],fit["meshErrorBoundMm"])
+    assert len(fit["controlsMm"]) == fit["uCount"]*fit["vCount"]
+    multi=run("surface",doc,output="surface",confirm=True,toleranceMm=.08,axis=[0,0,1])
+    assert multi["fit"]==fit and multi["verified"] and multi["maxNativeDistanceMm"] <= .08
+    assert 768 < multi["areaMm2"] < 810 and math.dist(multi["boxMm"],[0,0,-1.65,48,16,1.65])<.05
+    path=folder/"wave.SLDPRT"
+    c.tool("sw_document_save",document=doc,path=str(path))
+    close(doc)
+    doc=c.tool("sw_document_open",path=str(path),readOnly=False)["document"]["document"]
+    owned.append(doc)
+    assert multi["feature"] in {f["name"] for f in c.tool("sw_features",document=doc)}
+    close(doc)
+
     fitted = {}
     for shape, expected in (("plane",None),("cone",math.pi*20*(64+32+16)/3),
                             ("cylinder",math.pi*64*20),("sphere",math.pi*4000/3)):
@@ -821,7 +912,7 @@ def scanto3d(c, folder, owned):
         c.tool("sw_document_save",document=doc,path=str(folder/(shape+".SLDPRT")))
         if shape != "sphere":
             close(doc)
-    return dict(regions=regions,mesh=mesh,exported=exports,surface=saddle,fitted=fitted)
+    return dict(regions=regions,mesh=mesh,exported=exports,surface=saddle,adaptive=multi,fitted=fitted)
 
 
 def legacy_motion(c, folder, owned):
@@ -939,6 +1030,8 @@ def plastics(c,folder,owned):
         return {p.relative_to(folder): (p.stat().st_size, p.stat().st_mtime_ns)
                 for p in folder.rglob("*") if p.is_file() and p.name != "server.log"}
     files = inventory()
+    unbound = study("preflight",expect_error=True)
+    assert ".sync" in unbound["error"] and inventory()==files
     denied = unavailable(c, "sw_plastics_study", doc, ["prepare", "mesh", "run", "finish"],
                          gate=gate, channel=channel)
     assert inventory() == files and study("read") == before
@@ -963,7 +1056,21 @@ def dfm(c, folder, owned):
     loaded = c.tool("sw_dfmxpress", action="load")
     assert loaded["callback"] and not loaded["analysisVerified"]
     assert c.tool("sw_dfmxpress", action="status")["callback"]
-    return dict(status=initial, loaded=loaded, notImplemented=denied)
+    results=[]
+    for radius in (6,1):
+        stock=plate(c,folder,owned,False,hole=True,radius=radius,filename="Drilled"+str(radius))
+        report=c.tool("sw_dfmxpress",action="drill",document=stock)
+        assert report["engine"]=="brep_drilling_rules" and report["nativeExecuted"] is False
+        assert report["checkedSegments"]==1 and not report["skippedCylinders"], report
+        hole=report["holes"][0]
+        assert math.isclose(hole["depthMm"],20) and math.isclose(hole["diameterMm"],radius*2)
+        assert math.isclose(hole["ratio"],10/radius) and hole["persistent"]
+        assert ("diameter_below_3mm" in hole["issues"])==(radius==1)
+        assert ("depth_diameter_ratio" in hole["issues"])==(10/radius>report["thresholds"]["maxDepthDiameterRatio"]+1e-9)
+        assert report["flaggedSegments"]==int(bool(hole["issues"]))
+        results.append(report)
+    c.tool("sw_dfmxpress",action="drill",document=stock,process="injection_mold",expect_error=True)
+    return dict(status=initial, loaded=loaded, drilling=results, notImplemented=denied)
 
 
 def visual_view(c, doc):

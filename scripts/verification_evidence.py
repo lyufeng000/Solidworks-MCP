@@ -11,9 +11,9 @@ from pathlib import Path
 # The native suites cover only these actions. A successful load cannot prove a solver ran.
 ACTION_SCOPE = {
     'plastics': ('sw_plastics_study', {'load', 'read', 'results'}, {'prepare', 'mesh', 'run', 'finish'}),
-    'tolerance': ('sw_tolanalyst_study', {'load', 'read'}, {'solve'}),
+    'tolerance': ('sw_tolanalyst_study', {'load', 'read', 'map'}, {'solve'}),
     'featureworks': ('sw_featureworks', {'read', 'reconstruct'}, {'recognize'}),
-    'dfm': ('sw_dfmxpress', {'status', 'load'}, {'start', 'run', 'results', 'close'}),
+    'dfm': ('sw_dfmxpress', {'status', 'load', 'drill'}, {'start', 'run', 'results', 'close'}),
     'scanto3d': ('sw_scanto3d', {'load', 'file', 'import', 'read', 'mesh', 'fit', 'export', 'surface'}, set()),
 }
 
@@ -89,6 +89,26 @@ def action_evidence(case, calls):
             if args.get('confirm') is True:
                 refused.add(action)
         elif call.get('isError') is False and response.get('ok') is True:
+            data = response.get('data') or {}
+            if case == 'tolerance' and action == 'map':
+                if (not isinstance(data, dict) or data.get('nativeSolved') is not False or
+                        data.get('nativeStudyCreated') is not False or data.get('engine') != 'dimxpert_assembly_projection' or
+                        not all(finite_measurement(data.get(k)) for k in ('fromMm','toMm','signedDistanceMm')) or
+                        not math.isclose(data['signedDistanceMm'],data['toMm']-data['fromMm'],abs_tol=1e-7) or
+                        not isinstance(data.get('features'),list) or not data['features'] or
+                        not all(isinstance(f,dict) and isinstance(f.get('faces'),list) and f['faces'] and
+                            all(isinstance(p,dict) and p.get('reference') for p in f['faces']) for f in data['features'])):
+                    return None
+            if case == 'dfm' and action == 'drill':
+                if (not isinstance(data,dict) or data.get('nativeExecuted') is not False or
+                        data.get('engine') != 'brep_drilling_rules' or data.get('analysisVerified') is not False or
+                        not isinstance(data.get('holes'),list) or not data['holes'] or
+                        data.get('checkedSegments') != len(data['holes']) or
+                        not all(isinstance(h,dict) and finite_measurement(h.get('diameterMm')) and h['diameterMm']>0
+                                and finite_measurement(h.get('depthMm')) and h['depthMm']>0
+                                and finite_measurement(h.get('ratio')) and math.isclose(h['depthMm']/h['diameterMm'],h['ratio'])
+                                for h in data['holes'])):
+                    return None
             if case == 'featureworks' and action == 'reconstruct':
                 if not verified_extrusion(args, response.get('data') or {}):
                     return None

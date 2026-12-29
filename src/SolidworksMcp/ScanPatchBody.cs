@@ -10,7 +10,7 @@ public sealed partial class SwWorker
             throw new ArgumentException("surface 最多支持 100000 个三角面，请用 facetIndices 限定区域。");
         string document = Ref(doc);
         var summary = data.Inspect();
-        var fit = ScanPatch.Fit(data, summary, axis);
+        var fit = ScanPatch.Fit(data, summary, axis, toleranceMm);
         const string engine = "scan_bicubic_bspline";
         var revisionWarning = RevisionBaselineWarning();
         if (output == "report")
@@ -20,13 +20,12 @@ public sealed partial class SwWorker
 
         // SW packs the two orders, counts (v before u), periodic flags and
         // vertex dimension in four doubles. U runs fastest in the point array.
-        int[] values = [4,4,4,4,0,0,3,0];
+        int[] values = [4,4,fit.VCount,fit.UCount,0,0,3,0];
         var props = new double[4];
         Buffer.BlockCopy(values, 0, props, 0, 32);
-        double[] knots = [0,0,0,0,1,1,1,1];
         var modeler = (IModeler)App.GetModeler();
         var points = fit.ControlsMm.SelectMany(p => (p/1000).Values()).ToArray();
-        var surface = Required<ISurface>(modeler.CreateBsplineSurface(props,knots,knots,points), "构造双三次曲面");
+        var surface = Required<ISurface>(modeler.CreateBsplineSurface(props,ScanPatch.Knots(fit.UBreaks),ScanPatch.Knots(fit.VBreaks),points), "构造双三次曲面");
         var sheet = Required<IBody2>(modeler.CreateSheetFromSurface(surface, new double[] {0,1,0,1}), "裁剪双三次曲面");
         int samples = Math.Min(data.Points.Length, 96);
         double ReadBack(IFace2 face)

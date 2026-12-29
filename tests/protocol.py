@@ -87,7 +87,7 @@ def main():
     c = Client(args.dll, args.output / "server.log", command=command)
     checks = []
     failure = None
-    expected_checks = 25
+    expected_checks = 26
     def check(name, value):
         checks.append({"name":name,"passed":bool(value)})
         if not value:
@@ -123,6 +123,8 @@ def main():
         partial = set(exp["pendingActions"]) | set(exp["pendingScenarios"]) | set(unsupported)
         assert not pending & partial and pending | partial <= tool_names
         assert len(pending) == len(exp["pendingTools"]) == 49 and len(partial) == 10
+        for name,op in (("sw_plastics_study","preflight"),("sw_tolanalyst_study","map"),("sw_dfmxpress","drill")):
+            assert op in cap["actionSupport"][name]["implemented"] and op in exp["pendingActions"][name]
         assert "reconstruct" in cap["actionSupport"]["sw_featureworks"]["implemented"]
         assert "surface" in exp["pendingActions"]["sw_scanto3d"]
         assert "surface" in cap["actionSupport"]["sw_scanto3d"]["implemented"]
@@ -178,6 +180,34 @@ def main():
         assert info["metrics"]["fillTimeSec"] == 1.25 and info["metrics"]["totalDeformationMm"] is None
         assert not read_study("results", stages="fpw")["results"]["completed"]
         check("Plastics 文件读取校验路径绑定、阶段隔离及历史来源", c.tool("sw_addins")["connected"] is False)
+        # A one-cell fixture verifies the parser and digest gate, never a native solve.
+        def put(ext,text):
+            (study/("Sample."+ext)).write_text(text,encoding="ascii")
+        put("MAL","   Product_Name = Fixture ABS | test\n")
+        put("PRC","[Flpk_ProcessData]\n"+"".join(
+            f"Strc= {31000+i} Matd= 0 Valu= 2.0 Sr1= {50001 if i==1 else 0} Sr2= {2 if i==1 else 0} | edit\n"
+            for i in range(1,5))+"[EOF]\n")
+        put("BC3","[Node_Elem_Info]\n4\n1\n[EOF]\n[Gate_Info]\n1 2\n[EOF]\n")
+        cell="1 5 1 2 3 4 -1 0 f"
+        geometry=("/* 200301 Simpoe Full 3D Geometry Data-PRMC-N-XYZ */\n1 0 0 0 4 1 1 1 1\n"+cell+
+                  "\n1 0 0 0 -1\n2 1 0 0 -1\n3 0 1 0 -1\n4 0 0 1 -1\n[Surface_Data_3]\n")
+        put("PG3",geometry)
+        def audit(**kw):
+            return read_study("preflight",stages="fp",**kw)
+        preview=audit()
+        assert preview["geometry"]["tetrahedra"]==1 and not preview["nativeSubmitted"] and not preview["verifiedThisRun"]
+        assert abs(preview["geometry"]["cavityVolumeFileUnits3"]-1/6)<1e-12
+        assert audit(inputSha256=preview["inputSha256"])==preview
+        read_study("preflight",stages="cfpw",expect_error=True)
+        for invalid in (cell.replace("3 4","3 3"),cell.replace("3 4","3 5"),cell.replace("3 4","4 3"),
+                        cell.replace("1 5","1 9")):
+            put("PG3",geometry.replace(cell,invalid))
+            audit(expect_error=True)
+        put("PG3",geometry.replace("0 0 1 -1","0 0 0 -1"))
+        audit(expect_error=True)
+        put("PG3",geometry.replace("0 0 1 -1","0 0 2 -1"))
+        assert "inputSha256" in audit(inputSha256=preview["inputSha256"],expect_error=True)["error"]
+        check("Plastics 预检拒绝退化、反向、越界、重复节点及已变更的网格", c.tool("sw_addins")["connected"] is False)
         # Use an invalid handle without a connection. The policy must reject before any dispatch.
         for interface, member in (("ISldWorks", "JournalManager"), ("IJournalManager", "ClickDialogControl"),
                                   ("IModelView", "GetMouse"), ("IMouse", "MoveXYZ"),

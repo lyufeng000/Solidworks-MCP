@@ -11,16 +11,16 @@ internal static class ActionSupport
     internal static readonly IReadOnlyDictionary<string, Scope> Actions =
         new Dictionary<string, Scope>(StringComparer.OrdinalIgnoreCase)
         {
-            ["sw_plastics_study"] = new(["load", "read", "results"], ["prepare", "mesh", "run", "finish"],
-                "仅加载插件和读取现有算例文件。sw_plastics 提供独立估算。"),
-            ["sw_tolanalyst_study"] = new(["load", "read"], ["solve"],
-                "仅读取组件与 DimXpert 特征，不能枚举原厂研究。sw_tolanalyst 提供独立公差链计算。"),
-            ["sw_dfmxpress"] = new(["status", "load"], ["start", "run", "results", "close"],
-                "仅探测和加载插件。sw_dfm_check 提供独立规则检查。"),
+            ["sw_plastics_study"] = new(["load", "read", "results", "preflight"], ["prepare", "mesh", "run", "finish"],
+                "加载插件、读取和预检已有算例，不提交求解。sw_plastics 提供独立估算。"),
+            ["sw_tolanalyst_study"] = new(["load", "read", "map"], ["solve"],
+                "可映射 DimXpert 特征及装配投影，不能枚举或求解原厂研究。sw_tolanalyst 提供独立公差链计算。"),
+            ["sw_dfmxpress"] = new(["status", "load", "drill"], ["start", "run", "results", "close"],
+                "可加载插件，drill 独立核查孔径与本机深径比规则。sw_dfm_check 提供独立规则检查。"),
             ["sw_featureworks"] = new(["read", "reconstruct"], ["recognize"],
-                "read 读取现有特征，reconstruct 独立识别并重建轴向等截面拉伸件。没有执行 FeatureWorks 自动识别。"),
+                "read 读取现有特征，reconstruct 独立重建轴向拉伸、台阶、盲孔及矩形截面边缘特征。没有执行 FeatureWorks 自动识别。"),
             ["sw_scanto3d"] = new(["load", "file", "import", "read", "export", "mesh", "fit", "surface"], [],
-                "fit 拟合规则几何，surface 以 SOLIDWORKS 建模接口创建矩形单片双三次 B 样条曲面，不执行交互向导。")
+                "fit 拟合规则几何，surface 以 SOLIDWORKS 建模接口创建矩形双三次 B 样条曲面，支持规则采样网格自动分区，不执行交互向导。")
         };
 
     internal static JsonObject? Rejection(string tool, string? action)

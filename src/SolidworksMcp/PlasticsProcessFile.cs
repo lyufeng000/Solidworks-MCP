@@ -51,6 +51,8 @@ internal static class PlasticsProcessFile
         return sections;
     }
 
+    internal static int ValidateSections(string text) => Parse(text).Count;
+
     private static string FilePath(JsonElement input)
     {
         var path = input.GetString() ?? "";

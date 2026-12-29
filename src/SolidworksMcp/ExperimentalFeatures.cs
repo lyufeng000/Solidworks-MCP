@@ -32,6 +32,9 @@ internal static class ExperimentalFeatures
         ["sw_routing"] = ["extend"],
         ["sw_scanto3d"] = ["surface"],
         ["sw_featureworks"] = ["reconstruct"],
+        ["sw_tolanalyst_study"] = ["map"],
+        ["sw_dfmxpress"] = ["drill"],
+        ["sw_plastics_study"] = ["preflight"],
     };
 
     static readonly Dictionary<string, string> PendingScenarios = new()

@@ -32,6 +32,13 @@ public sealed partial class SwWorker
         return TolAnalystDimXpertBridge.AssemblyFeatures(component);
     }
 
+    internal object MapTolerance(string document,string? fromFeature,string? toFeature,string fromBound,string toBound,
+        string axis,string[]? sequence,string[][]? constraints)
+    {
+        Need(HasDimXpertInterop(), "需要 SolidWorks.Interop.swdimxpert.dll。");
+        return MapToleranceStudy(document,fromFeature,toFeature,fromBound,toBound,axis,sequence,constraints);
+    }
+
     internal object TolStudy(string document, string action)
     {
         Need(action is "load" or "read", "支持 load/read。");

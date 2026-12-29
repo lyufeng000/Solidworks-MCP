@@ -7,11 +7,13 @@ namespace SolidworksMcp;
 
 public sealed partial class SwTools
 {
-    [McpServerTool(Name = "sw_tolanalyst_study"), Description("活动装配体用 load 加载 TolAnalyst，read 通过 COM 读取顶层零部件、配置与 DimXpert 特征。原厂研究枚举与 solve 未实现，solve 返回 FEATURE_NOT_IMPLEMENTED。独立公差链计算请用 sw_tolanalyst。")]
+    [McpServerTool(Name = "sw_tolanalyst_study"), Description("活动装配体用 load 加载 TolAnalyst，read 通过 COM 读取顶层零部件、配置与 DimXpert 特征。map 需要 fromFeature、toFeature、sequence 和 constraints，映射特征名@组件名，约束从后装组件指向先装组件，沿 axis=x/y/z 读装配投影极值（fromBound/toBound=min/max）与有符号距离，单位 mm。原厂研究枚举与 solve 未实现，solve 返回 FEATURE_NOT_IMPLEMENTED。独立公差链计算请用 sw_tolanalyst。")]
     public Task<CallToolResult> TolStudy(string document = "", string action = "read", string? fromFeature = null,
         string? toFeature = null, string fromBound = "max", string toBound = "max", string axis = "x",
         string[]? sequence = null, string[][]? constraints = null, bool confirm = false,
-        CancellationToken ct = default) => DoAction("sw_tolanalyst_study", action, w => w.TolStudy(document, action), ct,
+        CancellationToken ct = default) => DoAction("sw_tolanalyst_study", action, w =>
+            action == "map" ? w.MapTolerance(document,fromFeature,toFeature,fromBound,toBound,axis,sequence,constraints)
+                            : w.TolStudy(document, action), ct,
             quietEvents: action == "load");
 
     [McpServerTool(Name = "sw_routing"), Description("装配体 Routing。load 加载，read 读连接点、步路、三维草图、路线段、电气导线和原生错误。更改需 confirm=true。start 用 connections 中一个连接点和可选 stepsMm 局部增量，或两个连接点自动布线，会在装配目录新建子装配，saveNewRoute 可保存新文件，另存父装配。以下需 route=read 返回的名称。add 指定 component 名或 connections。extend 用 pointIds 中一个起点和 stepsMm 三维增量数组。connect 用 pointIds 从起点经中间点到终点，mode=orthogonal/flexible。route-wires 分配既有电线，set-wire 用 wire 名称和 segmentIds。export-pcf 向新的 outputDirectory 输出 PCF 并回报文档及实际导出单位。")]
@@ -30,12 +32,12 @@ public sealed partial class SwTools
         string mountMode = "fastener", string? shaft = null, CancellationToken ct = default) => Do(w => w.Toolbox(action, new(standard, query, offset, limit, item, size,
             lengthMm, display, choices, path, document, part, component, hole, seat, confirm, mountMode, shaft)), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_featureworks"), Description("read 读取零件 document 的实体指标、导入节点和已有特征。reconstruct 以 SOLIDWORKS B-Rep 独立识别 X/Y/Z 等截面直拉伸和通孔（直线、圆弧、圆），document 或本地 Parasolid path 二选一，需 confirm=true。在新零件生成可编辑特征并核验交集、面积和尺寸，不保存。原厂 FeatureWorks 的 recognize 自动识别未实现，返回 FEATURE_NOT_IMPLEMENTED。")]
+    [McpServerTool(Name = "sw_featureworks"), Description("read 读取零件 document 的实体指标、导入节点和已有特征。reconstruct 以 SOLIDWORKS B-Rep 独立重建 X/Y/Z 直拉伸、通孔、平底盲孔与连续单轮廓台阶（最多 16 层），单层矩形可还原平行于拉伸方向的等距 45° 倒角与圆角，document 或本地 Parasolid path 二选一，需 confirm=true。在新零件生成可编辑特征并核验交集、面积和尺寸，不保存。原厂 FeatureWorks 的 recognize 自动识别未实现，返回 FEATURE_NOT_IMPLEMENTED。")]
     public Task<CallToolResult> FeatureWorks(string action = "read", string? document = null, string? path = null,
         bool confirm = false, int timeoutSeconds = 120, CancellationToken ct = default) =>
         DoAction("sw_featureworks", action, w => w.FeatureWorks(action, document, path, confirm), ct, quietEvents: action == "reconstruct");
 
-    [McpServerTool(Name = "sw_scanto3d"), Description("SOLIDWORKS 2026 ScanTo3D。空实例 load。file 检查 STL、三角面 PLY 或 OBJ，region 从 1 开始。import 读网格并创建零件，mmPerUnit 默认 1。活动零件用 read 读网格数与插件状态，mesh 读点和三角面（mesh 从 1、offset 和索引从 0）。export 通过进程内接口读取网格，写入新文件（STL/OBJ/XYZ/WRL/3DS，WRL 用米，其余用毫米，XYZ 仅点集）。surface 在矩形投影的单片开口网格上自动拟合双三次 B 样条曲面（可指定 axis 投影法向及 facetIndices，16 个以上顶点，最多 100000 面，不调用向导，不传 detail）。默认 output=report，写入需 output=surface、confirm=true 和正数 toleranceMm，误差上界须在公差内。fit 用网格或 facetIndices 拟合 plane/sphere/cylinder/cone，可给 axis。output=report 只分析，surface 或 solid 需给 toleranceMm，生成规则曲面或实体。导入、导出及写入需 confirm=true。")]
+    [McpServerTool(Name = "sw_scanto3d"), Description("SOLIDWORKS 2026 ScanTo3D。空实例 load。file 检查 STL、三角面 PLY 或 OBJ，region 从 1 开始。import 读网格并创建零件，mmPerUnit 默认 1。活动零件用 read 读网格数与插件状态，mesh 读点和三角面（mesh 从 1、offset 和索引从 0）。export 通过进程内接口读取网格，写入新文件（STL/OBJ/XYZ/WRL/3DS，WRL 用米，其余用毫米，XYZ 仅点集）。surface 在矩形投影的单片开口网格上自动拟合双三次 B 样条曲面（可指定 axis 投影法向及 facetIndices，16 个以上顶点，最多 100000 面，不调用向导，不传 detail）。给定 toleranceMm 且单片超差时，规则行列网格可自动分区为最多 256 个连续曲面片，以单个曲面体写入。默认 output=report，写入需 output=surface、confirm=true 和正数 toleranceMm，误差上界须在公差内。fit 用网格或 facetIndices 拟合 plane/sphere/cylinder/cone，可给 axis。output=report 只分析，surface 或 solid 需给 toleranceMm，生成规则曲面或实体。导入、导出及写入需 confirm=true。")]
     public Task<CallToolResult> ScanTo3D(string action = "read", string? document = null, string? path = null,
         double mmPerUnit = 1, int? region = null, int mesh = 1, int offset = 0, int limit = 50, string shape = "plane",
         string output = "report", double[]? axis = null, int[]? facetIndices = null, double? toleranceMm = null,
@@ -100,9 +102,10 @@ public sealed partial class SwTools
         bool confirm = false, CancellationToken ct = default) =>
         Do(w => w.Visualize(document, action, outputDirectory, width, height, passes, settings, confirm, ct), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_dfmxpress"), Description("DFMXpress。status（默认）检查安装与回调，load 加载插件。start、run、results、close 未实现，返回 FEATURE_NOT_IMPLEMENTED。独立规则检查请用 sw_dfm_check。")]
+    [McpServerTool(Name = "sw_dfmxpress"), Description("DFMXpress。status（默认）检查安装与回调，load 加载插件。drill 给零件 document，读取已配置的简中或英文 DFMXpress 深径比上限，以实体几何独立核查完整圆柱孔段及 3 mm 孔径建议值，不运行原厂规则引擎。start、run、results、close 未实现，返回 FEATURE_NOT_IMPLEMENTED。独立规则检查请用 sw_dfm_check。")]
     public Task<CallToolResult> DfmXpress(string action = "status", string? document = null, string process = "current",
-        bool confirm = false, CancellationToken ct = default) => DoAction("sw_dfmxpress", action, w => w.DfmXpress(action), ct,
+        bool confirm = false, CancellationToken ct = default) => DoAction("sw_dfmxpress", action, w =>
+            action == "drill" ? w.CheckDrilling(document,process) : w.DfmXpress(action), ct,
             quietEvents: action == "load");
 
     [McpServerTool(Name = "sw_events"), Description("通过 COM 连接点订阅应用、文档及可选活动视图事件。start 可指定 document、trackAddIns=true（查询时采样插件回调变化）、trackIdle=true（>=1000ms 节流空闲事件）和 trackView=true（需指定 document，订阅活动视图显示模式/选集清除/销毁及 >=500ms 节流视图变换，不订阅每帧重绘）。read 读取 after 序号之后的记录（可用 limit 限制单次返回条数），stop 取消全部订阅。最多保留 512 条，重启清空。")]

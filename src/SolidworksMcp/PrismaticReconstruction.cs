@@ -55,7 +55,7 @@ public sealed partial class SwWorker
         return new(loop.IsOuter(),edges.ToArray());
     }
 
-    static ExtrusionSection RecognizeSection(IBody2 body, BodyMetrics metrics)
+    static ExtrusionSection? RecognizeSection(IBody2 body, BodyMetrics metrics)
     {
         Need(metrics.Faces is >= 3 and <= 1002, "实体面数超出等截面重建范围。");
         var planes = new List<(IFace2 Face, double[] Parameters)>();
@@ -85,10 +85,10 @@ public sealed partial class SwWorker
                 "只支持单一外轮廓和不超过 1000 条截面边。");
             return new(axis,box[axis],box[axis+3],loops);
         }
-        throw new ArgumentException("没有找到沿 X/Y/Z 轴的等截面拉伸。盲孔、台阶、拔模和侧向开孔不适用。");
+        return null;
     }
 
-    IFeature RebuildSection(IModelDoc2 doc, string id, ExtrusionSection section, IFace2? support)
+    IFeature RebuildSection(IModelDoc2 doc, string id, ExtrusionSection section, IFace2? support, double? blindMm = null)
     {
         bool cut = support != null;
         int plane = section.Axis switch { 2 => 0, 1 => 1, _ => 2 };
@@ -132,8 +132,9 @@ public sealed partial class SwWorker
         double depth = Mm(section.HighMm-section.LowMm);
         int condition = Math.Abs(start) < 1e-8 ? 0 : (int)swStartConditions_e.swStartOffset;
         var feature = Required<IFeature>(cut ?
-            doc.FeatureManager.FeatureCut4(true,false,false,(int)swEndConditions_e.swEndCondThroughAll,0,
-                0,0,false,false,false,false,0,0,false,false,false,false,false,true,true,false,false,false,0,0,false,false) :
+            doc.FeatureManager.FeatureCut4(true,false,false,
+                (int)(blindMm.HasValue ? swEndConditions_e.swEndCondBlind : swEndConditions_e.swEndCondThroughAll),0,
+                Mm(blindMm ?? 0),0,false,false,false,false,0,0,false,false,false,false,false,true,true,false,false,false,0,0,false,false) :
             doc.FeatureManager.FeatureExtrusion3(true,false,false,0,0,depth,0,false,false,false,false,0,0,false,
                 false,false,false,true,true,true,condition,Mm(Math.Abs(start)),start < 0), cut ? "重建通孔" : "重建拉伸");
         doc.ClearSelection2(true);
@@ -175,7 +176,14 @@ public sealed partial class SwWorker
                 else source = Document(document!);
                 var body = SingleReconstructionBody(source);
                 var before = MeasureBody(body);
-                var section = RecognizeSection(body,before);
+                var levels = RecognizeLayers(body,before);
+                var section = levels[0].Section;
+                CornerFinish[] finishes = [];
+                if (levels.Length == 1 && levels[0].BlindDepthMm == null)
+                {
+                    (section,finishes) = RestoreCorners(section,before.BoxMm);
+                    levels[0] = new(section);
+                }
                 var template = App.GetDocumentTemplate(1,"",0,0,0);
                 Need(File.Exists(template), "未找到零件模板。");
                 var doc = Required<IModelDoc2>(App.NewDocument(template,0,0,0), "新建重建零件");
@@ -183,14 +191,20 @@ public sealed partial class SwWorker
                 created = Ref(doc);
                 ownedDocuments.Add(created);
                 Need(Items(((IPartDoc)doc).GetBodies2(-1,false)).Length == 0, "零件模板已包含几何体。");
-                var boss = RebuildSection(doc,created,section,null);
-                int holes = section.Loops.Length-1;
-                if (holes > 0)
+                int expected = finishes.Length;
+                foreach (var level in levels)
                 {
-                    var endFace = Items(boss.GetFaces()).OfType<IFace2>()
-                        .Single(f => f.Normal is double[] { Length: >= 3 } n && n[section.Axis] > .999999999);
-                    RebuildSection(doc,created,section,endFace);
+                    var profile = level.Section;
+                    RebuildSection(doc,created,profile,null);
+                    expected++;
+                    if (profile.Loops.Length <= 1) continue;
+                    var endFace = Items(SingleReconstructionBody(doc).GetFaces()).OfType<IFace2>()
+                        .Single(f => f.Normal is double[] { Length: >= 3 } n && n[section.Axis] > .999999999 &&
+                            Math.Abs(((double[])((ISurface)f.GetSurface()).PlaneParams)[section.Axis+3]*1000-profile.HighMm) < 1e-5);
+                    RebuildSection(doc,created,profile,endFace,level.BlindDepthMm);
+                    expected++;
                 }
+                foreach (var finish in finishes) RestoreEdge(doc,created,section,finish);
                 var result = SingleReconstructionBody(doc);
                 var after = MeasureBody(result);
                 int allocated = 0, released = 0;
@@ -199,7 +213,7 @@ public sealed partial class SwWorker
                 double differenceMm3 = before.VolumeMm3+after.VolumeMm3-2*overlapMm3;
                 double boxDeltaMm = before.BoxMm.Zip(after.BoxMm,(a,b) => Math.Abs(a-b)).Max();
                 var features = RecognizedNodes(doc);
-                Need(features.Length == (holes > 0 ? 2 : 1) && !PartNodes(doc).Any(IsImported) &&
+                Need(features.Length == expected && !PartNodes(doc).Any(IsImported) &&
                     PartNodes(doc).Where(IsResultFeature).All(f => f.GetErrorCode2(out _) == 0) &&
                     Math.Abs(differenceMm3) <= Math.Max(1e-6,before.VolumeMm3*1e-7) && boxDeltaMm <= 1e-5 &&
                     Math.Abs(before.AreaMm2-after.AreaMm2) <= Math.Max(1e-6,before.AreaMm2*1e-7),
@@ -217,7 +231,10 @@ public sealed partial class SwWorker
                 complete = true;
                 return new { action = "reconstruct", engine = "brep_extrusion", nativeFeatureWorks = false,
                     document = created, sourceDocument = document, path, features, axis = "xyz"[section.Axis].ToString(),
-                    depthMm = section.HighMm-section.LowMm, throughProfiles = holes, before, after,
+                    depthMm = levels[^1].Section.HighMm-section.LowMm, finishes,
+                    throughProfiles = levels.Where(l => l.BlindDepthMm == null).Sum(l => l.Section.Loops.Length-1),
+                    layers = levels.Select(l => new { l.Section.LowMm,l.Section.HighMm,
+                        cutProfiles = l.Section.Loops.Length-1,l.BlindDepthMm }).ToArray(), before, after,
                     overlapMm3, differenceMm3, boxDeltaMm, verified = true, saved = false };
             }
             finally

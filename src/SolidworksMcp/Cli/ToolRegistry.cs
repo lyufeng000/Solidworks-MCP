@@ -73,7 +73,7 @@ internal static class ToolRegistry
         ["sw_inspection_project"] = ("inspect", "inspection", "创建 Inspection 项目、提取特征并生成气泡"),
         ["sw_cam"] = ("sim", "cam", "查 CAM 技术数据库、换刀、设置毛坯和工序、仿真过切与未切、离线后处理"),
         ["sw_visualize"] = ("view", "visualize", "编辑 Visualize 外观/场景/灯光/相机，导出工程、图像和动画"),
-        ["sw_dfmxpress"] = ("inspect", "dfmxpress", "探测与加载 DFMXpress"),
+        ["sw_dfmxpress"] = ("inspect", "dfmxpress", "加载 DFMXpress，按本机规则独立检查圆柱孔段"),
         ["sw_flow_feature"] = ("sim", "flow-feature", "按面句柄添加 Flow 边界、局部网格和面目标"),
         ["sw_flow_results"] = ("sim", "flow-results", "读取 FLD 场量与目标历史、核对判据，提取测点和规则网格"),
         ["sw_flow_project"] = ("sim", "flow-project", "用模板创建或克隆 Flow 工程，调整网格、边界和计算域"),
@@ -148,10 +148,10 @@ internal static class ToolRegistry
         ["sw_dimxpert"] = ("inspect", "dimxpert", "DimXpert 智能基准、尺寸与形位公差管理"),
         ["sw_routing"] = ("asm", "routing", "管路、线束、连接点、导线自动布设和 PCF 导出"),
         ["sw_toolbox"] = ("asm", "toolbox", "Toolbox 标准与规格查询、独立配置、识别安装孔及自动配合"),
-        ["sw_featureworks"] = ("feature", "recognize", "读取实体与特征，独立重建等截面拉伸件"),
-        ["sw_scanto3d"] = ("feature", "scan", "ScanTo3D 网格导入导出、规则拟合与双三次曲面重建"),
+        ["sw_featureworks"] = ("feature", "recognize", "读取实体与特征，独立重建拉伸、台阶、盲孔和矩形边缘"),
+        ["sw_scanto3d"] = ("feature", "scan", "ScanTo3D 网格导入导出、规则拟合与自适应双三次曲面重建"),
         ["sw_motion_legacy"] = ("sim", "motion-legacy", "读取旧版 Motion 运行对象、活动装配体和机构状态"),
-        ["sw_tolanalyst_study"] = ("inspect", "tol-study", "加载 TolAnalyst 并读取组件与 DimXpert 特征"),
+        ["sw_tolanalyst_study"] = ("inspect", "tol-study", "加载 TolAnalyst，映射 DimXpert 面与装配投影"),
         ["sw_tolanalyst"] = ("inspect", "tolanalyst", "1D/3D 公差链叠加、最坏偏差与良率估算"),
 
         // sim (14)
@@ -166,7 +166,7 @@ internal static class ToolRegistry
         ["sw_flow"] = ("sim", "flow", "管理与配置 Flow Simulation CFD 算例与流体物性"),
         ["sw_flow_setup"] = ("sim", "flow-setup", "配置 CFD 边界条件、工程目标（Goals）与网格"),
         ["sw_flow_run"] = ("sim", "flow-run", "执行 CFD 网格与求解并提取压降/流速/传热结果"),
-        ["sw_plastics_study"] = ("sim", "plastics-study", "加载 Plastics 并读取已有算例"),
+        ["sw_plastics_study"] = ("sim", "plastics-study", "加载 Plastics，预检和读取已有算例"),
         ["sw_plastics"] = ("sim", "plastics", "Plastics 注塑填充/保压/冷却/翘曲仿真与材料库检索"),
         ["sw_costing"] = ("sim", "costing", "Costing 加工/钣金/注塑/3D 打印制造成本核算"),
         ["sw_sustainability"] = ("sim", "sustainability", "Sustainability 生命周期碳足迹与环保 LCA 评估")

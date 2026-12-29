@@ -7,7 +7,7 @@ namespace SolidworksMcp;
 
 // Solid-mesh studies only. The solver sometimes corrupts the non-ASCII path in
 // its HTML footer. The UTF-16 .sync record retains the actual SLDPRT path.
-internal sealed class PlasticsStudyFiles
+internal sealed partial class PlasticsStudyFiles
 {
     internal string Model { get; }
     internal string Config { get; }

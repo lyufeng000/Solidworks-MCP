@@ -38,6 +38,29 @@ static class ScanPatchTests
         var cubic = Solve(Grid(7,6,(x,y) => x*x*x/100+x*y*y/200),[-.6,0,.8]);
         if (cubic.MaxVertexErrorMm > 1e-8 || cubic.MeshErrorBoundMm < .01)
             throw new Exception("Cubic fit or conservative bound failed");
+        var wave = Grid(32,8,(x,y)=>1.5*Math.Cos(x*Math.PI/32)+.15*Math.Cos(y*Math.PI/8));
+        var composite = ScanPatch.Fit(wave,wave.Inspect(),[-.6,0,.8],.08);
+        if (composite.MeshErrorBoundMm > .08 || composite.PatchCount is <=1 or >256 ||
+            composite.UCount == composite.VCount || composite.UCount*composite.VCount != composite.ControlsMm.Length ||
+            ScanPatch.Knots(composite.UBreaks).Length != composite.UCount+4 ||
+            ScanPatch.Knots(composite.VBreaks).Length != composite.VCount+4)
+            throw new Exception("Adaptive span count, knots, or interpolation error");
+        void CheckJoin(double[] breaks,int stride,int count,int step)
+        {
+            var cp = composite.ControlsMm;
+            for (int i=1; i<breaks.Length-1; i++) for (int j=0; j<count; j++)
+            {
+                int k=3*i*stride+j*step;
+                var left=(cp[k]-cp[k-stride])/(breaks[i]-breaks[i-1]);
+                var right=(cp[k+stride]-cp[k])/(breaks[i+1]-breaks[i]);
+                if ((left-right).Norm()>1e-8) throw new Exception("Discontinuous knot derivative");
+            }
+        }
+        CheckJoin(composite.UBreaks,1,composite.VCount,composite.UCount);
+        CheckJoin(composite.VBreaks,composite.UCount,composite.UCount,1);
+        if (ScanPatch.Fit(saddle,saddle.Inspect(),null,.00001).MeshErrorBoundMm <= .00001)
+            throw new Exception("Refinement cannot ignore triangle interiors");
+        Console.WriteLine("PASS adaptive scan spans, shared seam derivatives and conservative triangle bounds");
         Reject(saddle, [0,0,0]);
         Reject(saddle, [double.NaN,0,1]);
         Reject(saddle, [0,1,0]);
