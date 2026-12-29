@@ -317,7 +317,7 @@ static class Batch6P3Tests
         }
     }
 
-    // 5. Sustainability splash matcher rejects standard error/warning/confirmation dialogs
+    // 5. Respect SW_TEMP_DIR for daemon capture files.
     static void TestDaemonCaptureTempDirFollowsSwTempDir()
     {
         const string envKey = "SW_TEMP_DIR";

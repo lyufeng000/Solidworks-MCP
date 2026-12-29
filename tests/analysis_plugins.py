@@ -234,7 +234,8 @@ def main():
         if sus_res is not None:
             s.check(
                 "Sustainability 碳足迹与能耗评估 (requireAddIn=true)",
-                sus_res["impacts"]["carbonFootprintKgCo2e"]["total"] > 0
+                sus_res["engine"] == "sustainability_addin"
+                and sus_res["impacts"]["carbonFootprintKgCo2e"]["total"] > 0
                 and sus_res["impacts"]["totalEnergyMj"]["total"] > 0,
                 sus_res,
             )
@@ -270,7 +271,7 @@ def main():
             air = sus_native["impacts"]["airAcidificationKgSo2e"]
             water = sus_native["impacts"]["waterEutrophicationKgPo4e"]
             s.check(
-                "Sustainability 原生 LCA 引擎四项指标与报告输出 (requireAddIn=false)",
+                "Sustainability 内置 LCA 引擎四项指标与报告输出 (requireAddIn=false)",
                 existing.read_bytes() == b"unchanged" and sus_native["engine"] == "lca_native"
                 and sus_native["ready"] is True
                 and abs(sus_native["material"]["massKg"] - 0.1296) < 1e-3

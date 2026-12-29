@@ -93,7 +93,7 @@ sw batch --json '[{"id":"c","cmd":"doc capabilities"}]'
 
 ## 3. 双模式协同与交付铁律
 
-每次任务开始先只读探测。服务只在自己新启动的可见实例中确认已识别的 Windows Beta UTF-8 提示。已有窗口和未知提示须保留。
+每次任务开始先只读探测。启动和连接期间不自动确认任何弹窗。遇到阻塞时保留诊断信息并停止后续写入。
 
 ```powershell
 sw doc connect --launch false

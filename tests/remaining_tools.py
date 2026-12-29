@@ -82,7 +82,10 @@ def main():
         for method in ("LoadAddIn", "CopyDocument", "SendMsgToUser", "RecordLineCSharp"):
             denied = c.tool("sw_api_invoke", handle=app, interfaceName="ISldWorks", member=method,
                             operation="call", arguments={}, expectedDocument="session", expect_error=True)
-            s.check("低层调用受限 " + method, "请使用专用工具" in denied["error"])
+            s.check("低层调用受限 " + method,
+                    denied.get("ok") is False and denied.get("errorCode") == "API_MEMBER_BLOCKED"
+                    and denied.get("tool") == "sw_api_invoke" and denied.get("interfaceName") == "ISldWorks"
+                    and denied.get("member") == method and denied.get("sideEffects") is False, denied)
         a=s.new(); b=s.new()
         s.check('sw_documents 列出新文档', {a,b}<={d['document'] for d in c.tool('sw_documents')})
         s.active(a)

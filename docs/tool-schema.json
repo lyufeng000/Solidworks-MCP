@@ -286,7 +286,7 @@
     },
     {
       "name": "sw_connect",
-      "description": "连接本机 SOLIDWORKS（支持多实例精确寻址）。默认自动识别 COM ROT 与前台 Z-order，跳过空白实例直连用户正在编辑的非空实例。可用 processId 绑定指定进程、用 targetDocument（路径/文件名/标题子串）定位含目标文档的实例，旧参数 closeEmptyInstances 仅返回保留提示，不退出其他实例。launch=true 仅在无可用实例时允许启动新进程。仅对本次新启动的可见实例确认已识别的 Windows Beta UTF-8 提示。返回 instances 列表及 collaborationMode。",
+      "description": "连接本机 SOLIDWORKS（支持多实例精确寻址）。默认自动识别 COM ROT 与前台 Z-order，跳过空白实例直连用户正在编辑的非空实例。可用 processId 绑定指定进程、用 targetDocument（路径/文件名/标题子串）定位含目标文档的实例，旧参数 closeEmptyInstances 仅返回保留提示，不退出其他实例。launch=true 仅在无可用实例时允许启动新进程。启动和连接期间不自动确认任何弹窗。返回 instances 列表及 collaborationMode。",
       "inputSchema": {
         "type": "object",
         "properties": {
