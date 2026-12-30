@@ -157,6 +157,7 @@ public sealed partial class SwWorker
                 StringComparison.OrdinalIgnoreCase)), "已有同名文档，请避免重用。");
         }
         if (document != null) Document(document);
+        VerifyCurrentSession();
         return WithCamGuard(() =>
         {
             string? imported = null, created = null;
@@ -169,6 +170,7 @@ public sealed partial class SwWorker
                     int error = 0;
                     source = Required<IModelDoc2>(App.LoadFile4(path,"r",null,ref error), "导入 Parasolid");
                     Need(!prior.Any(d => Same(d,source)), "拒绝复用已打开的文档。");
+                    RequireVisibleDocument(source);
                     imported = Ref(source);
                     ownedDocuments.Add(imported);
                     Need(error == 0 && Same(source,App.ActiveDoc), $"导入失败或没有激活，错误 {error}。");
@@ -191,8 +193,10 @@ public sealed partial class SwWorker
                 }
                 var template = App.GetDocumentTemplate(1,"",0,0,0);
                 Need(File.Exists(template), "未找到零件模板。");
+                VerifyCurrentSession();
                 var doc = Required<IModelDoc2>(App.NewDocument(template,0,0,0), "新建重建零件");
                 Need(!Same(source,doc) && !prior.Any(d => Same(d,doc)), "未获得独立工作零件。");
+                RequireVisibleDocument(doc);
                 created = Ref(doc);
                 ownedDocuments.Add(created);
                 Need(Items(((IPartDoc)doc).GetBodies2(-1,false)).Length == 0, "零件模板已包含几何体。");

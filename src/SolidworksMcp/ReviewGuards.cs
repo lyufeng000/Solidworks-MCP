@@ -58,12 +58,58 @@ internal static class ComArrayPacking
     }
 }
 
+internal sealed class SessionSafetyException(string message, string code = "SW_INTERACTIVE_SESSION_REQUIRED")
+    : InvalidOperationException(message)
+{
+    internal string Code { get; } = code;
+}
+
+internal static class InteractiveSessionPolicy
+{
+    internal const string Paused = "SW_SESSION_PAUSED";
+    internal const string Hidden = "禁止使用隐藏的 SOLIDWORKS 实例。请在当前交互式默认桌面使用可见、不透明的主窗口。";
+
+    internal static bool DefaultDesktop(string? station, string? thread, string? input) =>
+        string.Equals(station, "WinSta0", StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(thread, "Default", StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(input, "Default", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool UsableWindow(bool visible, bool cloaked, bool opaque, bool minimized, bool onScreen) =>
+        visible && !cloaked && opaque && (minimized || onScreen);
+
+    internal static bool IsUnexpected(string id, HashSet<string> baseline, HashSet<string> created, HashSet<string> opened) =>
+        !baseline.Contains(id) && !created.Contains(id) && !opened.Contains(id);
+}
+
 internal static class ApiInvocationPolicy
 {
     internal const string Reason = "该成员涉及文件、插件、脚本、会话或界面控制，禁止通过 sw_api_invoke 调用。";
 
+    static bool ControlsWindow(string api, string member)
+    {
+        if (member.StartsWith("set_", StringComparison.Ordinal)) member = member[4..];
+        bool application = api is "ISldWorks" or "ISldHotfix" or "SldWorks";
+        if (application && member is "Visible" or "UserControl" or "UserControlBackground" or "DocumentVisible"
+            or "ArrangeWindows" or "CreateNewWindow") return true;
+        if ((application || api == "IModelView") && member is "FrameLeft" or "FrameTop" or "FrameWidth"
+            or "FrameHeight" or "FrameState") return true;
+        if (api == "IFrame" && member is "KeepInvisible" or "ShowModelWindow") return true;
+        if (api == "IModelWindow" && member == "Activate") return true;
+        if (api is "IModelDoc2" or "IModelDoc" && member == "Visible") return true;
+        // Raw open/new/activate bypass document visibility, ownership and CAM checks.
+        if (!application) return false;
+        if (member.StartsWith('I')) member = member[1..];
+        return member.StartsWith("OpenDoc", StringComparison.Ordinal) ||
+            member.StartsWith("NewDocument", StringComparison.Ordinal) ||
+            member.StartsWith("ActivateDoc", StringComparison.Ordinal) ||
+            member.StartsWith("NewDrawing", StringComparison.Ordinal) ||
+            member.StartsWith("LoadFile", StringComparison.Ordinal) ||
+            member is "NewPart" or "NewAssembly";
+    }
+
     // Interop names are matched exactly, just like ApiCatalog.Interface and reflection.
-    internal static bool Blocked(string interfaceName, string member) =>
+    internal static bool Blocked(string interfaceName, string member, string? operation = null) =>
+        (operation != "get" && ControlsWindow(interfaceName, member)) ||
         interfaceName is "IMouse" or "IJournalManager" or "ICommandManager" or "ICommandGroup" or "ITaskpaneView" ||
         interfaceName.StartsWith("IPropertyManagerPage", StringComparison.Ordinal) ||
         interfaceName is "ISldWorks" or "ISldHotfix" && member is

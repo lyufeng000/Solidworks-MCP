@@ -208,9 +208,18 @@ def check_automation_sources(root):
     # Read-only session diagnostics and our own bridge dispatch are allowed.
     forbidden = re.compile(
         r'\b(?:SetCursorPos|GetCursorPos|SetForegroundWindow|SwitchToThisWindow|BringWindowToTop|'
+        r'CreateDesktop(?:Ex)?[AW]?|SwitchDesktop|SetThreadDesktop|SetLayeredWindowAttributes|'
+        r'SetWindowPos|ShowWindow(?:Async)?|SW_HIDE|'
         r'SendInput|keybd_event|mouse_event|SendKeys|WindowFromPoint|BitBlt|CopyFromScreen|'
         r'AccessibleObjectFromWindow|IAccessible|UIAutomation\w*|System\.Windows\.Automation|'
         r'WM_SETTEXT|WM_KEYDOWN|WM_KEYUP|WM_LBUTTONUP|WM_RBUTTONUP|SetWindowText[AW]?|PostMessage[AW]?|BM_CLICK|WM_COMMAND|WM_LBUTTONDOWN|WM_RBUTTONDOWN|pyautogui|pywinauto)\b', re.I)
+    # Block instance and document hiding in product code, ad hoc helpers and tests.
+    hide = re.compile(
+        r'\b(?:[a-z_]\w*(?:App|Works)|app|sw|sldworks|doc|model|application)\s*\.\s*Visible\s*=\s*\$?(?:false|0)\b|'
+        r'\.\s*(?:KeepInvisible|UserControlBackground)\s*=\s*\$?(?:true|1)\b|'
+        r'\.\s*DocumentVisible\s*\(\s*\$?(?:false|0)\s*,|'
+        r'\b(?:ProcessWindowStyle\.Hidden|WindowStyle\s+Hidden)\b.*\bSLDWORKS\b|'
+        r'\bSLDWORKS(?:\.exe)?\b.*\b(?:ProcessWindowStyle\.Hidden|WindowStyle\s+Hidden)\b', re.I)
     message = re.compile(r'\bSendMessage(?:Timeout)?[AW]?\s*\(', re.I)
     allowed = {
         'src/BridgeAddin/BridgeAddin.cs': ('extern IntPtr SendMessageW(', 'SendMessageW(_dispatchHwnd, WM_BRIDGE_INVOKE,'),
@@ -223,7 +232,7 @@ def check_automation_sources(root):
                     set(path.parts) & {'bin', 'obj'} or path.resolve() == Path(__file__).resolve()):
                 continue
             for i, line in enumerate(path.read_text(encoding='utf8').splitlines(), 1):
-                if forbidden.search(line) or (message.search(line) and not any(
+                if forbidden.search(line) or hide.search(line) or (message.search(line) and not any(
                         marker in line for marker in allowed.get(path.relative_to(root).as_posix(), ()))):
                     hits.append(f'{path.relative_to(root)}:{i}')
     return hits

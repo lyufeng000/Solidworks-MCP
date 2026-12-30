@@ -43,4 +43,4 @@
 先用 `sw doc connect --launch false`、`sw doc list` 确认当前会话。优先使用用户指定目录。新项目可归档到 `./outputs/<项目名>/`，保留原装配引用关系。按需求交付原生文件和交换文件，STL 重新导入时核对长度单位、网格偏差、封闭性与方向。提供关键视图、实际读数、所用工艺、未验证项和切片复核结论。
 
 - 人机实时协同模式保留用户窗口、选择和原文档，只在已授权范围内保存。
-- 后台离线托管模式完成保存与检查后，用 `sw doc close --document <doc> --release-process true` 关闭任务文档，核对文件锁释放情况。
+- 使用可见实例且确认无人接手时，完成保存与检查后，用 `sw doc close --document <doc> --release-process true` 关闭任务文档，核对文件锁释放情况。

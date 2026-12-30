@@ -93,7 +93,9 @@ public sealed partial class SwWorker
             }
             string template = App.GetDocumentTemplate(1, "", 0, 0, 0);
             Need(!string.IsNullOrEmpty(template) && File.Exists(template), "精细 STEP 导出需要有效零件模板。");
+            VerifyCurrentSession();
             temporary = Required<IModelDoc2>(App.NewDocument(template, 0, 0, 0), "临时导出文档");
+            RequireVisibleDocument(temporary);
             foreach (var pair in copies)
                 tempFeatures.Add(Required<IFeature>(((IPartDoc)temporary).CreateFeatureFromBody3(pair.Copy, false, 0), "插入临时导出实体"));
             var exportedBodies = Items(((IPartDoc)temporary).GetBodies2(0, true));
@@ -118,6 +120,7 @@ public sealed partial class SwWorker
                 foreach (var f in tempFeatures.Distinct(ReferenceEqualityComparer.Instance)) SafeReleaseCom(f);
                 RunCleanup(primaryError, () =>
                 {
+                    VerifyCurrentSession(temporary);
                     if (temporary != null)
                     {
                         string tempTitle = temporary.GetTitle();

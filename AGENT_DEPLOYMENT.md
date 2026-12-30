@@ -6,7 +6,7 @@
 
 ## 已有安装
 
-2.1.0 起使用 `sw update status` 和 `sw update plan`。收到升级授权后执行 `sw update apply`。旧版使用 2.2.4 发行资产中的 `update.ps1`，参见[迁移和恢复说明](skills/solidworks/references/installation.md#更新与恢复)。若使用固定命令入口，stdio 客户端的 `command` 设置为已验证的 `sw.exe` 绝对路径，`args` 设置为 `["mcp"]`。切换后重新连接。指向具体 DLL 的配置会固定在原构建。更新器不修改宿主配置。
+2.1.0 起使用 `sw update status` 和 `sw update plan`。收到升级授权后执行 `sw update apply`。旧版使用 2.2.5 发行资产中的 `update.ps1`，参见[迁移和恢复说明](skills/solidworks/references/installation.md#更新与恢复)。若使用固定命令入口，stdio 客户端的 `command` 设置为已验证的 `sw.exe` 绝对路径，`args` 设置为 `["mcp"]`。切换后重新连接。指向具体 DLL 的配置会固定在原构建。更新器不修改宿主配置。
 
 ## 先识别你收到的目录
 
@@ -80,7 +80,8 @@
 - MCP 操作暂时关闭 SW 事件声音并在结束后恢复。显式偏好写入、连接启动及外部插件不在统一静音范围内。
 - 受控扭转 `mode=polynomial` 的结果是 BaseBody。源尺寸变化后须重新生成；不把它宣称为可自动随源参数重建的原生 Sweep。
 - 不放宽验收容差：体积 `1e-4 mm³`、包围盒坐标 `1e-7 mm`、边界采样 `1e-6 mm`、装配平移 `1e-6 mm`、旋转矩阵系数 `1e-10`、干涉体积 `1e-5 mm³`。
-- 多实例与协同约定：多 `SLDWORKS.exe` 共存时 `sw_connect` 会自动跳过空实例直连有文档的实例（或用 `processId` / `targetDocument` / `closeEmptyInstances=true` 控制）；人机实时协同过程中可用 `sw_select(readOnly=true)` 读取用户选中的实体，且交付后保留用户自己打开的窗口；离线打开/新建文件修改后交付前必须调用 `sw_document_close(document, releaseProcess=true)` 关闭文档并释放空闲 SW 进程。
+- 所有 Agent 和子代理禁止使用隐藏实例和独立桌面。包括脚本和测试在内，只能在当前交互式默认桌面使用可见、不透明的 SOLIDWORKS 窗口。多实例用 `processId` 或 `targetDocument` 定位。可用 `sw_select(readOnly=true)` 读取用户选择。发现用户接手或任务外文档时，立即停止操作，保留文档和进程。恢复步骤见[会话保护](docs/session-monitoring.md)。
+- 仅在确认归属且没有用户接手时，用 `sw_document_close(document, releaseProcess=true)` 关闭任务文档并释放本会话启动的空闲实例。
 
 详细工具、参数和边界见 `docs/tools.md`、`docs/tool-schema.json`、`docs/agent-guide.md`、`docs/production-readiness.md`。
 

@@ -518,7 +518,7 @@ public sealed partial class SwWorker
         var cwDoc = cw.ActiveDoc as ICWModelDoc;
         if (cwDoc == null)
         {
-            if (!App.Visible) App.Visible = true;
+            VerifyCurrentSession();
             Activate(documentId);
             cwDoc = cw.ActiveDoc as ICWModelDoc;
         }

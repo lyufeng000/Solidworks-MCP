@@ -87,7 +87,7 @@ def main():
     c = Client(args.dll, args.output / "server.log", command=command)
     checks = []
     failure = None
-    expected_checks = 29
+    expected_checks = 31
     def check(name, value):
         checks.append({"name":name,"passed":bool(value)})
         if not value:
@@ -228,6 +228,18 @@ def main():
         put("PG3",geometry.replace("0 0 1 -1","0 0 2 -1"))
         assert "inputSha256" in audit(inputSha256=preview["inputSha256"],expect_error=True)["error"]
         check("Plastics 预检拒绝退化、反向、越界、重复节点及已变更的网格", c.tool("sw_addins")["connected"] is False)
+        hidden = c.tool("sw_connect", visible=False, processId=-1, expect_error=True)
+        check("禁止隐藏连接且未产生副作用", hidden.get("errorCode") == "SW_INTERACTIVE_SESSION_REQUIRED"
+              and hidden.get("sideEffects") is False and c.tool("sw_addins")["connected"] is False)
+        for interface, member, operation in (
+            ("ISldWorks", "Visible", "set"), ("ISldWorks", "DocumentVisible", "call"),
+            ("ISldWorks", "UserControlBackground", "set"), ("IFrame", "KeepInvisible", "set"),
+            ("IModelDoc2", "Visible", "set"), ("ISldWorks", "OpenDoc6", "call"),
+        ):
+            blocked = c.tool("sw_api_invoke", interfaceName=interface, member=member, operation=operation,
+                             handle="invalid", arguments={}, expectedDocument="session", expect_error=True)
+            assert blocked.get("errorCode") == "API_MEMBER_BLOCKED" and blocked["sideEffects"] is False, blocked
+        check("原始接口拒绝窗口隐藏和绕过文档检查", c.tool("sw_addins")["connected"] is False)
         # Use an invalid handle without a connection. The policy must reject before any dispatch.
         for interface, member in (("ISldWorks", "JournalManager"), ("IJournalManager", "ClickDialogControl"),
                                   ("IModelView", "GetMouse"), ("IMouse", "MoveXYZ"),

@@ -4,6 +4,8 @@
 |---|---|
 | 找不到 `SolidWorks.Interop.*` | `SW_INSTALL_DIR` 应指向 SW 根目录，下面必须存在 `api\redist`；构建和运行用同一版本 |
 | `SldWorks.Application` 未注册 | 确认 SW 安装完整且本机可正常启动；服务不自行改注册表 |
+| `SW_INTERACTIVE_SESSION_REQUIRED` | 检查当前桌面、主窗口可见性、是否完全移出屏幕、窗口透明度和文档显示设置。多实例时指定 PID。禁止强制显示或用独立桌面绕过 |
+| `SW_SESSION_PAUSED` | 检测到任务外文档。保留进程并暂停后续操作，与用户确认后按[会话恢复说明](session-monitoring.md)指定原 PID 和目标文档 |
 | 未运行且连接失败 | `sw_connect` 默认不启动，明确传 `launch=true` |
 | 新建找不到模板 | 在 SW 设置有效默认模板，或给 `sw_document_new.template` 指定绝对路径 |
 | MCP 握手失败 | 直接运行 `dotnet.exe` 加 DLL 参数，确认 stdout 未混入脚本输出；日志读取 stderr |

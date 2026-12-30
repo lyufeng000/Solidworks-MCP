@@ -58,6 +58,20 @@ def test_countdown(root):
 def main():
     root = Path(__file__).resolve().parents[1]
     test_countdown(root)
+    # Inert source snippets only. Never execute the rejected examples.
+    import runpy
+    scan = runpy.run_path(str(root / "scripts/verification_evidence.py"))["check_automation_sources"]
+    with tempfile.TemporaryDirectory() as td:
+        sample = Path(td) / "src" / "dummy.cs"
+        sample.parent.mkdir()
+        sample.write_text("\n".join((
+            "Create" + "DesktopW()", "Switch" + "Desktop()", "SetThread" + "Desktop()",
+            "app." + "Visible = false", "sw." + "DocumentVisible(false, 2)",
+            "frame." + "KeepInvisible = true", "SetLayered" + "WindowAttributes()",
+            "bool ok = app.Visible", "component.Visible = false", "GetThreadDesktop(1)"
+        )), encoding="utf8")
+        assert [x.rsplit(":", 1)[1] for x in scan(Path(td))] == [str(i) for i in range(1, 8)]
+    print("PASS hidden-instance and alternate-desktop source audit")
     binary = root / "artifacts/server/SolidworksMcp.dll"
     sha = hashlib.sha256(binary.read_bytes()).hexdigest()
     schema = json.loads((root / "docs/tool-schema.json").read_text(encoding="utf8"))
@@ -312,7 +326,6 @@ def main():
     assert cp_repo.returncode == 0, cp_repo.stderr
     print("PASS standalone repo audit-release.py passed")
 
-    import runpy
     audit_mod = runpy.run_path(str(root / "scripts/audit-release.py"))
     with tempfile.TemporaryDirectory() as td:
         tmp_root = Path(td)

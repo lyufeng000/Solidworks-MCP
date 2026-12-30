@@ -144,13 +144,13 @@ pwsh -NoProfile -File scripts/verify.ps1 -NativeDrawingTemplate <模板> -Output
 | `sw_api_describe` | type, member? | 获取完整真实签名或枚举值 |
 | `sw_api_invoke` | handle, interfaceName, member, arguments, operation=call, expectedDocument? | 调用受限 COM 方法或读写属性（SI 单位）。call/set 必须提供 expectedDocument |
 | `sw_array_read` | handle, offset, limit | 读取被分页的返回数组 |
-| `sw_connect` | launch=false, visible=true, processId?, targetDocument?, closeEmptyInstances=false | 多实例 ROT/Z-order 智能寻址，自动跳过空实例直连用户活动实例 |
+| `sw_connect` | launch=false, visible=true, processId?, targetDocument?, closeEmptyInstances=false | 只允许当前交互式默认桌面的可见、不透明实例。拒绝 visible=false。首次连接有多个可用实例时指定 PID 或目标文档 |
 | `sw_session_status` | 无 | 绕过 COM 队列的进程（含 `allProcesses` 全实例列表）与对话框只读状态 |
 | `sw_documents` | 无 | 打开文档、状态、`activeSketch`、`selectionCount` |
 | `sw_document_new` | kind, template?, keepCam=false | 新建 part/assembly/drawing |
-| `sw_document_open` | path, readOnly=true | 打开原生文件（若在另一实例已打开，空实例自动切换复用或报错防只读冲突） |
+| `sw_document_open` | path, readOnly=true | 打开可见的原生文件，拒绝自动切换到另一个实例 |
 | `sw_document_activate` | document | 激活明确文档 |
-| `sw_document_close` | document, discardChanges=false, releaseProcess=false | 关闭文档并释放文件锁；releaseProcess=true 且无其他打开文档时退出并释放空闲 SW 进程 |
+| `sw_document_close` | document, discardChanges=false, releaseProcess=false | 关闭文档并释放文件锁；releaseProcess=true 仅尝试退出本会话启动、无人接手且文档已清空的实例 |
 | `sw_document_save` | document, path="", overwrite=false, precise=true | 保存/导出；已保存原生文件传 `path=""`+`overwrite=true` 走 `Save3` 原地保存 |
 | `sw_features` | document | 特征、子特征、尺寸、错误 |
 | `sw_select` | document, entities[]?, mark=0, append=false, readOnly=false | `readOnly=true` 读取用户鼠标选中的实体与点击坐标；否则设置/清空选择 |
@@ -440,7 +440,7 @@ CLI 的 `require` 属于 `sw batch` 单个步骤，放在 `args` 外。它能在
 
 ## 插件和版本保护
 
-`sw_api_invoke` 仅支持受限的 COM 方法和属性。禁止模拟鼠标或键盘、操纵界面控件、使用 `JournalManager` 或运行宏。调用这类成员会返回 `API_MEMBER_BLOCKED`。仍可只读检索元数据，检索到签名不代表允许调用。
+`sw_api_invoke` 仅支持受限的 COM 方法和属性。禁止模拟鼠标或键盘、操纵界面控件、使用 `JournalManager` 或运行宏。禁止写入窗口可见性和位置属性，禁止通过原始 API 绕过文档新建、打开和激活保护。调用这类成员会返回 `API_MEMBER_BLOCKED`。仍可只读检索元数据，检索到签名不代表允许调用。
 
 - `sw doc addins` 在未连接时读取机器级通用及目标年度 Addins 注册表，去重后返回 CLSID、标题、ProgID 和用户启动偏好。它不会发现所有内置模块。连接后可查询 Simulation 的可用命令、回调及 CAM 状态。
 - `sw doc addins --action bind --plugin <CLSID>` 或传入清单中的 ProgID。只向当前 SW 请求已加载对象，不加载指定路径。返回的 `handle.ref` 可供 `sw select api-invoke` 使用。`handle.interfaces` 只列常见接口，可能为空。卸载插件后须重新绑定。

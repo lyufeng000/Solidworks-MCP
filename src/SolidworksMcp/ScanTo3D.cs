@@ -184,6 +184,7 @@ public sealed partial class SwWorker
         var input = mesh.Inspect();
         Need(input.DegenerateFacets == 0 && input.NonManifoldEdges == 0 && input.AreaMm2 > 0,
             "网格含有退化面或非流形边，请修复后再导入。");
+        VerifyCurrentSession();
         return WithCamGuard(() =>
         {
             var plugin = ScanPlugin(true);
@@ -199,6 +200,7 @@ public sealed partial class SwWorker
                 var model = Required<IModelDoc2>(App.ActiveDoc, "ScanTo3D 导入");
                 Need(model is IPartDoc && !prior.Any(x => Same(x, model)) && string.IsNullOrEmpty(model.GetPathName()),
                     "未生成新的 ScanTo3D 工作零件。");
+                RequireVisibleDocument(model);
                 string id = Ref(model);
                 ownedDocuments.Add(id);
                 var counts = MeshCounts(model);

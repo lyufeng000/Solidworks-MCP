@@ -63,7 +63,7 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
     {
         try
         {
-            var value = outsideComQueue ? action(worker) : await worker.Run(action, ct, quietEvents);
+            var value = outsideComQueue ? action(worker) : await worker.Run(action, ct, quietEvents, connecting: caller == nameof(Connect));
             var node = JsonSerializer.SerializeToNode(new { ok = true, data = value }, Json)!.AsObject();
             RecordAttempt(caller, ok: true);
             if (DirectCapture.Value is { } directOk)
@@ -82,6 +82,11 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
             RecordAttempt(caller, ok: false, e.Message);
             Console.Error.WriteLine(e.ToString());
             var node = JsonSerializer.SerializeToNode(new { ok = false, error = e.Message, type = e.GetType().Name, hresult = $"0x{e.HResult:X8}", recovery = "先读取文档、特征和几何状态；失败操作可能已产生部分更改，不要盲目重复。" }, Json)!.AsObject();
+            if (e is SessionSafetyException safety)
+            {
+                node["errorCode"] = safety.Code;
+                node["recovery"] = "停止自动化并保留现场。检查 sw_session_status，与用户确认可见实例和目标文档后显式重连。";
+            }
             if (e is CamGougeException gouge)
             {
                 node["errorCode"] = "CAM_GOUGE_BLOCKED";
@@ -107,7 +112,7 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
     }
 
     [McpServerTool(Name = "sw_capabilities", ReadOnly = true), Description("读取本机接口库覆盖统计和单位约定；接口覆盖数不等于实测数。availability 提供 Document Manager 本机就绪状态，experimental 列出实验性范围。未实现动作仍不可执行。")]
-    public Task<CallToolResult> Capabilities(CancellationToken ct) => Do(w => new { actionSupport = ActionSupport.Actions, experimental = ExperimentalFeatures.Catalog, availability = ToolAvailability(), api = catalog.Statistics(), compatibility = SwCompatibility.Describe(w.CurrentRevision), units = new { modelingTools = "mm/deg（工具参数明确标注）", rawApi = "SOLIDWORKS 原生 SI：m/rad/kg" }, workflow = "读取→规划→建模→尺寸及约束读回→重建→几何核验→装配干涉→保存→交付决策（离线文件关闭文档并释放进程；人机实时协同保持窗口打开）", collaboration = new { multiInstance = "sw_connect 通过 COM ROT（SolidWorks_PID_<pid>）与 Z-order 发现全部运行实例，默认自动跳过空实例直连有打开文档的实例；支持指定 processId、targetDocument ；保留其他空实例。", liveSession = "通过 sw_documents 检查 activeSketch 与 selectionCount，用 sw_select(readOnly=true) 读取用户鼠标选中的面/边/特征/尺寸句柄；协同完成后保持用户窗口打开，不强行关文档或杀进程。", offlineDelivery = "离线打开/新建文件修改交付时，保存截图后调用 sw_document_close(releaseProcess=true) 关闭文档并尝试正常退出本会话启动的空闲实例。" }, automation = new { eventSounds = "建模/验证及原始 API call/set 期间临时关闭 SW 事件音效，操作结束恢复；显式声音偏好读写例外。", dialogs = "通过 sw_session_status 只读观测弹窗，不自动确认。" }, reference = "句柄仅在本 MCP 进程和对象存活期间有效；跨会话保存使用持久引用。" }, ct, outsideComQueue: true);
+    public Task<CallToolResult> Capabilities(CancellationToken ct) => Do(w => new { actionSupport = ActionSupport.Actions, experimental = ExperimentalFeatures.Catalog, availability = ToolAvailability(), api = catalog.Statistics(), compatibility = SwCompatibility.Describe(w.CurrentRevision), units = new { modelingTools = "mm/deg（工具参数明确标注）", rawApi = "SOLIDWORKS 原生 SI：m/rad/kg" }, workflow = "读取→规划→建模→尺寸及约束读回→重建→几何核验→装配干涉→保存→交付决策（离线文件关闭文档并释放进程；人机实时协同保持窗口打开）", collaboration = new { multiInstance = "仅使用当前交互式默认桌面上的可见、不透明实例。首次连接多个可用实例时须指定 processId 或 targetDocument。发现任务外文档时暂停，保留文档和窗口。", liveSession = "通过 sw_documents 检查 activeSketch 与 selectionCount，用 sw_select(readOnly=true) 读取用户鼠标选中的面/边/特征/尺寸句柄；协同完成后保持用户窗口打开，不强行关文档或杀进程。", offlineDelivery = "文件任务确认无人接手后，保存截图并调用 sw_document_close(releaseProcess=true) 关闭文档并尝试正常退出本会话启动的空闲实例。" }, automation = new { eventSounds = "建模/验证及原始 API call/set 期间临时关闭 SW 事件音效，操作结束恢复；显式声音偏好读写例外。", dialogs = "通过 sw_session_status 只读观测弹窗，不自动确认。" }, reference = "句柄仅在本 MCP 进程和对象存活期间有效；跨会话保存使用持久引用。" }, ct, outsideComQueue: true);
 
     [McpServerTool(Name = "sw_addins"), Description("列出本机注册插件以及连接实例的 Simulation 命令和 CAM 状态。action=list 只读。probe 逐项检查注册插件的回调。load 显式加载 plugin=inspection/visualize。action=bind 通过 plugin 指定已注册插件的 CLSID/ProgID，获取已加载对象句柄。action=cam 查询已加载的 CAM 版本。action=simulation 通过原生命令请求 license=standard/professional/premium/designer，可能占用网络许可，不提交求解。action=pause_cam/restore_cam 在 SOLIDWORKS 2026 空实例中临时停用或恢复 CAM。")]
     public Task<CallToolResult> AddIns(string action = "list", string? license = null, string? plugin = null, CancellationToken ct = default) => Do(w => w.AddIns(action, license, plugin), ct);
@@ -118,10 +123,10 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
     [McpServerTool(Name = "sw_api_describe", ReadOnly = true), Description("读取接口/枚举的真实签名，含参数名、类型、out/ref、可读写性和官方帮助链接。调用底层 API 前必须读取。")]
     public Task<CallToolResult> Describe(string type, string? member = null, CancellationToken ct = default) => Do(_ => catalog.Describe(type, member), ct, outsideComQueue: true);
 
-    [McpServerTool(Name = "sw_api_invoke", Destructive = true), Description("高级扩展入口。调用受限 COM 方法或读写属性。禁止模拟输入、控件操作、宏和会话控制，受限成员返回 API_MEMBER_BLOCKED。operation=call/get/set；arguments 是签名中的参数名到值的对象，out 参数可省略；COM 对象用 {$ref:'sw:<session>:1'}，句柄必须从本次会话读取，枚举用 {$enum:'swEndConditions_e.swEndCondBlind'}，SAFEARRAY 用 {$array:'Double',items:[...]}。原生单位 m/rad。call/set 必须提供 expectedDocument；无文档应用对象用 session。失败不自动回滚，必须检查状态。")]
+    [McpServerTool(Name = "sw_api_invoke", Destructive = true), Description("高级扩展入口。调用受限 COM 方法或读写属性。禁止模拟输入、控件操作、宏、窗口可见性写入和会话控制。打开、新建、激活文档使用专用工具。受限成员返回 API_MEMBER_BLOCKED。operation=call/get/set；arguments 是签名中的参数名到值的对象，out 参数可省略；COM 对象用 {$ref:'sw:<session>:1'}，句柄必须从本次会话读取，枚举用 {$enum:'swEndConditions_e.swEndCondBlind'}，SAFEARRAY 用 {$array:'Double',items:[...]}。原生单位 m/rad。call/set 必须提供 expectedDocument；无文档应用对象用 session。失败不自动回滚，必须检查状态。")]
     public Task<CallToolResult> Invoke(string handle, string interfaceName, string member, JsonElement arguments, string operation = "call", string? expectedDocument = null, CancellationToken ct = default)
     {
-        if (ActionSupport.ApiRejection(interfaceName, member) is { } rejected)
+        if (ActionSupport.ApiRejection(interfaceName, member, operation) is { } rejected)
             return Reject(rejected, nameof(Invoke));
         return Do(w => w.Invoke(handle, interfaceName, member, operation, arguments, expectedDocument), ct,
             quietEvents: operation != "get" && member is not ("GetUserPreferenceToggle" or "SetUserPreferenceToggle"));
@@ -130,28 +135,30 @@ public sealed partial class SwTools(SwWorker worker, ApiCatalog catalog)
     [McpServerTool(Name = "sw_array_read", ReadOnly = true), Description("分页读取超过 200 项的 API 返回数组，避免大量几何对象截断。")]
     public Task<CallToolResult> ArrayRead(string handle, int offset = 0, int limit = 100, CancellationToken ct = default) => Do(w => w.ArrayPage(handle, offset, limit), ct);
 
-    [McpServerTool(Name = "sw_connect"), Description("连接本机 SOLIDWORKS（支持多实例精确寻址）。默认自动识别 COM ROT 与前台 Z-order，跳过空白实例直连用户正在编辑的非空实例。可用 processId 绑定指定进程、用 targetDocument（路径/文件名/标题子串）定位含目标文档的实例，旧参数 closeEmptyInstances 仅返回保留提示，不退出其他实例。launch=true 仅在无可用实例时允许启动新进程。启动和连接期间不自动确认任何弹窗。返回 instances 列表及 collaborationMode。")]
-    public Task<CallToolResult> Connect(bool launch = false, bool visible = true, int? processId = null, string? targetDocument = null, bool closeEmptyInstances = false, CancellationToken ct = default) => Do(w => w.Connect(launch, visible, processId, targetDocument, closeEmptyInstances), ct);
+    [McpServerTool(Name = "sw_connect"), Description("仅连接当前交互式默认桌面上的可见、不透明 SOLIDWORKS 实例。禁止隐藏实例和独立桌面，visible=false 会被拒绝。首次连接多个可用实例时指定 processId 或 targetDocument（路径、文件名、标题子串）。launch=true 仅在没有运行进程时正常可见启动。任务外文档出现后保留现场，与用户确认后指定原 processId 和 targetDocument 恢复。closeEmptyInstances 不关闭其他实例。")]
+    public Task<CallToolResult> Connect(bool launch = false, bool visible = true, int? processId = null, string? targetDocument = null, bool closeEmptyInstances = false, CancellationToken ct = default) =>
+        ActionSupport.ConnectRejection(visible) is { } rejection ? Reject(rejection, nameof(Connect)) :
+        Do(w => w.Connect(launch, visible, processId, targetDocument, closeEmptyInstances), ct);
 
-    [McpServerTool(Name = "sw_documents", ReadOnly = true), Description("列出打开文档、活动状态、修改状态、只读状态、当前选中实体数量 selectionCount、正在编辑的活动草图 activeSketch 和会话句柄。")]
+    [McpServerTool(Name = "sw_documents", ReadOnly = true), Description("列出打开文档、可见性 visible、活动状态、修改状态、只读状态、当前选中实体数量 selectionCount、正在编辑的活动草图 activeSketch 和会话句柄。")]
     public Task<CallToolResult> Documents(CancellationToken ct = default) => Do(w => w.Documents(), ct);
 
-    [McpServerTool(Name = "sw_session_status", ReadOnly = true), Description("独立于 COM 队列读取已连接 SW 进程、本机所有运行中 SW 实例列表 allProcesses（含主窗口标题、前台标记及 Z-order）和可见对话框；COM 等待时仍可查询。只读，不点击、不关闭、不自动重试建模。")]
+    [McpServerTool(Name = "sw_session_status", ReadOnly = true), Description("独立于 COM 队列读取已连接 SW 进程、本机所有运行中 SW 实例列表 allProcesses、可见对话框及任务外文档暂停标记 automationPaused。COM 等待时仍可查询。只读，不点击、不关闭、不自动重试建模。")]
     public Task<CallToolResult> SessionStatus(CancellationToken ct = default) => Do(w => w.SessionStatus(), ct, true);
 
     [McpServerTool(Name = "sw_document_new"), Description("使用本机模板创建 part/assembly/drawing 文档。template 可为明确的模板绝对路径。SOLIDWORKS 2026 在空实例中默认临时停用 CAM，最后一个文档关闭后恢复。keepCam=true 保留当前插件状态，创建装配体时有原生退出风险。")]
     public Task<CallToolResult> NewDocument(string kind, string? template = null, bool keepCam = false, CancellationToken ct = default) => Do(w => w.NewDocument(kind, template, keepCam), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_document_open"), Description("打开原生零件、装配、工程图，默认只读。SOLIDWORKS 2026 在空实例临时暂停已加载的 CAM，最后一个文档关闭后恢复。新开或复用时实际只读状态必须与 readOnly 一致。跨实例复用要求当前实例为空，模式冲突会在切换前拒绝。")]
+    [McpServerTool(Name = "sw_document_open"), Description("打开可见的原生零件、装配、工程图，默认只读。SOLIDWORKS 2026 在空实例临时暂停已加载的 CAM，最后一个文档关闭后恢复。新开或复用时实际只读状态必须与 readOnly 一致。文件已在另一可见实例打开时拒绝自动切换。")]
     public Task<CallToolResult> Open(string path, bool readOnly = true, CancellationToken ct = default) => Do(w => w.OpenDocument(path, readOnly), ct, quietEvents: true);
 
     [McpServerTool(Name = "sw_document_activate"), Description("显式激活文档，避免重建询问弹窗；返回 needsRebuild，实际重建由后续 sw_validate 执行。建模工具拒绝修改未激活文档。")]
     public Task<CallToolResult> Activate(string document, CancellationToken ct = default) => Do(w => w.Activate(document), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_document_close", Destructive = true), Description("关闭指定文档并释放其文件锁。默认拒绝丢失未保存更改；明确丢弃才传 discardChanges=true。离线修改文件向用户交付前，必须传 releaseProcess=true（仅尝试正常退出本会话启动的空闲实例）；若正与用户实时协同同一打开窗口，则应保留用户的文档和窗口打开。")]
+    [McpServerTool(Name = "sw_document_close", Destructive = true), Description("关闭指定文档并释放其文件锁。默认拒绝丢失未保存更改；明确丢弃才传 discardChanges=true。确认无人接手后，releaseProcess=true 仅尝试正常退出本会话启动的空闲实例。发现任务外文档时暂停并保留进程。")]
     public Task<CallToolResult> Close(string document, bool discardChanges = false, bool releaseProcess = false, CancellationToken ct = default) => Do(w => w.Close(document, discardChanges, releaseProcess), ct, quietEvents: true);
 
-    [McpServerTool(Name = "sw_document_save", Destructive = true), Description("保存原生文件或导出 STEP/IGES/Parasolid/STL/PDF/DXF/DWG。原生文件传 path=\"\"（且已保存过）配合 overwrite=true 可通过 Save3 原地保存；导出格式必须传绝对 path。precise=true 默认对含复杂曲线边界的实体零件 STEP 使用临时副本细分，提高曲线拟合精度，保留源模型；仅承诺实体几何。precise=false 使用 SW 原始导出。离线改完文件向用户交付前，保存及截图后须调用 sw_document_close(releaseProcess=true) 释放进程与文件锁；人机实时协同模式则保持窗口打开。")]
+    [McpServerTool(Name = "sw_document_save", Destructive = true), Description("保存原生文件或导出 STEP/IGES/Parasolid/STL/PDF/DXF/DWG。原生文件传 path=\"\"（且已保存过）配合 overwrite=true 可通过 Save3 原地保存；导出格式必须传绝对 path。precise=true 默认对含复杂曲线边界的实体零件 STEP 使用临时副本细分，提高曲线拟合精度，保留源模型；仅承诺实体几何。precise=false 使用 SW 原始导出。文件任务保存及截图后，确认无人接手再调用 sw_document_close(releaseProcess=true)。协同模式保持用户窗口打开。")]
     public Task<CallToolResult> Save(string document, string path = "", bool overwrite = false, bool precise = true, CancellationToken ct = default) => Do(w => w.Save(document, path, overwrite, precise), ct, quietEvents: true);
 
     [McpServerTool(Name = "sw_features", ReadOnly = true), Description("读取包含子特征的特征树、错误码、草图约束状态、尺寸名称和原生 SI 数值。")]

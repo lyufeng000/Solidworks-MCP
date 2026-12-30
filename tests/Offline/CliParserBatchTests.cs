@@ -14,6 +14,7 @@ static class CliParserBatchTests
     // 供反射构建真实 ToolDescriptor 的测试桩方法
     sealed class FakeCliTools
     {
+        public static void ConnectStub(bool visible = true) { }
         public static void StudyStub(string document = "", string action = "read", bool confirm = false) { }
         public static void EventsStub(string action = "read", long after = 0, int limit = 100) { }
         public static void ConstraintsStub(string document, string[][]? constraints = null, double depthMm = 10.0) { }
@@ -43,7 +44,8 @@ static class CliParserBatchTests
         var nullableJsonTool = MakeTool("sim", "flow", "sw_flow", nameof(FakeCliTools.NullableJsonStub));
 
         var study = MakeTool("sim", "plastics-study", "sw_plastics_study", nameof(FakeCliTools.StudyStub));
-        ToolRegistry.RegisterOfflineTools([eventsTool, constraintsTool, nullableJsonTool, study]);
+        var connect = MakeTool("doc", "connect", "sw_connect", nameof(FakeCliTools.ConnectStub));
+        ToolRegistry.RegisterOfflineTools([eventsTool, constraintsTool, nullableJsonTool, study, connect]);
 
         // 1. ToolRegistry 类型格式化与示例支持 long 与 string[][]
         {
@@ -116,6 +118,38 @@ static class CliParserBatchTests
             var boundDouble = CliArgParser.BindToMethodArguments(constraintsTool, okDouble.Args, CancellationToken.None);
             Check(boundDouble[2] is double d && Math.Abs(d - 10.5) < 1e-12,
                 "CliArgParser still accepts standard decimal double 10.5");
+        }
+
+        {
+            var plan = JsonNode.Parse("""
+                {"stopOnError":false,"steps":[
+                  {"cmd":"doc events","args":{"action":"read"}},
+                  {"cmd":"doc connect","args":{"visible":false}}
+                ]}
+                """)!;
+            var hidden = BatchEngine.CheckBeforeSend(plan);
+            Check(hidden?.Payload["errorCode"]?.ToString() == "SW_INTERACTIVE_SESSION_REQUIRED"
+                && hidden?.Payload["completed"]?.GetValue<int>() == 0, "Hidden connections reject the entire batch");
+            foreach (var text in new[] { " FALSE ", "0", "No" })
+            {
+                plan["steps"]![1]!["args"]!["visible"] = text;
+                var variant = BatchEngine.CheckBeforeSend(plan);
+                Check(variant?.Payload["errorCode"]?.ToString() == "SW_INTERACTIVE_SESSION_REQUIRED"
+                    && variant?.Payload["completed"]?.GetValue<int>() == 0, "Hidden connection alias " + text);
+            }
+            plan["steps"]![1]!["args"]!["visible"] = true;
+            foreach (var code in new[] { "SW_SESSION_PAUSED", "SW_INTERACTIVE_SESSION_REQUIRED" })
+            {
+                int count = 0;
+                var (ok, result) = await BatchEngine.ExecuteAsync(plan, null, (_, _, _, _) =>
+                {
+                    count++;
+                    var env = new JsonObject { ["errorCode"] = code };
+                    return Task.FromResult<(bool, JsonNode?, string?, JsonObject?)>((false, null, "stopped", env));
+                }, CancellationToken.None);
+                Check(!ok && count == 1 && result["results"]?[0]?["errorCode"]?.ToString() == code,
+                    "Safety errors stop even a continue-on-error batch");
+            }
         }
 
         // Unavailable actions are rejected even with confirmation. Literal actions block the entire plan.

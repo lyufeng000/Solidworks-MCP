@@ -1,5 +1,11 @@
 # 变更记录
 
+## 2.2.5
+
+- SOLIDWORKS 只允许在当前用户交互式默认桌面上正常启动和连接。拒绝 `visible=false`、隐藏或透明主窗口、不可见工作文档以及独立桌面。保留正常最小化和干涉检查进度静默。
+- 首次连接有多个可用实例时要求指定进程或目标文档。打开文件不再跨实例自动切换。发现任务外文档后暂停后续操作，不再自动退出该进程。
+- CLI、批处理及 MCP 共用会话保护。限制通过 `sw_api_invoke` 写入窗口属性及直接新建、打开和激活文档。更新 [Skill](skills/solidworks/SKILL.md) 和[恢复说明](docs/session-monitoring.md)。
+
 ## 2.2.4
 
 - `sw_interference` 和 `sw asm interference` 默认临时关闭 SOLIDWORKS 干涉检查进度窗口，计算完成或抛出异常后恢复原设置。原本关闭时不写入。保留原厂干涉算法和多线程设置。

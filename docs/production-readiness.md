@@ -1,10 +1,10 @@
 # 正式使用准入
 
-版本 `2.2.4` 面向 **SOLIDWORKS 2026 / 91 项工具**。验收结论只适用于记录的构建和环境。请对照本版本的构建清单、实机汇总与发布审计记录。
+版本 `2.2.5` 面向 **SOLIDWORKS 2026 / 91 项工具**。验收结论只适用于记录的构建和环境。请对照本版本的构建清单、实机汇总与发布审计记录。
 
 当前分支可按[工程目标](engineering.md)检查局部尺寸、活动配置、孔边距、装配间隙和打印摆放。见[实机记录](verification.md)。通过固定夹具不等于完成整套制造验证。设备包络由用户给定，材料强度、工装、切片和实测配合另验。
 
-请按[发布说明](https://github.com/lyufeng000/Solidworks-MCP/releases/tag/v2.2.4)核对 2.2.4 的验收结果和未验证项。 当前[实验性清单](tools.md#实验性功能)仅用于提示范围。发布审计仍要求同一构建的完整证据，实验性标记不豁免任何检查。
+2.2.5 调整了启动、连接和会话保护。请单独核对该构建的检查记录，[2.2.4 验收记录](https://github.com/lyufeng000/Solidworks-MCP/releases/tag/v2.2.4)仅适用于旧版。当前[实验性清单](tools.md#实验性功能)仅用于提示范围。发布审计仍要求同一构建的完整证据，实验性标记不豁免任何检查。
 
 ## 历史归档 · 第一阶段
 
@@ -29,7 +29,7 @@
 
 接收分发目录后按 [Agent 部署说明](../AGENT_DEPLOYMENT.md) 执行自检、协议探测和配置生成；私有运行时目录不需要另装 .NET，也不需要 Python 或 SDK。源码开发仍可使用 `scripts/build.ps1` 和 `scripts/client-config.ps1`；构建会替换 `artifacts/server`，不用于保持第一阶段基线的分发流程。连接后先调用 `sw_capabilities`、`sw_connect`、`sw_documents`。Python 和 OCP 仅供验收。
 
-核对构建清单后指定尚不存在的绝对目录。`verify.ps1` 会依次执行静态审计、门禁反例、离线与协议测试。全部实机检查通过后会自动调用带结果的发布审计。完整验收要求独立的 SOLIDWORKS 实例、有效的横向 A3 工程图模板、具备 OCP 的 Python 环境和相关插件许可。
+核对构建清单后指定尚不存在的绝对目录。`verify.ps1` 会依次执行静态审计、门禁反例、离线与协议测试。全部实机检查通过后会自动调用带结果的发布审计。完整验收要求当前用户默认桌面上可见、不透明且测试独占的 SOLIDWORKS 实例、有效的横向 A3 工程图模板、具备 OCP 的 Python 环境和相关插件许可。
 
 ```powershell
 .\scripts\verify.ps1 -OutputDirectory $newDirectory -NativeDrawingTemplate $drawingTemplate -PrecisionPython $occtPython

@@ -7,6 +7,8 @@
 - 连接 SW 后，用 `sw doc addins --action bind --plugin <CLSID>` 绑定清单中的已加载插件。读取 `handle.ref`，核对接口和签名。此操作不会加载插件。`sw doc addins --action cam` 可读取已加载的 CAM 2026 版本。
 - 操作自定义属性时，从 `IModelDoc2.Extension` 获取 `IModelDocExtension.CustomPropertyManager`，文档级 `ConfigName` 传空串。用 `ICustomPropertyManager.Add3` 写入并用 `Get6` 的 `outParameters.ResolvedValOut` 读回。
 
+禁止通过底层 API 隐藏窗口、设置文档不可见、移动主窗口或直接打开、新建和激活文档。此类调用会返回 `API_MEMBER_BLOCKED`。使用 `sw doc open`、`sw doc new`、`sw doc activate`，不要调用外部脚本绕过保护。
+
 ## 1. 选择集与持久引用
 
 | 命令 | 典型用途 |

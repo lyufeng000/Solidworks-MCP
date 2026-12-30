@@ -736,7 +736,7 @@ public sealed partial class SwWorker
         {
             int loadErr = LoadOptionalAddIn(ResolveCostingClsid(), env.AddInDllPath);
             Need(loadErr is 0 or 2, $"加载 SOLIDWORKS Costing 插件失败（错误码 {loadErr}，路径：{env.AddInDllPath}）；请检查安装完整性与 Professional/Premium 许可状态。");
-            if (!App.Visible) App.Visible = true;
+            VerifyCurrentSession();
             if (!Same(doc, App.ActiveDoc)) Activate(documentId);
             costMgr = doc.Extension.GetCostingManager() as ICostManager;
         }

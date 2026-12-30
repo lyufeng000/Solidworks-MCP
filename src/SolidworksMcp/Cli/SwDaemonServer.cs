@@ -689,6 +689,7 @@ internal sealed partial class SwDaemonServer : IDisposable
                 ["type"] = ex.GetType().Name,
                 ["hresult"] = $"0x{ex.HResult:X8}"
             };
+            if (ex is SessionSafetyException safety) env["errorCode"] = safety.Code;
             return (false, null, ex.Message, env);
         }
         finally

@@ -558,7 +558,7 @@ public sealed partial class SwWorker
         var mgr = doc.Extension.GetMotionStudyManager() as IMotionStudyManager;
         if (mgr == null)
         {
-            if (!App.Visible) App.Visible = true;
+            VerifyCurrentSession();
             Activate(documentId);
             mgr = doc.Extension.GetMotionStudyManager() as IMotionStudyManager;
         }

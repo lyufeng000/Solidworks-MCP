@@ -4,7 +4,7 @@ description: 使用本机 `sw` CLI（极速薄客户端 + 热命名管道守护�
 metadata:
   compatibility: Windows x64, SOLIDWORKS 2026 and matching sw CLI. Use PowerShell 7 x64 for updates.
   author: lyufeng000
-  version: "2.2.4"
+  version: "2.2.5"
 ---
 
 # SOLIDWORKS 建模与工程分析（CLI 工作流）
@@ -100,17 +100,14 @@ sw batch --json '[{"id":"c","cmd":"doc capabilities"}]'
 - 截图请指定新 PNG 文件或目录。CLI 拒绝覆盖已有文件。选择失败后，用 `sw select --document <doc> --read-only true` 核对选择集。
 - 内置成本查询返回 `stale=true` 或 `hasAnalysis=false` 时，使用原工艺参数重新执行 `sw sim costing` 的 `analyze` 操作。
 
-## 3. 双模式协同与交付铁律
+## 3. 可见会话与文档归属
 
-每次任务开始先只读探测。启动和连接期间不自动确认任何弹窗。遇到阻塞时保留诊断信息并停止后续写入。
+**所有 Agent 和子代理禁止使用隐藏实例和独立桌面。** 本规则适用于 CLI、MCP、COM、宏、自编脚本、批处理、调试和验收，包括已在运行的旧版。只能在用户当前交互式默认桌面使用可见、不透明的 SOLIDWORKS 主窗口和工作文档。禁止隐藏启动、`Visible=false`、`DocumentVisible(false, …)`、`KeepInvisible`、透明化、移出屏幕或切换桌面。仅可正常最小化本任务的窗口。不得强制显示或改变用户窗口。正常的零部件透明度、后台 CLI 守护进程、无须启动 SW 的计算及干涉进度静默不受影响。
 
-```powershell
-sw doc connect --launch false
-sw doc list
-```
-
-- **人机实时协同模式（用户已开非空窗口 / 正在画图）**：直连用户活动实例，核对 `runningCommand`、`activeSketch`、`selectionCount`；用户指代「这个面/边」时用 `sw select --document <doc> --read-only true` 读回鼠标选中集，保留用户选择，先核实依赖选择的命令及恢复方式；仅在授权覆盖且已有路径时原地保存（`sw doc save --document <doc> --path "" --overwrite true`），**保持用户文档与 SW 窗口打开**。
-- **后台离线托管模式（用户未开软件或离线新建/改图）**：按需 `sw doc connect --launch true` 启动；完成建模、数值验收、保存与截图确认后，向用户交付前**必须**执行 `sw doc close --document <doc> --release-process true` 关闭目标文档并释放本会话启动的空闲 `SLDWORKS.exe` 进程（核对 `processReleased` / `releaseWarning`），消除文件独占锁（不关闭任务外未保存文档，也不强杀非本会话启动的实例）。
+1. 先执行 `sw doc status`。核对进程和用户指定的文件。多实例时指定 `sw doc connect --process-id <PID>` 或 `--target-document <绝对路径>`。只有确认没有运行进程后才能用 `sw doc connect --launch true` 正常启动。再执行 `sw doc list`，核对活动文档和修改状态。
+2. 遇到 `SW_INTERACTIVE_SESSION_REQUIRED`、`SW_SESSION_PAUSED`、窗口状态不明、用户打开图纸或接手时停止后续操作。不得换桌面或用原始 API 绕过。不得自动重试、代为保存、关闭文档或退出进程。先与用户确认，再执行 `sw doc connect --process-id <原PID> --target-document <已确认的文档>`，重新核对句柄。
+3. 协同时核对 `runningCommand`、`activeSketch` 和 `selectionCount`。用 `sw select --document <doc> --read-only true` 读取用户选择。仅在获授权后原地保存，保持用户的文档和窗口打开。
+4. 单独处理文件时，先核验模型并完成保存和截图。仅在确认没有用户接手后执行 `sw doc close --document <doc> --release-process true`，核对 `processReleased` 和 `releaseWarning`。只清理本任务文档和本会话启动的空闲进程。
 
 ## 4. 核心建模、单位与截图验收纪律
 

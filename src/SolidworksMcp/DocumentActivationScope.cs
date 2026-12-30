@@ -36,7 +36,7 @@ public sealed partial class SwWorker
             if (switched && !string.IsNullOrEmpty(prevActiveTitle))
             {
                 int actErr = 0;
-                try { worker.App.ActivateDoc3(prevActiveTitle, false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref actErr); }
+                try { worker.VerifyCurrentSession(); worker.App.ActivateDoc3(prevActiveTitle, false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref actErr); }
                 catch { }
             }
         }

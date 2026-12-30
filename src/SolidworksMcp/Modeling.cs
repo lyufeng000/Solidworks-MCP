@@ -23,12 +23,15 @@ public sealed partial class SwWorker
     public object NewDocument(string kind, string? template, bool keepCam)
     {
         int type = kind switch { "part" => 1, "assembly" => 2, "drawing" => 3, _ => throw new ArgumentException("kind=part/assembly/drawing") };
+        VerifyCurrentSession();
         template = string.IsNullOrEmpty(template) ? App.GetDocumentTemplate(type, "", 0, 0, 0) : Absolute(template);
         Need(!string.IsNullOrEmpty(template) && File.Exists(template), "未找到有效文档模板，请提供 template 绝对路径。");
         return WithCamGuard(() =>
         {
             var doc = Required<IModelDoc2>(App.NewDocument(template, 0, 0, 0), "新建文档");
+            RequireVisibleDocument(doc);
             ownedDocuments.Add(Ref(doc));
+            VerifyCurrentSession();
             return DocInfo(doc);
         }, keepCam, allowExisting: kind != "assembly");
     }
@@ -105,6 +108,7 @@ public sealed partial class SwWorker
         {
             using var proc = System.Diagnostics.Process.GetProcessById(prevPid);
             Need(swApp.GetProcessID() == prevPid && Items(swApp.GetDocuments()).Length == 0, "旧实例或文档列表已变化，取消退出。");
+            VerifyCurrentSession();
             swApp.ExitApp();
             try { Marshal.FinalReleaseComObject(swApp); } catch (InvalidComObjectException) { }
             exited = proc.WaitForExit(OwnedProcessExitTimeoutMs);
@@ -133,6 +137,8 @@ public sealed partial class SwWorker
         var old = App.GetOpenDocumentByName(path) as IModelDoc2;
         if (old != null)
         {
+            VerifyCurrentSession();
+            RequireVisibleDocument(old);
             RequireOpenMode(old, readOnly);
             return new { reused = true, document = DocInfo(old) };
         }
@@ -140,75 +146,24 @@ public sealed partial class SwWorker
         int currentPid = Volatile.Read(ref connectedProcessId);
         var winMap = InspectSwProcesses(currentPid);
         var instances = DiscoverRotInstances(winMap, null);
-        ISldWorks? keptSw = null;
-        IModelDoc2? keptDoc = null;
-        var tempDocs = new List<IModelDoc2>();
         try
         {
             foreach (var inst in instances.Where(i => i.Sw != null && i.ProcessId != currentPid))
             {
-                IModelDoc2? otherDoc = null;
-                try { otherDoc = inst.Sw!.GetOpenDocumentByName(path) as IModelDoc2; }
-                catch (System.Runtime.InteropServices.COMException) { }
-                if (otherDoc != null) tempDocs.Add(otherDoc);
-                if (otherDoc == null && inst.DocumentPaths.Any(p =>
-                    {
-                        try { return !string.IsNullOrEmpty(p) && string.Equals(Path.GetFullPath(p), path, StringComparison.OrdinalIgnoreCase); }
-                        catch { return false; }
-                    }))
-                {
-                    try
-                    {
-                        var docs = Items(inst.Sw!.GetDocuments()).OfType<IModelDoc2>().ToArray();
-                        foreach (var doc in docs) tempDocs.Add(doc);
-                        otherDoc = docs.FirstOrDefault(doc =>
-                        {
-                            var dp = doc.GetPathName();
-                            return !string.IsNullOrEmpty(dp) && string.Equals(Path.GetFullPath(dp), path, StringComparison.OrdinalIgnoreCase);
-                        });
-                    }
-                    catch (System.Runtime.InteropServices.COMException) { }
-                }
-                if (otherDoc != null)
-                {
-                    bool canAutoSwitch = Items(App.GetDocuments()).Length == 0 && ownedDocuments.Count == 0 && sessionOpenedDocuments.Count == 0;
-                    if (canAutoSwitch)
-                    {
-                        RequireOpenMode(otherDoc, readOnly);
-                        string revision = inst.Sw!.RevisionNumber();
-                        SwCompatibility.Verify(revision);
-                        string? warning = RestoreCamIfEmpty();
-                        Need(!camPausedForOpen, warning ?? "当前实例需要先恢复 CAM。");
-                        var cleanup = new List<string>();
-                        if (launchedBySession) ExitEmptySessionLaunchedInstanceBeforeSwitch(currentPid, cleanup);
-                        else PrepareSessionSwitch(cleanup);
-                        ResetSessionState();
-                        app = inst.Sw;
-                        keptSw = inst.Sw;
-                        keptDoc = otherDoc;
-                        Volatile.Write(ref connectedRevision, revision);
-                        launchedBySession = false;
-                        Volatile.Write(ref connectedProcessId, inst.ProcessId);
-                        return new { reused = true, switchedInstance = true, addInWarnings = cleanup, processId = inst.ProcessId, document = DocInfo(otherDoc) };
-                    }
-                    throw new InvalidOperationException($"文件已在另一个 SOLIDWORKS 实例（PID={inst.ProcessId}）中打开；直接重开会导致只读锁定。请调用 sw_connect(processId={inst.ProcessId}) 切换到该实例协同操作。");
-                }
+                if (inst.DocumentPaths.Any(p => !string.IsNullOrEmpty(p) &&
+                    string.Equals(Path.GetFullPath(p), path, StringComparison.OrdinalIgnoreCase)) ||
+                    inst.Sw!.GetOpenDocumentByName(path) is IModelDoc2)
+                    throw new SessionSafetyException($"文件已在另一实例 PID={inst.ProcessId} 打开，拒绝自动切换。请与用户确认后指定 processId 和 targetDocument。");
             }
         }
         finally
         {
-            foreach (var doc in tempDocs.Distinct(ReferenceEqualityComparer.Instance))
-            {
-                if (!Same(doc, keptDoc)) SafeReleaseCom(doc);
-            }
             foreach (var inst in instances)
-            {
-                if (inst.Sw != null && !Same(inst.Sw, keptSw) && !Same(inst.Sw, app))
-                    SafeReleaseCom(inst.Sw);
-            }
+                if (inst.Sw != null && !Same(inst.Sw, app)) SafeReleaseCom(inst.Sw);
         }
 
-        int kind = Path.GetExtension(path).ToLowerInvariant() switch { ".sldprt" => 1, ".sldasm" => 2, ".slddrw" => 3, _ => throw new ArgumentException("直接打开支持 SLDPRT/SLDASM/SLDDRW；中性格式请检索 LoadFile4 导入 API。") };
+        int kind = Path.GetExtension(path).ToLowerInvariant() switch { ".sldprt" => 1, ".sldasm" => 2, ".slddrw" => 3, _ => throw new ArgumentException("直接打开支持 SLDPRT/SLDASM/SLDDRW；中性格式请使用受支持的专用导入工具。") };
+        VerifyCurrentSession();
         int errors = 0, warnings = 0;
         return WithCamGuard(() =>
         {
@@ -216,6 +171,8 @@ public sealed partial class SwWorker
             var opened = App.OpenDoc6(path, kind, 1 | (readOnly ? 2 : 0), "", ref errors, ref warnings);
             var doc = opened as IModelDoc2 ?? throw new InvalidOperationException(
                 $"打开文档 \"{path}\" 失败（errors={errors} [{FormatBitFlags<swFileLoadError_e>(errors)}], warnings={warnings} [{FormatBitFlags<swFileLoadWarning_e>(warnings)}]）。");
+            RequireVisibleDocument(doc);
+            VerifyCurrentSession(doc);
             if (doc.IsOpenedReadOnly() != readOnly)
             {
                 bool fresh = !before.Any(o => Same(o, doc)) &&
@@ -249,11 +206,13 @@ public sealed partial class SwWorker
         ForgetSimulationDocument(document);
         ownedDocuments.Remove(document);
         sessionOpenedDocuments.Remove(document);
+        baselineDocuments.Remove(document);
     }
 
     public object Activate(string document)
     {
         var d = Document(document, false); int err = 0;
+        VerifyCurrentSession();
         App.ActivateDoc3(d.GetTitle(), false, (int)swRebuildOnActivation_e.swDontRebuildActiveDoc, ref err);
         Document(document); return new { document = DocInfo(d), error = err,
             needsRebuild = err == (int)swActivateDocError_e.swDocNeedsRebuildWarning,
@@ -276,6 +235,7 @@ public sealed partial class SwWorker
         Need(discardChanges || !d.GetSaveFlag(), "文档有未保存更改。先保存；若确实要丢弃，请显式指定 discardChanges=true。");
         string title = d.GetTitle();
         string targetPath = d.GetPathName() ?? "";
+        VerifyCurrentSession();
         App.CloseDoc(title);
         var openDocs = Items(App.GetDocuments()).OfType<IModelDoc2>().ToArray();
         if (openDocs.Any(o => Same(o, d)))
@@ -297,6 +257,7 @@ public sealed partial class SwWorker
         string? releaseWarning = releaseProcess && !launchedBySession ? "保留非本会话启动的 SOLIDWORKS 实例。" : null;
         if (releaseProcess && launchedBySession && remainingDocuments == 0 && app != null)
         {
+            VerifyCurrentSession();
             var swApp = app;
             RestoreEventSounds(swApp);
             releasedPid = Volatile.Read(ref connectedProcessId);
@@ -311,6 +272,7 @@ public sealed partial class SwWorker
                 UnloadResidentBridgeOnExit(addInWarnings);
                 if (swApp.GetProcessID() != releasedPid || Items(swApp.GetDocuments()).Length != 0)
                     throw new InvalidOperationException("卸载后进程或文档列表已变化，取消退出。");
+                VerifyCurrentSession();
                 swApp.ExitApp();
                 app = null;
                 launchedBySession = false;

@@ -84,5 +84,5 @@ sw asm interference --document <asmHandle> --coincidence false
 2. **保存重开复核**：复杂装配建议保存后以独立句柄重新打开，复核组件路径、数量、解析状态、配合、位姿变换与干涉结果。
 3. **视觉核验**：调用 `sw view capture` 截取等轴测与关键配合角度 PNG，打开图片检查各部件拼接、方向与相对位置。
 4. **交付收尾**：
-   - 后台离线托管模式：交付前务必按顺序保存并调用 `sw doc close --document <doc> --release-process true` 关闭本任务文档并释放空闲 `SLDWORKS.exe` 进程；
+   - 使用可见实例且确认无人接手时，交付前务必按顺序保存并调用 `sw doc close --document <doc> --release-process true` 关闭本任务文档并释放空闲 `SLDWORKS.exe` 进程；
    - 人机实时协同模式：在授权范围内保存，保持用户的窗口与文档打开。

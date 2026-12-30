@@ -6,7 +6,7 @@
 
 ## 开始之前
 
-先调用 `sw_connect` 连接实例：若同时存在空白 SW 实例和用户正在画图的实例，`sw_connect` 会自动通过 COM ROT 与前台 Z-order 跳过空白实例直连含打开文档的实例；保留其他空窗口，通过 `processId` / `targetDocument` 精确定位。随后读 `sw_documents`，确认目标文档、修改状态、`activeSketch` 和 `selectionCount`。只有任务授权编辑的文档才能修改；测试在新文档中进行。使用 `sw_document_activate` 显式激活，随后始终传同一 `document` 句柄。
+先调用 `sw_session_status` 只读检查进程。所有 Agent 和子代理禁止使用隐藏实例和独立桌面，包括测试和自编脚本。只连接当前交互式默认桌面上可见、不透明的实例。多实例时用 `sw_connect` 的 `processId` 或 `targetDocument` 定位。发现任务外文档就停止操作，按[会话保护和恢复](session-monitoring.md)处理。随后读 `sw_documents`，确认目标文档、修改状态、`activeSketch` 和 `selectionCount`。只有任务授权编辑的文档才能修改；测试在新文档中进行。使用 `sw_document_activate` 显式激活，随后始终传同一 `document` 句柄。
 
 ## 人机实时协同
 
@@ -119,7 +119,7 @@ sw_validate(document)
 最终说明应包含实际建成的特征、关键尺寸、约束/干涉状态、文件路径和未解决问题。不要把可搜索到的 API 当成已完成建模成果。
 
 修改或新建文件向用户交付前，区分工作模式：
-- **离线文件交付模式**（MCP 自行启动 SW 或从磁盘打开文件改完交付）：完成 `sw_document_save`（及必要的视图截图）后必须调用 `sw_document_close(document, releaseProcess=true)` 关闭目标文档并释放空闲 `SLDWORKS.exe` 进程，解除文件独占锁，避免用户无法打开或触发多实例冲突。
+- **离线文件交付模式**（MCP 自行启动 SW 或从磁盘打开文件改完交付）：确认没有用户接手且完成 `sw_document_save`（及必要的视图截图）后调用 `sw_document_close(document, releaseProcess=true)` 关闭目标文档并释放空闲 `SLDWORKS.exe` 进程，解除文件独占锁，避免用户无法打开或触发多实例冲突。
 - **人机实时协同模式**（附着在用户自己已打开画图的 SW 窗口上协同操作）：保留用户的文档与 SW 窗口打开（按需用 `sw_document_save(document, overwrite=true)` 原地保存），不擅自关闭用户窗口。
 
 

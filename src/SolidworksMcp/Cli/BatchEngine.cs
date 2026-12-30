@@ -344,6 +344,7 @@ internal static partial class BatchEngine
                     {
                         stepRes["error"] = err ?? "命令执行失败。";
                         if (env != null && env["type"] != null) stepRes["type"] = env["type"]?.DeepClone();
+                        if (env?["errorCode"] != null) stepRes["errorCode"] = env["errorCode"]?.DeepClone();
                         allOk = false;
                         failedStep ??= stepId;
                     }
@@ -356,7 +357,8 @@ internal static partial class BatchEngine
                     prevData = data;
                     prevEnv = env;
 
-                    if (!stepOk && (stopOnError || require != null)) break;
+                    if (!stepOk && (stopOnError || require != null ||
+                        env?["errorCode"]?.ToString() is InteractiveSessionPolicy.Paused or "SW_INTERACTIVE_SESSION_REQUIRED")) break;
                 }
                 catch (OperationCanceledException)
                 {

@@ -221,7 +221,7 @@
     },
     {
       "name": "sw_api_invoke",
-      "description": "高级扩展入口。调用受限 COM 方法或读写属性。禁止模拟输入、控件操作、宏和会话控制，受限成员返回 API_MEMBER_BLOCKED。operation=call/get/set；arguments 是签名中的参数名到值的对象，out 参数可省略；COM 对象用 {$ref:'sw:<session>:1'}，句柄必须从本次会话读取，枚举用 {$enum:'swEndConditions_e.swEndCondBlind'}，SAFEARRAY 用 {$array:'Double',items:[...]}。原生单位 m/rad。call/set 必须提供 expectedDocument；无文档应用对象用 session。失败不自动回滚，必须检查状态。",
+      "description": "高级扩展入口。调用受限 COM 方法或读写属性。禁止模拟输入、控件操作、宏、窗口可见性写入和会话控制。打开、新建、激活文档使用专用工具。受限成员返回 API_MEMBER_BLOCKED。operation=call/get/set；arguments 是签名中的参数名到值的对象，out 参数可省略；COM 对象用 {$ref:'sw:<session>:1'}，句柄必须从本次会话读取，枚举用 {$enum:'swEndConditions_e.swEndCondBlind'}，SAFEARRAY 用 {$array:'Double',items:[...]}。原生单位 m/rad。call/set 必须提供 expectedDocument；无文档应用对象用 session。失败不自动回滚，必须检查状态。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -286,7 +286,7 @@
     },
     {
       "name": "sw_connect",
-      "description": "连接本机 SOLIDWORKS（支持多实例精确寻址）。默认自动识别 COM ROT 与前台 Z-order，跳过空白实例直连用户正在编辑的非空实例。可用 processId 绑定指定进程、用 targetDocument（路径/文件名/标题子串）定位含目标文档的实例，旧参数 closeEmptyInstances 仅返回保留提示，不退出其他实例。launch=true 仅在无可用实例时允许启动新进程。启动和连接期间不自动确认任何弹窗。返回 instances 列表及 collaborationMode。",
+      "description": "仅连接当前交互式默认桌面上的可见、不透明 SOLIDWORKS 实例。禁止隐藏实例和独立桌面，visible=false 会被拒绝。首次连接多个可用实例时指定 processId 或 targetDocument（路径、文件名、标题子串）。launch=true 仅在没有运行进程时正常可见启动。任务外文档出现后保留现场，与用户确认后指定原 processId 和 targetDocument 恢复。closeEmptyInstances 不关闭其他实例。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -321,7 +321,7 @@
     },
     {
       "name": "sw_documents",
-      "description": "列出打开文档、活动状态、修改状态、只读状态、当前选中实体数量 selectionCount、正在编辑的活动草图 activeSketch 和会话句柄。",
+      "description": "列出打开文档、可见性 visible、活动状态、修改状态、只读状态、当前选中实体数量 selectionCount、正在编辑的活动草图 activeSketch 和会话句柄。",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -332,7 +332,7 @@
     },
     {
       "name": "sw_session_status",
-      "description": "独立于 COM 队列读取已连接 SW 进程、本机所有运行中 SW 实例列表 allProcesses（含主窗口标题、前台标记及 Z-order）和可见对话框；COM 等待时仍可查询。只读，不点击、不关闭、不自动重试建模。",
+      "description": "独立于 COM 队列读取已连接 SW 进程、本机所有运行中 SW 实例列表 allProcesses、可见对话框及任务外文档暂停标记 automationPaused。COM 等待时仍可查询。只读，不点击、不关闭、不自动重试建模。",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -369,7 +369,7 @@
     },
     {
       "name": "sw_document_open",
-      "description": "打开原生零件、装配、工程图，默认只读。SOLIDWORKS 2026 在空实例临时暂停已加载的 CAM，最后一个文档关闭后恢复。新开或复用时实际只读状态必须与 readOnly 一致。跨实例复用要求当前实例为空，模式冲突会在切换前拒绝。",
+      "description": "打开可见的原生零件、装配、工程图，默认只读。SOLIDWORKS 2026 在空实例临时暂停已加载的 CAM，最后一个文档关闭后恢复。新开或复用时实际只读状态必须与 readOnly 一致。文件已在另一可见实例打开时拒绝自动切换。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -403,7 +403,7 @@
     },
     {
       "name": "sw_document_close",
-      "description": "关闭指定文档并释放其文件锁。默认拒绝丢失未保存更改；明确丢弃才传 discardChanges=true。离线修改文件向用户交付前，必须传 releaseProcess=true（仅尝试正常退出本会话启动的空闲实例）；若正与用户实时协同同一打开窗口，则应保留用户的文档和窗口打开。",
+      "description": "关闭指定文档并释放其文件锁。默认拒绝丢失未保存更改；明确丢弃才传 discardChanges=true。确认无人接手后，releaseProcess=true 仅尝试正常退出本会话启动的空闲实例。发现任务外文档时暂停并保留进程。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -429,7 +429,7 @@
     },
     {
       "name": "sw_document_save",
-      "description": "保存原生文件或导出 STEP/IGES/Parasolid/STL/PDF/DXF/DWG。原生文件传 path=\"\"（且已保存过）配合 overwrite=true 可通过 Save3 原地保存；导出格式必须传绝对 path。precise=true 默认对含复杂曲线边界的实体零件 STEP 使用临时副本细分，提高曲线拟合精度，保留源模型；仅承诺实体几何。precise=false 使用 SW 原始导出。离线改完文件向用户交付前，保存及截图后须调用 sw_document_close(releaseProcess=true) 释放进程与文件锁；人机实时协同模式则保持窗口打开。",
+      "description": "保存原生文件或导出 STEP/IGES/Parasolid/STL/PDF/DXF/DWG。原生文件传 path=\"\"（且已保存过）配合 overwrite=true 可通过 Save3 原地保存；导出格式必须传绝对 path。precise=true 默认对含复杂曲线边界的实体零件 STEP 使用临时副本细分，提高曲线拟合精度，保留源模型；仅承诺实体几何。precise=false 使用 SW 原始导出。文件任务保存及截图后，确认无人接手再调用 sw_document_close(releaseProcess=true)。协同模式保持用户窗口打开。",
       "inputSchema": {
         "type": "object",
         "properties": {

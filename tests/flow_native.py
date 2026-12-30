@@ -1,9 +1,8 @@
-"""SOLIDWORKS Flow Simulation 原生路径专项实机回归（COM -Embedding 防崩溃守卫 + 三项冷启动）。
+"""SOLIDWORKS Flow Simulation 原生路径专项实机回归（可见启动和三项冷启动）。
 
-覆盖场景（始终在隔离临时副本上执行，绝不修改官方示例目录）：
-1. COM `-Embedding` 模式防崩溃守卫：验证 `sw_connect(launch=true)` 拉起的嵌入式实例在打开文档后
-   调用 `sw_flow(status/native_read, requireAddIn=true)` 与 `sw_flow_run(nativeExistingProject=true)`
-   均在 `LoadAddIn(FW03.dll)` 前安全拦截且进程保持存活，同时 `requireAddIn=false` 本地路径不受影响。
+覆盖场景（始终在隔离临时副本上执行，绝不修改官方示例目录）。
+1. sw_connect(launch=true) 常规可见启动，按 PID 核对窗口、文档和内置状态。
+   旧式 COM 嵌入模式的防崩溃逻辑由 tests/Offline 使用命令行样本验证，禁止隐身启动实机。
 2. 常规启动 `SLDWORKS.exe` 三项独立冷启动（每轮启动前临时置 `AddInsStartup=0` 确保插件未预加载，
    `try/finally` 保证注册表必恢复且仅退出本脚本拉起的测试 SW 进程）：
    - ColdA：冷启动直调 `sw_flow(action="native_read", requireAddIn=true)` 测 `valve.sldprt`（`HT=false`）
@@ -182,72 +181,40 @@ def probe_flow_addin_loaded(client: Client, app_ref: str, clsid: str) -> bool:
     return res.get("value") is not None
 
 
-def launch_normal_sw(pwsh: str, sw_exe: Path, client: Client) -> tuple[dict, subprocess.Popen]:
+def launch_normal_sw(pwsh: str, sw_exe: Path, client: Client) -> dict:
     existing = list_sw_pids(pwsh)
     if existing:
         raise RuntimeError(f"检测到已有 SLDWORKS.exe 进程 {existing}，为避免干扰用户会话已中止冷启动测试。")
-    proc = subprocess.Popen([str(sw_exe)])
-    pid = proc.pid
-    try:
-        conn = None
-        for _ in range(45):
-            if proc.poll() is not None:
-                raise RuntimeError(f"测试进程已退出：{pid}")
-            try:
-                conn = client.tool("sw_connect", launch=False, processId=pid)
-                break
-            except Exception:
-                time.sleep(1.0)
-        if conn is None or conn["processId"] != pid:
-            raise RuntimeError(f"无法验证新启动的 SW 会话 PID={pid}。")
-        time.sleep(2.5)
-        return conn, proc
-    except BaseException as original:
-        try:
-            if proc.poll() is None:
-                state = client.tool("sw_session_status")
-                if state.get("processId") != pid:
-                    client.tool("sw_connect", launch=False, processId=pid)
-                    state = client.tool("sw_session_status")
-                if state.get("processId") != pid or state.get("potentiallyBlocked") or client.tool("sw_documents"):
-                    raise RuntimeError("实例身份、空文档或窗口条件不满足")
-                if proc.poll() is None:
-                    subprocess.run([pwsh, "-NoProfile", "-Command",
-                                    f"$p=Get-Process -Id {pid} -ErrorAction Stop; "
-                                    "if ($p.ProcessName -ne 'SLDWORKS' -or !$p.CloseMainWindow()) { exit 1 }"],
-                                   check=True, timeout=10)
-                    proc.wait(timeout=30)
-        except Exception as cleanup:
-            raise RuntimeError(f"启动失败 {original!r}，未确认已清理 PID={pid}，{cleanup!r}") from original
-        raise
+    # All cold starts use the same interactive desktop and visibility checks as production.
+    conn = client.tool("sw_connect", launch=True)
+    if not conn["launchedBySession"] or not conn["visible"] or conn["documents"]:
+        raise RuntimeError("无法确认新启动的可见空实例，保留现场。")
+    cmdline = get_process_cmdline(pwsh, conn["processId"])
+    if str(sw_exe).casefold() not in cmdline.casefold():
+        raise RuntimeError("本次启动的 SOLIDWORKS 路径与目标不同，保留现场。")
+    time.sleep(2.5)
+    return conn
 
 
-def close_test_sw(pwsh: str, client: Client, primary_docs: list[str],
-                  proc: subprocess.Popen | None, samples: Path) -> None:
-    """只关闭样本目录内的文档。断开 MCP 后请求本次启动的空窗口正常退出。"""
+def close_test_sw(pwsh: str, client: Client, primary_docs: list[str], pid: int, samples: Path) -> None:
+    """Only release an owned process via guarded document close. No window messages."""
     try:
-        if proc is None or proc.poll() is not None:
+        if not pid or pid not in list_sw_pids(pwsh):
             return
         state = client.tool("sw_session_status")
-        if state["processId"] != proc.pid or state["potentiallyBlocked"]:
-            raise RuntimeError("实例已变化或被弹窗阻塞，保留窗口。")
+        if state["processId"] != pid or state["potentiallyBlocked"] or state["automationPaused"]:
+            raise RuntimeError("会话已变化或被阻塞，保留窗口。")
         docs = client.tool("sw_documents")
         if any(not d["path"] or not Path(d["path"]).resolve().is_relative_to(samples.resolve()) for d in docs):
             raise RuntimeError("检测到非测试文档，保留窗口和文档。")
-        ordered = dict.fromkeys([*reversed(primary_docs), *(d["document"] for d in docs)])
-        for doc_id in ordered:
-            if any(d["document"] == doc_id for d in client.tool("sw_documents")):
-                client.tool("sw_document_close", document=doc_id, discardChanges=True)
-        if client.tool("sw_documents"):
-            raise RuntimeError("文档未清空，取消退出。")
+        for doc_id in dict.fromkeys(reversed(primary_docs)):
+            if any(d["document"] == doc_id and d["openedBySession"] for d in client.tool("sw_documents")):
+                closed = client.tool("sw_document_close", document=doc_id, discardChanges=True, releaseProcess=True)
+                if closed["processReleased"]:
+                    return
+        raise RuntimeError(f"未确认已释放测试实例 PID={pid}，不强制关闭。")
     finally:
         client.stop()
-    if proc.poll() is not None:
-        return
-    command = (f"$p=Get-Process -Id {proc.pid} -ErrorAction Stop; "
-               "if ($p.ProcessName -ne 'SLDWORKS' -or !$p.CloseMainWindow()) { exit 1 }")
-    subprocess.run([pwsh, "-NoProfile", "-Command", command], check=True, timeout=10)
-    proc.wait(timeout=30)
 
 
 def copy_samples(examples_dir: Path, samples_root: Path) -> tuple[Path, Path]:
@@ -303,72 +270,61 @@ def run_suite(dll: Path, sw_exe: Path, examples_dir: Path, out_dir: Path) -> dic
             raise AssertionError(f"检查失败：{name} | {details}")
 
     # =========================================================================
-    # 1. COM -Embedding 防崩溃守卫（含打开文档后 PEB 原地改写为 `  Embedding` 场景）
+    # 1. Visible startup. Do not launch a hidden automation server to exercise a legacy guard.
     # =========================================================================
-    client = Client(dll, out_dir / "embedding-guard.log")
+    client = Client(dll, out_dir / "visible-startup.log")
     v_doc = None
-    emb_pid = 0
+    started_pid = 0
     try:
         conn = client.tool("sw_connect", launch=True)
         if not conn["launchedBySession"] or conn["documents"]:
             raise RuntimeError("非本测试启动的空实例，停止操作。")
-        emb_pid = conn["processId"]
+        started_pid = conn["processId"]
         status = client.tool("sw_session_status")
-        check("COM 冷启动无需手工处理 UTF-8 提示", not status["potentiallyBlocked"], status)
-
-        cmdline = get_process_cmdline(pwsh, emb_pid)
-        check("Emb.1 sw_connect(launch=true) 启动真实 -Embedding 进程", "-Embedding" in cmdline, {"pid": emb_pid, "cmdline": cmdline})
-
-        v_doc = client.tool("sw_document_open", path=str(valve_path), readOnly=False)["document"]["document"]
-
+        check("启动后主窗口没有阻塞", not status["potentiallyBlocked"], status)
+        cmdline = get_process_cmdline(pwsh, started_pid)
+        check("Visible.1 常规启动", bool(cmdline) and not re.search(
+            r"(?:^|\s)[-/](?:b|embedding|automation)\b", cmdline, re.I), cmdline)
+        check("Visible.2 默认交互桌面上存在可见窗口", conn["visible"] and conn["desktop"] == r"WinSta0\Default"
+              and any(p["processId"] == started_pid and p["visibleWindowCount"] > 0 for p in status["allProcesses"]))
+        hidden = client.tool("sw_connect", visible=False, processId=started_pid, expect_error=True)
+        check("Visible.3 禁止隐藏连接", hidden.get("errorCode") == "SW_INTERACTIVE_SESSION_REQUIRED"
+              and hidden.get("sideEffects") is False, hidden)
+        # A second, read-only client sees the owner's open as an external document.
+        # Calls are serial and use the same visible, test-owned process.
+        observer = Client(dll, out_dir / "visible-observer.log")
+        try:
+            before = observer.tool("sw_connect", processId=started_pid)
+            check("Visible.3a 观察会话连接同一空进程", not before["documents"] and not before["launchedBySession"])
+            v_doc = client.tool("sw_document_open", path=str(valve_path), readOnly=False)["document"]["document"]
+            paused = observer.tool("sw_documents", expect_error=True)
+            check("Visible.3b 外部文档触发暂停", paused.get("errorCode") == "SW_SESSION_PAUSED"
+                  and observer.tool("sw_session_status")["automationPaused"], paused)
+            retry = observer.tool("sw_connect", processId=started_pid, expect_error=True)
+            check("Visible.3c 仅指定 PID 不得清除暂停", retry.get("errorCode") == "SW_SESSION_PAUSED", retry)
+            confirmed = observer.tool("sw_connect", processId=started_pid, targetDocument=str(valve_path))
+            check("Visible.3d 明确指定样本后可恢复且不取得进程归属",
+                  not confirmed["launchedBySession"] and not observer.tool("sw_session_status")["automationPaused"]
+                  and any(Path(d["path"]).resolve() == valve_path.resolve() for d in confirmed["documents"]))
+        finally:
+            observer.stop()
         st_local = client.tool("sw_flow", document=v_doc, action="status", requireAddIn=False)
-        check("Emb.2 requireAddIn=false 本地状态查询不受影响", not st_local["nativeFlow"]["attempted"], st_local["nativeFlow"])
-
-        err_st = client.tool("sw_flow", document=v_doc, action="status", requireAddIn=True, expect_error=True)
-        check(
-            "Emb.3 -Embedding 下 status(requireAddIn=true) 安全拦截并给出诊断",
-            "-Embedding" in err_st.get("error", "") and "FW03.dll" in err_st.get("error", ""),
-            err_st,
-        )
-
-        err_nr = client.tool("sw_flow", document=v_doc, action="native_read", requireAddIn=True, expect_error=True)
-        check(
-            "Emb.4 -Embedding 下 native_read 安全拦截并给出诊断",
-            "-Embedding" in err_nr.get("error", "") and "FW03.dll" in err_nr.get("error", ""),
-            err_nr,
-        )
-
-        err_run = client.tool(
-            "sw_flow_run",
-            document=v_doc,
-            projectName="Project 1",
-            requireAddIn=True,
-            nativeExistingProject=True,
-            expect_error=True,
-        )
-        check(
-            "Emb.5 -Embedding 下 sw_flow_run(nativeExistingProject=true) 安全拦截",
-            "-Embedding" in err_run.get("error", "") and "FW03.dll" in err_run.get("error", ""),
-            err_run,
-        )
-
+        check("Visible.4 内置状态查询", not st_local["nativeFlow"]["attempted"], st_local["nativeFlow"])
+        check("Visible.5 只读验证文档可见", client.tool("sw_api_invoke", handle=v_doc, interfaceName="IModelDoc2",
+              member="Visible", operation="get", arguments={})["value"] is True)
         sess = client.tool("sw_session_status")
-        docs = client.tool("sw_documents")
-        check(
-            "Emb.6 拦截后 SOLIDWORKS 进程保持存活无崩溃",
-            sess["processAlive"] is True and sess["blockingDialogCount"] == 0 and len(docs) == 1,
-            {"processAlive": sess["processAlive"], "blockingDialogCount": sess["blockingDialogCount"], "docCount": len(docs)},
-        )
+        check("Visible.6 进程存活且没有自动化暂停", sess["processAlive"] and not sess["automationPaused"]
+              and sess["processId"] == started_pid and len(client.tool("sw_documents")) == 1)
     finally:
         try:
             if v_doc:
                 client.tool("sw_document_close", document=v_doc, discardChanges=True, releaseProcess=True)
         finally:
             client.stop()
-        if emb_pid > 0 and not wait_pid_exit(pwsh, emb_pid, 30.0):
-            raise RuntimeError(f"测试进程 PID={emb_pid} 未正常退出，未强制终止。")
+        if started_pid > 0 and not wait_pid_exit(pwsh, started_pid, 30.0):
+            raise RuntimeError(f"测试进程 PID={started_pid} 未正常退出，未强制终止。")
 
-    check("Emb.7 测试 SW 进程已干净退出", emb_pid == 0 or emb_pid not in list_sw_pids(pwsh))
+    check("Visible.7 测试 SW 进程已干净退出", started_pid > 0 and started_pid not in list_sw_pids(pwsh))
 
     # =========================================================================
     # 2. 常规启动 SW 三项冷启动 Flow 原生验证
@@ -383,10 +339,9 @@ def run_suite(dll: Path, sw_exe: Path, examples_dir: Path, out_dir: Path) -> dic
         client = Client(dll, out_dir / "cold-a-native-read.log")
         opened: list[str] = []
         pid = 0
-        proc = None
         try:
-            conn, proc = launch_normal_sw(pwsh, sw_exe, client)
-            pid = proc.pid
+            conn = launch_normal_sw(pwsh, sw_exe, client)
+            pid = conn["processId"]
             app_ref = conn["application"]["ref"]
             loaded_before = probe_flow_addin_loaded(client, app_ref, clsid)
             check("ColdA.1 常规启动 SW 且 Flow 插件未预加载", not loaded_before, {"pid": pid, "loadedBefore": loaded_before})
@@ -462,7 +417,7 @@ def run_suite(dll: Path, sw_exe: Path, examples_dir: Path, out_dir: Path) -> dic
                 {"projectName": a_read["projectName"], "uuid": a_read["uuid"], "values": a_vals, "unavailable": a_unavail},
             )
         finally:
-            close_test_sw(pwsh, client, opened, proc, out_dir / "samples")
+            close_test_sw(pwsh, client, opened, pid, out_dir / "samples")
         check("ColdA.5 测试 SW 进程已干净退出", pid == 0 or pid not in list_sw_pids(pwsh))
 
         # ---------------------------------------------------------------------
@@ -474,10 +429,9 @@ def run_suite(dll: Path, sw_exe: Path, examples_dir: Path, out_dir: Path) -> dic
         client = Client(dll, out_dir / "cold-b-native-sync.log")
         opened = []
         pid = 0
-        proc = None
         try:
-            conn, proc = launch_normal_sw(pwsh, sw_exe, client)
-            pid = proc.pid
+            conn = launch_normal_sw(pwsh, sw_exe, client)
+            pid = conn["processId"]
             app_ref = conn["application"]["ref"]
             loaded_before = probe_flow_addin_loaded(client, app_ref, clsid)
             check("ColdB.1 常规启动 SW 且 Flow 插件未预加载", not loaded_before, {"pid": pid, "loadedBefore": loaded_before})
@@ -626,7 +580,7 @@ def run_suite(dll: Path, sw_exe: Path, examples_dir: Path, out_dir: Path) -> dic
                 {"a2Error": a_err_solid.get("error"), "restored": a_rest["values"]},
             )
         finally:
-            close_test_sw(pwsh, client, opened, proc, out_dir / "samples")
+            close_test_sw(pwsh, client, opened, pid, out_dir / "samples")
         check("ColdB.6 测试 SW 进程已干净退出", pid == 0 or pid not in list_sw_pids(pwsh))
 
         # ---------------------------------------------------------------------
@@ -636,10 +590,9 @@ def run_suite(dll: Path, sw_exe: Path, examples_dir: Path, out_dir: Path) -> dic
         client = Client(dll, out_dir / "cold-c-native-run.log")
         opened = []
         pid = 0
-        proc = None
         try:
-            conn, proc = launch_normal_sw(pwsh, sw_exe, client)
-            pid = proc.pid
+            conn = launch_normal_sw(pwsh, sw_exe, client)
+            pid = conn["processId"]
             app_ref = conn["application"]["ref"]
             loaded_before = probe_flow_addin_loaded(client, app_ref, clsid)
             check("ColdC.1 常规启动 SW 且 Flow 插件未预加载", not loaded_before, {"pid": pid, "loadedBefore": loaded_before})
@@ -703,7 +656,7 @@ def run_suite(dll: Path, sw_exe: Path, examples_dir: Path, out_dir: Path) -> dic
                 post_read["values"],
             )
         finally:
-            close_test_sw(pwsh, client, opened, proc, out_dir / "samples")
+            close_test_sw(pwsh, client, opened, pid, out_dir / "samples")
         check("ColdC.5 测试 SW 进程已干净退出", pid == 0 or pid not in list_sw_pids(pwsh))
     finally:
         if had_reg:

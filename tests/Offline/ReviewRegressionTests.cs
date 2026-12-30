@@ -5,6 +5,7 @@ static class ReviewRegressionTests
 {
     internal static void Run()
     {
+        CheckInteractiveSession();
         foreach (var (tool, scope) in ActionSupport.Actions)
         {
             foreach (var name in scope.NotImplemented)
@@ -112,6 +113,48 @@ static class ReviewRegressionTests
         }
         finally { Directory.Delete(root, true); }
         CheckBridgeRegistrationPolicy();
+    }
+
+    static void CheckInteractiveSession()
+    {
+        if (!InteractiveSessionPolicy.DefaultDesktop("WinSta0", "Default", "Default") ||
+            InteractiveSessionPolicy.DefaultDesktop("service", "Default", "Default") ||
+            InteractiveSessionPolicy.DefaultDesktop("WinSta0", "worker", "Default") ||
+            InteractiveSessionPolicy.DefaultDesktop("WinSta0", "Default", "Winlogon") ||
+            InteractiveSessionPolicy.DefaultDesktop("WinSta0", "Default", null))
+            throw new Exception("desktop eligibility");
+        foreach (bool visible in new[] { false, true })
+        foreach (bool cloaked in new[] { false, true })
+        foreach (bool opaque in new[] { false, true })
+        foreach (bool minimized in new[] { false, true })
+        foreach (bool onScreen in new[] { false, true })
+        {
+            bool allowed = InteractiveSessionPolicy.UsableWindow(visible, cloaked, opaque, minimized, onScreen);
+            if (allowed == (!visible || cloaked || !opaque || (!minimized && !onScreen)))
+                throw new Exception("visibility check must accept normal minimization only");
+        }
+        foreach (string id in new[] { "existing", "new", "opened", "unexpected" })
+            if (InteractiveSessionPolicy.IsUnexpected(id, ["existing"], ["new"], ["opened"]) != (id == "unexpected"))
+                throw new Exception("document ownership " + id);
+        var hidden = ActionSupport.CheckArguments("sw_connect", new() { ["visible"] = false, ["launch"] = true });
+        if (hidden?["errorCode"]?.ToString() != "SW_INTERACTIVE_SESSION_REQUIRED" ||
+            hidden["sideEffects"]?.GetValue<bool>() != false ||
+            ActionSupport.CheckArguments("sw_connect", new() { ["visible"] = true }) != null ||
+            ActionSupport.CheckArguments("sw_connect", new()) != null)
+            throw new Exception("hidden startup preflight");
+        foreach (var (api, member) in new[] {
+            ("ISldWorks","Visible"), ("ISldWorks","UserControl"), ("ISldWorks","UserControlBackground"),
+            ("ISldWorks","FrameLeft"), ("IFrame","KeepInvisible"), ("IModelDoc","Visible"),
+            ("IModelDoc2","Visible"), ("IModelView","FrameTop") })
+            if (!ApiInvocationPolicy.Blocked(api,member,"set") || ApiInvocationPolicy.Blocked(api,member,"get"))
+                throw new Exception("window write policy " + api + "." + member);
+        foreach (var member in new[] { "DocumentVisible", "OpenDocSilent", "OpenDoc7", "NewDocument", "INewPart",
+            "LoadFile4", "ActivateDoc3", "NewAssembly", "NewDrawing2" })
+            if (!ApiInvocationPolicy.Blocked("ISldWorks", member, "call"))
+                throw new Exception("unguarded document operation " + member);
+        if (ApiInvocationPolicy.Blocked("IComponent2","Visible","set") ||
+            ApiInvocationPolicy.Blocked("ISldWorks","GetDocumentVisible","call"))
+            throw new Exception("unrelated component display or read-only query blocked");
     }
 
     static void CheckBridgeRegistrationPolicy()

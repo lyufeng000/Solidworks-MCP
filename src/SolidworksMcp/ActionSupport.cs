@@ -40,9 +40,15 @@ internal static class ActionSupport
         };
     }
 
-    internal static JsonObject? ApiRejection(string? interfaceName, string? member)
+    internal static JsonObject? ConnectRejection(bool visible) => visible ? null : new JsonObject
     {
-        if (interfaceName == null || member == null || !ApiInvocationPolicy.Blocked(interfaceName, member))
+        ["ok"] = false, ["errorCode"] = "SW_INTERACTIVE_SESSION_REQUIRED", ["tool"] = "sw_connect",
+        ["error"] = InteractiveSessionPolicy.Hidden, ["sideEffects"] = false
+    };
+
+    internal static JsonObject? ApiRejection(string? interfaceName, string? member, string? operation = null)
+    {
+        if (interfaceName == null || member == null || !ApiInvocationPolicy.Blocked(interfaceName, member, operation))
             return null;
         return new JsonObject
         {
@@ -62,8 +68,17 @@ internal static class ActionSupport
                     return value;
             return null;
         }
+        if (tool.Equals("sw_connect", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var pair in args)
+                if (pair.Key.Equals("visible", StringComparison.OrdinalIgnoreCase) &&
+                    pair.Value is JsonValue v &&
+                    ((v.TryGetValue<bool>(out var visible) && !visible) ||
+                     (v.TryGetValue<string>(out var text) && text.Trim().ToLowerInvariant() is "false" or "0" or "no")))
+                    return ConnectRejection(false);
+        }
         if (tool.Equals("sw_api_invoke", StringComparison.OrdinalIgnoreCase))
-            return ApiRejection(Read("interfaceName"), Read("member"));
+            return ApiRejection(Read("interfaceName"), Read("member"), Read("operation"));
         return Actions.ContainsKey(tool) ? Rejection(tool, Read("action")) : null;
     }
 }

@@ -28,7 +28,10 @@ public sealed partial class SwWorker
         bool TextTruncated,
         int BestZOrder,
         bool IsForeground,
-        IReadOnlyList<object> Windows);
+        IReadOnlyList<object> Windows)
+    {
+        internal nint[] FrameCandidates { get; init; } = [];
+    }
 
     sealed class ProcessWindowBucket
     {
@@ -91,7 +94,10 @@ public sealed partial class SwWorker
             textTruncated,
             bestZOrder,
             isForeground,
-            windows);
+            windows)
+        {
+            FrameCandidates = observed.Where(w => !w.Dialog && w.Owner == 0).Select(w => w.Handle).ToArray()
+        };
     }
 
     internal static Dictionary<int, SwProcessWindowInfo> InspectSwProcesses(int connectedPid)
@@ -222,6 +228,7 @@ public sealed partial class SwWorker
         {
             processId = pid,
             connected = pid != 0,
+            automationPaused = sessionPaused,
             processAlive = alive,
             eventSoundScopeActive = Volatile.Read(ref eventSoundsSuppressed) != 0,
             comOperationRunning = started != 0,
@@ -234,7 +241,7 @@ public sealed partial class SwWorker
             textTruncated = current?.TextTruncated ?? false,
             windows = current?.Windows ?? Array.Empty<object>(),
             allProcesses,
-            recovery = "发现阻塞对话框时保留诊断信息并停止后续操作，不自动确认。当前 COM 请求结束前不要重试写操作。若 allProcesses 中存在空实例挡路，可用 sw_connect 指定 processId 或 targetDocument 切换。"
+            recovery = "发现阻塞对话框时保留诊断信息并停止后续操作，不自动确认。当前 COM 请求结束前不要重试写操作。若 automationPaused=true，保留进程并与用户确认后指定 processId 和 targetDocument 重新连接。"
         };
     }
 

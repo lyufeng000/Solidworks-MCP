@@ -85,6 +85,7 @@ public sealed partial class SwWorker
             try { activeConfig = sourceDoc.ConfigurationManager?.ActiveConfiguration?.Name; } catch { }
             var spec = BridgeAddinHost.BuildAutoDrawingSpec(modelPath, activeConfig, saveFolder, drawingStandard, template, confirm);
             ct.ThrowIfCancellationRequested();
+            VerifyCurrentSession();
             var enqueueRes = InvokeBridgeJsonRaw("auto_drawing_enqueue", new
             {
                 specJson = spec.SpecJson,

@@ -72,12 +72,21 @@ public sealed partial class SwWorker : IDisposable
         }
         finally
         {
-            try { if (app != null) RestoreEventSounds(app); }
-            catch (Exception ex) { Console.Error.WriteLine($"退出时未能恢复事件声音。{ex.Message}"); }
+            bool mayCleanUp = false;
+            try
+            {
+                if (app != null)
+                {
+                    VerifyCurrentSession();
+                    mayCleanUp = true;
+                    RestoreEventSounds(app);
+                }
+            }
+            catch (Exception ex) { Console.Error.WriteLine($"退出前无法确认会话或恢复事件声音，保留现场。{ex.Message}"); }
             try { StopEvents(); }
             catch (Exception ex) { Console.Error.WriteLine($"[sw-worker] 退出时停止事件订阅异常: {ex.Message}"); }
 
-            if (app != null)
+            if (mayCleanUp)
             {
                 try
                 {
@@ -117,7 +126,7 @@ public sealed partial class SwWorker : IDisposable
         }
     }
 
-    public Task<T> Run<T>(Func<SwWorker, T> action, CancellationToken ct = default, bool quietEvents = false)
+    public Task<T> Run<T>(Func<SwWorker, T> action, CancellationToken ct = default, bool quietEvents = false, bool connecting = false)
     {
         var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
         queue.Add(() =>
@@ -133,6 +142,7 @@ public sealed partial class SwWorker : IDisposable
                 if (!acquired) throw new InvalidOperationException("另一 MCP 会话仍在操作 SOLIDWORKS，请稍后读取状态。");
                 if (ct.IsCancellationRequested) { result.TrySetCanceled(ct); return; }
                 Interlocked.Exchange(ref operationStarted, System.Environment.TickCount64);
+                if (app != null && !connecting) VerifyCurrentSession();
                 result.TrySetResult(quietEvents ? WithoutEventSounds(() => action(this)) : action(this));
             }
             catch (TargetInvocationException e) { result.TrySetException(e.InnerException ?? e); }
@@ -171,21 +181,28 @@ public sealed partial class SwWorker : IDisposable
         identities.Clear();
         ownedDocuments.Clear();
         sessionOpenedDocuments.Clear();
+        baselineDocuments.Clear();
+        connectedFrame = 0;
+        sessionPaused = false;
     }
 
     internal List<SwRotInstance> DiscoverRotInstances(IReadOnlyDictionary<int, SwProcessWindowInfo> winMap, int? requestedPid)
     {
         var swByPid = new Dictionary<int, ISldWorks>();
         var skippedBlocked = new HashSet<int>();
-        var clsidToken = Type.GetTypeFromProgID($"SldWorks.Application.{SwCompatibility.BuildMajor}")?.GUID.ToString("B");
-        var clsidMonikers = new List<IMoniker>();
+        RequireInteractiveDesktop();
+        // A CLSID moniker has no verifiable process identity before binding.
+        // Only use a named PID with an eligible top-level window on this desktop.
+        var candidates = winMap.Values.Where(w => w.FrameCandidates.Any(h => UsableFrame(h, w.ProcessId)))
+            .Select(w => w.ProcessId).ToHashSet();
 
         IBindCtx? bindCtx = null;
         IRunningObjectTable? rot = null;
         IEnumMoniker? enumMoniker = null;
         try
         {
-            if (CreateBindCtx(0, out bindCtx) == 0 && GetRunningObjectTable(0, out rot) == 0 && bindCtx != null && rot != null)
+            if ((requestedPid is int target ? candidates.Contains(target) : candidates.Count > 0) &&
+                CreateBindCtx(0, out bindCtx) == 0 && GetRunningObjectTable(0, out rot) == 0 && bindCtx != null && rot != null)
             {
                 rot.EnumRunning(out enumMoniker);
                 if (enumMoniker != null)
@@ -196,7 +213,6 @@ public sealed partial class SwWorker : IDisposable
                     {
                         var moniker = fetched[0];
                         if (moniker == null) continue;
-                        bool keepForFallback = false;
                         try
                         {
                             string? displayName = null;
@@ -208,10 +224,8 @@ public sealed partial class SwWorker : IDisposable
                             if (trimmed.StartsWith("SolidWorks_PID_", StringComparison.OrdinalIgnoreCase)
                                 && int.TryParse(trimmed["SolidWorks_PID_".Length..], out int pid))
                             {
-                                if (requestedPid.HasValue && pid != requestedPid) continue;
-                                if (winMap.TryGetValue(pid, out var wi)
-                                    && (wi.IsHung || wi.PotentiallyBlocked)
-                                    && (!requestedPid.HasValue || requestedPid != pid))
+                                if (!candidates.Contains(pid) || (requestedPid.HasValue && requestedPid != pid)) continue;
+                                if (winMap[pid].IsHung || winMap[pid].PotentiallyBlocked)
                                 {
                                     skippedBlocked.Add(pid);
                                     continue;
@@ -232,53 +246,14 @@ public sealed partial class SwWorker : IDisposable
                                 }
                                 catch { }
                             }
-                            else if (clsidToken != null && trimmed.Equals(clsidToken, StringComparison.OrdinalIgnoreCase))
-                            {
-                                clsidMonikers.Add(moniker);
-                                keepForFallback = true;
-                            }
                         }
-                        finally
-                        {
-                            if (!keepForFallback) Marshal.ReleaseComObject(moniker);
-                        }
-                    }
-
-                    // 仅当 SolidWorks_PID_<pid> 未覆盖全部可见进程时，才尝试从 CLSID Moniker 兜底补全。
-                    if ((!requestedPid.HasValue || !swByPid.ContainsKey(requestedPid.Value))
-                        && swByPid.Count < winMap.Count
-                        && clsidMonikers.Count > 0
-                        && winMap.Values.All(w => (!w.IsHung && !w.PotentiallyBlocked) || requestedPid == w.ProcessId))
-                    {
-                        foreach (var moniker in clsidMonikers)
-                        {
-                            try
-                            {
-                                if (rot.GetObject(moniker, out var raw) == 0)
-                                {
-                                    if (raw is ISldWorks sw)
-                                    {
-                                        int pid = sw.GetProcessID();
-                                        if (pid > 0 && (requestedPid == null || requestedPid == pid) && !swByPid.ContainsKey(pid))
-                                            swByPid[pid] = sw;
-                                        else
-                                            SafeReleaseCom(sw);
-                                    }
-                                    else
-                                    {
-                                        SafeReleaseCom(raw);
-                                    }
-                                }
-                            }
-                            catch { }
-                        }
+                        finally { Marshal.ReleaseComObject(moniker); }
                     }
                 }
             }
         }
         finally
         {
-            foreach (var m in clsidMonikers) Marshal.ReleaseComObject(m);
             if (enumMoniker != null) Marshal.ReleaseComObject(enumMoniker);
             if (rot != null) Marshal.ReleaseComObject(rot);
             if (bindCtx != null) Marshal.ReleaseComObject(bindCtx);
@@ -302,8 +277,9 @@ public sealed partial class SwWorker : IDisposable
                 string? probeErr = null;
                 try
                 {
-                    vis = sw.Visible;
-                    var docs = Items(sw.GetDocuments()).OfType<IModelDoc2>().ToArray();
+                    var frame = RequireFrame(sw, pid);
+                    vis = true;
+                    var docs = WorkingDocuments(sw, frame);
                     docTitles = docs.Select(d => d.GetTitle() ?? "").ToArray();
                     docPaths = docs.Select(d => d.GetPathName() ?? "").ToArray();
                     if (sw.ActiveDoc is IModelDoc2 act)
@@ -312,14 +288,19 @@ public sealed partial class SwWorker : IDisposable
                         activePath = act.GetPathName();
                     }
                 }
-                catch (Exception ex) { probeErr = ex.Message; }
+                catch (Exception ex)
+                {
+                    probeErr = ex.Message;
+                    if (!Same(app, sw)) SafeReleaseCom(sw);
+                }
 
-                result.Add(new SwRotInstance(pid, sw, true, vis, docTitles.Length, activeTitle, activePath, docTitles, docPaths, wi, false, probeErr));
+                result.Add(new SwRotInstance(pid, probeErr == null ? sw : null, true, vis, docTitles.Length, activeTitle, activePath, docTitles, docPaths, wi, false, probeErr));
             }
             else
             {
                 bool blocked = skippedBlocked.Contains(pid);
-                result.Add(new SwRotInstance(pid, null, false, (wi?.VisibleWindowCount ?? 0) > 0, 0, null, null, [], [], wi, blocked, null));
+                result.Add(new SwRotInstance(pid, null, false, candidates.Contains(pid), 0, null, null, [], [], wi, blocked,
+                    !candidates.Contains(pid) ? InteractiveSessionPolicy.Hidden : null));
             }
         }
         return result;
@@ -337,14 +318,15 @@ public sealed partial class SwWorker : IDisposable
         {
             var path = i < inst.DocumentPaths.Length ? inst.DocumentPaths[i] : "";
             var title = inst.DocumentTitles[i] ?? "";
-            if (!string.IsNullOrEmpty(fullQuery) && !string.IsNullOrEmpty(path))
+            if (!string.IsNullOrEmpty(fullQuery))
             {
                 try
                 {
-                    if (string.Equals(Path.GetFullPath(path), fullQuery, StringComparison.OrdinalIgnoreCase))
+                    if (!string.IsNullOrEmpty(path) && string.Equals(Path.GetFullPath(path), fullQuery, StringComparison.OrdinalIgnoreCase))
                         best = Math.Max(best, 4);
                 }
                 catch { }
+                continue;
             }
             if (!string.IsNullOrEmpty(path))
             {
@@ -365,24 +347,25 @@ public sealed partial class SwWorker : IDisposable
 
     public object Connect(bool launch = false, bool visible = true, int? processId = null, string? targetDocument = null, bool closeEmptyInstances = false)
     {
+        if (!visible) throw new SessionSafetyException(InteractiveSessionPolicy.Hidden);
+        RequireInteractiveDesktop();
         var switchWarnings = new List<string>();
         int previousPid = Volatile.Read(ref connectedProcessId);
-        if (app != null)
+        var winMap = InspectSwProcesses(0);
+        if (app != null && !winMap.ContainsKey(previousPid))
         {
-            try { previousPid = app.GetProcessID(); }
-            catch (Exception ex) when (ex is COMException or InvalidComObjectException)
-            {
-                if (Interlocked.Exchange(ref eventSoundsSuppressed, 0) != 0)
-                    switchWarnings.Add($"旧实例 PID={previousPid} 已失联，无法确认事件声音恢复。");
-                app = null;
-                previousPid = 0;
-                Volatile.Write(ref connectedProcessId, 0);
-                launchedBySession = false;
-                ResetSessionState();
-            }
+            // The previous process exited. Do not send cleanup calls to a stale object.
+            if (Interlocked.Exchange(ref eventSoundsSuppressed, 0) != 0)
+                switchWarnings.Add($"旧实例 PID={previousPid} 已失联，无法确认事件声音恢复。");
+            app = null;
+            previousPid = 0;
+            Volatile.Write(ref connectedProcessId, 0);
+            launchedBySession = false;
+            ResetSessionState();
         }
-
-        var winMap = InspectSwProcesses(previousPid);
+        bool explicitTarget = processId.HasValue && !string.IsNullOrWhiteSpace(targetDocument);
+        if (app != null && !sessionPaused) VerifyCurrentSession();
+        if (sessionPaused && (!explicitTarget || processId != previousPid)) throw PauseForUser();
         var instances = DiscoverRotInstances(winMap, processId);
 
         ISldWorks? chosenSw = null;
@@ -392,100 +375,56 @@ public sealed partial class SwWorker : IDisposable
 
         try
         {
-            if (processId.HasValue)
+            var available = instances.Where(i => i.Sw != null).ToArray();
+            if (processId.HasValue && available.Length == 0)
             {
-                var target = instances.FirstOrDefault(i => i.ProcessId == processId.Value);
-                if (target?.Sw != null)
-                {
-                    chosenSw = target.Sw;
-                    chosenPid = target.ProcessId;
-                }
-                else if (winMap.ContainsKey(processId.Value))
-                {
-                    throw new InvalidOperationException($"存在 SOLIDWORKS 进程 PID={processId.Value}，但当前无法通过 COM 连接（可能存在模态弹窗阻塞、正在初始化或管理员权限不一致）。");
-                }
-                else
-                {
+                if (!winMap.ContainsKey(processId.Value))
                     throw new ArgumentException($"未找到运行中的 SOLIDWORKS 进程 PID={processId.Value}。");
-                }
+                var reason = instances.FirstOrDefault(i => i.ProcessId == processId)?.ProbeError
+                    ?? "主窗口尚未就绪、被阻塞或无法通过 PID 连接。";
+                throw new SessionSafetyException($"拒绝连接 PID={processId}。{reason}");
             }
-            else if (!string.IsNullOrWhiteSpace(targetDocument))
+            SwRotInstance? selected;
+            if (!string.IsNullOrWhiteSpace(targetDocument))
             {
-                var matched = instances
-                    .Select(i => (Inst: i, Score: MatchDocumentScore(i, targetDocument!)))
-                    .Where(x => x.Score > 0)
-                    .OrderByDescending(x => x.Score)
-                    .ThenBy(x => (x.Inst.WindowInfo?.IsHung ?? false) ? 1 : 0)
-                    .ThenBy(x => (x.Inst.WindowInfo?.PotentiallyBlocked ?? false) ? 1 : 0)
-                    .ThenBy(x => (x.Inst.WindowInfo?.IsForeground ?? false) ? 0 : 1)
-                    .ThenBy(x => x.Inst.WindowInfo?.BestZOrder ?? int.MaxValue)
-                    .FirstOrDefault();
-
-                if (matched.Inst?.Sw == null)
-                {
-                    var summary = string.Join("；", instances.Where(i => i.InRot).Select(i =>
-                        $"PID={i.ProcessId}[{(i.DocumentCount == 0 ? "空" : string.Join(",", i.DocumentTitles))}]"));
-                    throw new InvalidOperationException($"未在任何运行中的 SOLIDWORKS 实例中找到匹配 \"{targetDocument}\" 的打开文档。当前实例：{summary}");
-                }
-                chosenSw = matched.Inst.Sw;
-                chosenPid = matched.Inst.ProcessId;
+                var matches = available.Select(i => (Instance: i, Score: MatchDocumentScore(i, targetDocument)))
+                    .Where(x => x.Score > 0).OrderByDescending(x => x.Score).ToArray();
+                if (matches.Length == 0 || (matches.Length > 1 && matches[0].Score == matches[1].Score))
+                    throw new SessionSafetyException("没有唯一匹配的可见实例，请核对 processId 和 targetDocument。");
+                selected = matches[0].Instance;
             }
-            else
+            else if (app != null && !processId.HasValue)
             {
-                var currentInst = previousPid != 0 ? instances.FirstOrDefault(i => i.ProcessId == previousPid && i.Sw != null) : null;
-                bool hasDocumentElsewhere = instances.Any(i => i.Sw != null && i.DocumentCount > 0);
-                if (app != null && currentInst != null && (currentInst.DocumentCount > 0 || !hasDocumentElsewhere))
-                {
-                    chosenSw = app;
-                    chosenPid = previousPid;
-                }
-                else
-                {
-                    var best = instances
-                        .Where(i => i.Sw != null && i.ProbeError == null)
-                        .OrderBy(i => (i.WindowInfo?.IsHung ?? false) ? 1 : 0)
-                        .ThenByDescending(i => i.DocumentCount > 0 ? 1 : 0)
-                        .ThenBy(i => (i.WindowInfo?.PotentiallyBlocked ?? false) ? 1 : 0)
-                        .ThenByDescending(i => ((i.WindowInfo?.VisibleWindowCount ?? 0) > 0 || i.Visible) ? 1 : 0)
-                        .ThenBy(i => (i.WindowInfo?.IsForeground ?? false) ? 0 : 1)
-                        .ThenBy(i => i.WindowInfo?.BestZOrder ?? int.MaxValue)
-                        .ThenByDescending(i => i.DocumentCount)
-                        .ThenBy(i => i.ProcessId == previousPid ? 0 : 1)
-                        .ThenByDescending(i => i.ProcessId)
-                        .FirstOrDefault()
-                        ?? instances.FirstOrDefault(i => i.Sw != null);
-
-                    if (best?.Sw != null)
-                    {
-                        chosenSw = best.Sw;
-                        chosenPid = best.ProcessId;
-                    }
-                }
+                selected = available.SingleOrDefault(i => i.ProcessId == previousPid)
+                    ?? throw new SessionSafetyException("当前实例不可用，拒绝自动切换进程。");
             }
+            else if (available.Length > 1)
+                throw new SessionSafetyException("有多个可见实例，请通过 processId 或 targetDocument 明确选择。");
+            else selected = available.SingleOrDefault();
 
-            if (chosenSw == null)
+            if (selected == null)
             {
-                if (!launch)
-                {
-                    if (winMap.Count > 0)
-                    {
-                        var pidsText = string.Join(", ", winMap.Keys);
-                        throw new InvalidOperationException($"检测到正在运行的 SOLIDWORKS 进程（PID: {pidsText}），但无法从 COM ROT 连接（可能存在阻塞弹窗、仍在启动中，或以管理员身份运行导致权限隔离）；请检查弹窗或调用 sw_session_status 查看详情。");
-                    }
-                    throw new InvalidOperationException("SOLIDWORKS 未运行。使用 launch=true 启动。");
-                }
-                var type = Type.GetTypeFromProgID($"SldWorks.Application.{SwCompatibility.BuildMajor}") ?? throw new InvalidOperationException("未注册 SOLIDWORKS COM。");
-                chosenSw = (ISldWorks)(Activator.CreateInstance(type) ?? throw new InvalidOperationException("启动失败。"));
+                if (winMap.Count != 0)
+                    throw new SessionSafetyException("已有 SOLIDWORKS 进程但没有可确认的可见实例。请检查主窗口、桌面和阻塞状态，不重复启动。");
+                if (!launch) throw new InvalidOperationException("SOLIDWORKS 未运行。使用 launch=true 启动。");
+                selected = StartVisibleInstance();
+                instances.Add(selected);
                 spawnedNew = true;
             }
 
+            chosenSw = selected.Sw!;
+            chosenPid = selected.ProcessId;
+            var frame = RequireFrame(chosenSw, chosenPid);
+            var visibleDocs = WorkingDocuments(chosenSw, frame);
+            if (!spawnedNew && launch && !processId.HasValue && string.IsNullOrWhiteSpace(targetDocument) &&
+                app == null && visibleDocs.Length != 0)
+                throw new SessionSafetyException("已有文档正在使用，请核对会话并指定 processId 或 targetDocument。");
             string revision = chosenSw.RevisionNumber();
             SwCompatibility.Verify(revision);
-            // COM activation can reuse an existing application.
-            spawnedNew &= !winMap.ContainsKey(chosenSw.GetProcessID());
             bool switchedInstance = app != null && !Same(app, chosenSw);
             if (switchedInstance)
             {
+                VerifyCurrentSession();
                 var warning = RestoreCamIfEmpty();
                 Need(!camPausedForOpen, warning ?? "请先关闭本会话打开的文档并恢复 CAM，再切换实例。");
                 if (launchedBySession) ExitEmptySessionLaunchedInstanceBeforeSwitch(previousPid, switchWarnings);
@@ -497,15 +436,24 @@ public sealed partial class SwWorker : IDisposable
 
             app = chosenSw;
             adoptedChosen = true;
-            if (visible) app.Visible = true;
-            chosenPid = app.GetProcessID();
+            connectedFrame = (nint)frame.GetHWndx64();
             Volatile.Write(ref connectedProcessId, chosenPid);
             Volatile.Write(ref connectedRevision, revision);
 
-            // An empty window is not proof of ownership. Keep this legacy option non-destructive.
+            // Repeating an unqualified connect must not absorb new user documents.
+            if (previousPid == 0 || switchedInstance || sessionPaused)
+            {
+                baselineDocuments.Clear();
+                // A new process must start empty. A document arriving during startup
+                // belongs to the user and must latch the same pause as a later open.
+                if (!spawnedNew)
+                    foreach (var doc in visibleDocs) baselineDocuments.Add(Ref(doc));
+                sessionPaused = false;
+            }
+            VerifyCurrentSession();
             var closedEmptyProcessIds = Array.Empty<int>();
             var docInfos = Documents();
-            bool hasUserOpenedDocs = Items(App.GetDocuments()).OfType<IModelDoc2>().Any(doc =>
+            bool hasUserOpenedDocs = visibleDocs.Any(doc =>
             {
                 var id = Ref(doc);
                 return !ownedDocuments.Contains(id) && !sessionOpenedDocuments.Contains(id);
@@ -527,7 +475,9 @@ public sealed partial class SwWorker : IDisposable
                     mainWindowTitle = i.WindowInfo?.MainWindowTitle ?? "",
                     isForeground = i.WindowInfo?.IsForeground ?? false,
                     potentiallyBlocked = i.WindowInfo?.PotentiallyBlocked ?? false,
-                    skippedBecauseBlocked = i.SkippedBecauseBlocked
+                    skippedBecauseBlocked = i.SkippedBecauseBlocked,
+                    eligible = i.Sw != null,
+                    probeError = i.ProbeError
                 })
                 .ToArray();
 
@@ -542,6 +492,8 @@ public sealed partial class SwWorker : IDisposable
                 switchedInstance,
                 addInWarnings = switchWarnings,
                 launchedBySession,
+                visible = true,
+                desktop = @"WinSta0\Default",
                 collaborationMode,
                 runningCommand = RunningCommandInfo(),
                 closedEmptyProcessIds,
@@ -619,6 +571,7 @@ public sealed partial class SwWorker : IDisposable
             type = doc.GetType(),
             dirty = doc.GetSaveFlag(),
             active = Same(doc, App.ActiveDoc),
+            visible = doc.Visible,
             createdBySession = ownedDocuments.Contains(docId),
             openedBySession = sessionOpenedDocuments.Contains(docId),
             readOnly,
@@ -631,6 +584,7 @@ public sealed partial class SwWorker : IDisposable
     {
         var doc = Resolve(id) as IModelDoc2 ?? throw new ArgumentException("document 必须是 IModelDoc2 句柄。");
         if (!Items(App.GetDocuments()).Any(o => Same(o, doc))) throw new InvalidOperationException("文档已关闭，句柄失效。");
+        RequireVisibleDocument(doc);
         if (active && !Same(doc, App.ActiveDoc)) throw new InvalidOperationException("目标文档当前未激活；先调用 sw_document_activate，防止修改错误文档。");
         return doc;
     }
@@ -716,7 +670,7 @@ public sealed partial class SwWorker : IDisposable
 
     public object Invoke(string handle, string interfaceName, string member, string operation, JsonElement arguments, string? expectedDocument)
     {
-        if (ApiInvocationPolicy.Blocked(interfaceName, member))
+        if (ApiInvocationPolicy.Blocked(interfaceName, member, operation))
             throw new ArgumentException(ApiInvocationPolicy.Reason);
         var obj = Resolve(handle);
         if (owners[handle] is { } documentOwner) Document(documentOwner, false);
@@ -731,10 +685,6 @@ public sealed partial class SwWorker : IDisposable
             else if (owners[handle] != null) throw new ArgumentException("文档对象必须提供实际 expectedDocument，不能使用 session。");
             if (owners[handle] is { } owner && expectedDocument != owner) throw new ArgumentException("对象属于其他文档。");
         }
-        if (t == typeof(ISldWorks) && SwCompatibility.BuildMajor == 34
-            && (member.StartsWith("OpenDoc", StringComparison.Ordinal) || member.StartsWith("NewDocument", StringComparison.Ordinal))
-            && (camPausedForOpen || CamAttached()))
-            throw new ArgumentException("请使用 sw_document_open 或 sw_document_new 以应用 CAM 保护。");
         var method = operation == "call" ? t.GetMethods().SingleOrDefault(m => m.Name == member && !m.IsSpecialName)
             : operation == "get" ? t.GetProperty(member)?.GetMethod : t.GetProperty(member)?.SetMethod;
         if (method == null) throw new ArgumentException("成员不存在或不可读写，请先 sw_api_describe。");
