@@ -1,5 +1,10 @@
 # 变更记录
 
+## 2.2.4
+
+- `sw_interference` 和 `sw asm interference` 默认临时关闭 SOLIDWORKS 干涉检查进度窗口，计算完成或抛出异常后恢复原设置。原本关闭时不写入。保留原厂干涉算法和多线程设置。
+- 新增[干涉检查专项](tests/interference_quiet.py)，覆盖进度窗口、重叠体积、分离、选择集和偏好恢复。
+
 ## 2.2.3
 
 - 根据 SOLIDWORKS 2026 SP5.2 的[专项复验记录](docs/verification.md)，移除 47 个工具在 MCP、CLI 和 README 中的整项实验性标记。保留 `data.experimental.pendingTools` 字段，当前值为 `[]`。

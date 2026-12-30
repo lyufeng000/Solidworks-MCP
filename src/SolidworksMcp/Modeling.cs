@@ -1328,6 +1328,39 @@ public sealed partial class SwWorker
     {
         var d = Document(document); var a = Required<IAssemblyDoc>(d, "装配文档");
         var spec = expectations.HasValue ? ReadSpec<AssemblySpec>(expectations.Value, "expectations") : null;
+        // SOLIDWORKS persists this option. Cover manager creation through Done(),
+        // including failures, and leave an already disabled option untouched.
+        var target = App;
+        const int progress = (int)swUserPreferenceToggle_e.swEnableInterfDetProgressDlg;
+        bool enabled = target.GetUserPreferenceToggle(progress);
+        Exception? failure = null;
+        try
+        {
+            if (enabled)
+            {
+                target.SetUserPreferenceToggle(progress, false);
+                Need(!target.GetUserPreferenceToggle(progress), "无法关闭干涉检查进度窗口，检查未开始。");
+            }
+            return CheckAssemblyInterference(d, a, document, coincidence, spec);
+        }
+        catch (Exception ex)
+        {
+            failure = ex;
+            throw;
+        }
+        finally
+        {
+            if (enabled)
+                RunCleanup(failure, () =>
+                {
+                    target.SetUserPreferenceToggle(progress, true);
+                    Need(target.GetUserPreferenceToggle(progress), "未能恢复干涉检查进度窗口设置，请核对 SOLIDWORKS 偏好。");
+                }, "恢复干涉检查进度窗口设置失败");
+        }
+    }
+
+    object CheckAssemblyInterference(IModelDoc2 d, IAssemblyDoc a, string document, bool coincidence, AssemblySpec? spec)
+    {
         var manager = a.InterferenceDetectionManager;
         var old = new[] { manager.TreatCoincidenceAsInterference, manager.TreatSubAssembliesAsComponents, manager.IncludeMultibodyPartInterferences, manager.IgnoreHiddenBodies, manager.MakeInterferingPartsTransparent, manager.ShowIgnoredInterferences, manager.UseTransform };
         var selections = (ISelectionMgr)d.SelectionManager;

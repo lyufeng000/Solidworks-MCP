@@ -46,6 +46,11 @@ sw asm entity --document <asmHandle> --component <compHandle> --source-entity <p
 sw asm interference --document <asmHandle> --coincidence false
 ```
 
+从 2.2.4 起，CLI 和 MCP 默认隐藏 SOLIDWORKS 的干涉检查进度窗口。计算期间无法通过该窗口取消。无需修改全局设置或传入额外参数。
+
+- 仅当原设置开启时临时关闭，并在检查完成或抛出异常后恢复。多线程设置保持不变。其他警告和错误对话框仍可出现。
+- 如果无法确认进度窗口已关闭，本次检查会在计算前停止。如果恢复失败或进程被强制结束，请核对 SOLIDWORKS 的 `swEnableInterfDetProgressDlg` 偏好。避免在同一实例上并发修改这项设置。
+
 ### 验收当前配置和位姿
 
 用 `sw asm list` 核对组件路径、实例名、变换和目标自由度。`sw asm interference` 可附 `expectations`。以下为 `sw asm interference --stdin` 输入示意，名称、间隙和配置须替换为项目实际目标。
