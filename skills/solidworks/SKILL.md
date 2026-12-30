@@ -4,7 +4,7 @@ description: 使用本机 `sw` CLI（极速薄客户端 + 热命名管道守护�
 metadata:
   compatibility: Windows x64, SOLIDWORKS 2026 and matching sw CLI. Use PowerShell 7 x64 for updates.
   author: lyufeng000
-  version: "2.2.5"
+  version: "2.2.6"
 ---
 
 # SOLIDWORKS 建模与工程分析（CLI 工作流）
@@ -41,7 +41,7 @@ sw skill status                  # 检查内置 Skill 与各 Agent 宿主目录�
 ```
 
 下列命令组包含 91 项工具及守护进程和批处理命令。
-- `daemon`：守护进程管理（`status` / `start` / `stop` / `restart` / `serve`，支持 `--idle-minutes N`）
+- `daemon`：守护进程管理（`status` / `orphans` / `start` / `stop` / `restart` / `serve`，支持 `--idle-minutes N`）
 - `doc`（16）包含会话与文档、Tier 3 常驻桥接/撤销/追踪、无头文档读写、插件、工程图和标注、事件与工具调用记录。可用操作为 `drawing` / `drawing-annotation` / `events` / `headless` / `bridge` / `coverage` / `capabilities` / `addins` / `connect` / `status` / `list` / `new` / `open` / `activate` / `save` / `close`。
 - `sketch`（8）包含二维草图、三维点线、样条、几何关系、驱动尺寸和完全定义。可用操作为 `begin` / `entities` / `spline` / `relation` / `dim-add` / `dim-set` / `fully-define` / `end`。
 - `feature`（12）包含三维特征、ScanTo3D 网格拟合与已有特征读取。可用操作为 `list` / `plane` / `extrude` / `revolve` / `fillet` / `chamfer` / `linear-pattern` / `circular-pattern` / `sweep` / `loft` / `recognize` / `scan`。
@@ -107,7 +107,9 @@ sw batch --json '[{"id":"c","cmd":"doc capabilities"}]'
 1. 先执行 `sw doc status`。核对进程和用户指定的文件。多实例时指定 `sw doc connect --process-id <PID>` 或 `--target-document <绝对路径>`。只有确认没有运行进程后才能用 `sw doc connect --launch true` 正常启动。再执行 `sw doc list`，核对活动文档和修改状态。
 2. 遇到 `SW_INTERACTIVE_SESSION_REQUIRED`、`SW_SESSION_PAUSED`、窗口状态不明、用户打开图纸或接手时停止后续操作。不得换桌面或用原始 API 绕过。不得自动重试、代为保存、关闭文档或退出进程。先与用户确认，再执行 `sw doc connect --process-id <原PID> --target-document <已确认的文档>`，重新核对句柄。
 3. 协同时核对 `runningCommand`、`activeSketch` 和 `selectionCount`。用 `sw select --document <doc> --read-only true` 读取用户选择。仅在获授权后原地保存，保持用户的文档和窗口打开。
-4. 单独处理文件时，先核验模型并完成保存和截图。仅在确认没有用户接手后执行 `sw doc close --document <doc> --release-process true`，核对 `processReleased` 和 `releaseWarning`。只清理本任务文档和本会话启动的空闲进程。
+4. 单独处理文件时，先核验模型并完成保存和截图。只清理本任务文档。确认无人接手后在原会话执行 `sw doc close --document <doc> --release-process true`。只有 `processReleased=true`、`releasedProcessId` 与本次启动 PID 一致且 `releaseWarning` 为空时，才报告成功释放。
+5. 2.2.6 起，用 `sw daemon orphans --pretty` 只读巡检。对照连接时的 `launchTaskId`、进程 PID 和启动时间。`possibleOrphan`、`preserved`、`unconfirmed` 和 `unknown` 都须保留并报告。`untrackedProcessIds` 包括用户和外部脚本实例。服务启动巡检不会接管旧实例。正常停服只尝试退出无人操作、独占、无文档的本会话实例。不要依赖停服代替显式释放。
+6. 自编 COM 脚本也必须登记任务标识、来源、原始进程 PID 和启动时间。成功、失败、中断都要检查归属、文档、用户接手和其他任务占用。确认独占且为空才能请求正常退出。记录请求后用原进程句柄确认退出，超时保留记录并报告，不重复请求或强杀。旧版 CLI 没有巡检命令时只读核对系统进程和任务日志。
 
 ## 4. 核心建模、单位与截图验收纪律
 

@@ -272,6 +272,17 @@ internal static class CliApp
 
         switch (sub)
         {
+            case "orphans":
+            {
+                var report = ProcessLedger.Local.Inspect();
+                CliJson.WriteStdout(new JsonObject
+                {
+                    ["ok"] = report.Warnings.Count == 0,
+                    ["data"] = JsonSerializer.SerializeToNode(report, CliJson.Compact)
+                }, pretty);
+                return report.Warnings.Count == 0 ? CliExitCodes.Ok : CliExitCodes.ExecutionError;
+            }
+
             case "serve":
                 return await SwDaemonServer.RunAsync(pipeName, idleMinutes);
 
@@ -326,7 +337,7 @@ internal static class CliApp
             }
 
             default:
-                CliJson.WriteErrorJson($"未知 daemon 子命令 \"{sub}\"。", CliExitCodes.ArgumentError, "unknown_action", "可用子命令: status / start / stop / restart / serve");
+                CliJson.WriteErrorJson($"未知 daemon 子命令 \"{sub}\"。", CliExitCodes.ArgumentError, "unknown_action", "可用子命令: status / orphans / start / stop / restart / serve");
                 return CliExitCodes.ArgumentError;
         }
     }
@@ -348,6 +359,8 @@ internal static class CliApp
             });
         }
 
+        if (!resp.Ok)
+            return (false, resp.Payload as JsonObject ?? new JsonObject { ["ok"] = false, ["error"] = resp.Error });
         int? pid = resp.Payload?["data"]?["pid"]?.GetValue<int>();
         bool exited = false;
         if (pid is > 0)
@@ -355,7 +368,7 @@ internal static class CliApp
             try
             {
                 using var proc = Process.GetProcessById(pid.Value);
-                exited = proc.WaitForExit(5000);
+                exited = proc.WaitForExit(35000);
             }
             catch (ArgumentException) { exited = true; }
             catch (InvalidOperationException) { exited = true; }
@@ -379,7 +392,7 @@ internal static class CliApp
             return (false, new JsonObject
             {
                 ["ok"] = false,
-                ["error"] = $"守护进程（PID={pid?.ToString() ?? "未知"}，管道={pipeName}）在 5 秒内未退出，已中止后续启动以避免单实例锁冲突。",
+                ["error"] = $"守护进程（PID={pid?.ToString() ?? "未知"}，管道={pipeName}）在 35 秒内未退出，已中止后续启动以避免单实例锁冲突。",
                 ["code"] = "daemon_stop_timeout",
                 ["data"] = new JsonObject
                 {

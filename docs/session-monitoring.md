@@ -48,3 +48,24 @@
 遇到阻塞时保留请求和进程记录，停止自动操作。RPC 断开时核对 `processAlive`，必要时用 `sw_connect` 重新连接。核对模型和文件后再决定下一步，避免重复写入。
 
 API 依据：[ActivateDoc3](https://help.solidworks.com/2018/english/api/sldworksapi/solidworks.interop.sldworks~solidworks.interop.sldworks.isldworks~activatedoc3.html)、[重建枚举](https://help.solidworks.com/2024/English/api/swconst/SOLIDWORKS.Interop.swconst~SOLIDWORKS.Interop.swconst.swRebuildOnActivation_e.html)、[跨进程窗口文字](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getwindowtexta)。
+
+## 进程巡检和退出确认
+
+从 2.2.6 起，`sw daemon orphans --pretty` 直接读取本用户的进程登记和操作系统进程信息。即使服务未运行或 COM 阻塞也能检查，无需启动 SOLIDWORKS。结果不授予进程控制权。
+
+| 字段或状态 | 含义和处理 |
+|---|---|
+| `data.records[].record` | 记录 `taskId`、SOLIDWORKS 及其发起服务的 PID 和 UTC 启动时间、`source`（`daemon` 或 `mcp`）、`phase` 和最近更新时间。`sw_connect` 返回的 `launchTaskId` 可用于关联本次启动。 |
+| `active` | 发起服务和目标进程身份均匹配，处于启动或连接阶段。进程存活不能证明 COM 可响应。 |
+| `unconfirmed` | 启动、断连或退出尚未确认。`exitRequested` 可能仍停在原生调用，`exitPending` 表示退出未确认。先查看当前窗口和任务记录，不重复请求。 |
+| `possibleOrphan` | 目标进程还在，发起服务已经退出或其 PID 已复用。用户或其他任务可能已接手，保留现场。 |
+| `preserved` | 已主动保留进程，包括用户接手、仍有文档或无法确认独占。 |
+| `exited`、`pidReused` | 原目标已经消失或 PID 已指向别的进程。服务下次启动清理对应的旧登记。 |
+| `unknown`、`warnings` | 无法确认进程身份或读取记录。保留现场，检查权限和日志。 |
+| `untrackedProcessIds` | 未匹配到登记的 SOLIDWORKS，包括旧版本、外部脚本及用户实例。一律不自动操作。 |
+
+登记位于 `%LOCALAPPDATA%\SolidworksMcp\processes-v1`。CLI 守护进程和 MCP 服务启动时检查登记。`sw daemon status` 的 `startupProcessReviewCount`、`startupProcessWarningCount` 是启动时的快照。实时核对用 `sw daemon orphans`。旧登记不会恢复退出权限。若进程在启动后、完成登记前异常中断，存活的实例只能列为未登记。
+
+独立任务务必在原会话显式释放最后一个文档。程序在卸载插件前后检查进程身份、可见窗口、文档、活动命令和其他 2.2.6 客户端的连接。守护进程或 MCP 正常退出时还要求自启动以来桌面没有新的输入，且没有其他 SOLIDWORKS 主进程。即使输入发生在别的应用中也可能取消自动退出。独立脚本和旧版客户端不能通过此机制完整识别，仍须串行工作。
+
+发送 `ExitApp()` 前记录请求。原生调用返回后最多等待 25 秒确认原进程退出。此时限无法中断已阻塞的 COM 调用。超时后原服务存活期间继续观察原进程，退出后移除登记。若原服务中断，后续启动只做巡检。禁止按名称、父进程消失、无窗口或空文档单独判断并强杀进程。

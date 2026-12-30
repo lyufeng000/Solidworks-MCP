@@ -90,39 +90,6 @@ public sealed partial class SwWorker
         return refs.ToArray();
     }
 
-    void ExitEmptySessionLaunchedInstanceBeforeSwitch(int prevPid, List<string> addInWarnings)
-    {
-        if (!launchedBySession || app == null) return;
-        var swApp = app;
-        if (Items(swApp.GetDocuments()).Length != 0)
-            throw new InvalidOperationException($"本会话自启的 SOLIDWORKS 实例（PID={prevPid}）仍有打开文档，拒绝切换以免孤立进程。");
-
-        RestoreEventSounds(swApp);
-
-        StopEvents();
-        var companions = CaptureStartupBeforeExit(addInWarnings);
-        UnloadTemporaryAddIns(addInWarnings);
-        UnloadResidentBridgeOnExit(addInWarnings);
-        bool exited = false;
-        try
-        {
-            using var proc = System.Diagnostics.Process.GetProcessById(prevPid);
-            Need(swApp.GetProcessID() == prevPid && Items(swApp.GetDocuments()).Length == 0, "旧实例或文档列表已变化，取消退出。");
-            VerifyCurrentSession();
-            swApp.ExitApp();
-            try { Marshal.FinalReleaseComObject(swApp); } catch (InvalidComObjectException) { }
-            exited = proc.WaitForExit(OwnedProcessExitTimeoutMs);
-        }
-        catch (ArgumentException) { exited = true; } // 进程已退出
-
-        if (exited) RestoreStartupAfterExit(companions, addInWarnings);
-        app = null;
-        launchedBySession = false;
-        Volatile.Write(ref connectedProcessId, 0);
-        if (!exited)
-            addInWarnings.Add($"已请求退出原自启实例 PID={prevPid}，但进程尚未完全退出。");
-    }
-
     public object OpenDocument(string path, bool readOnly) => OpenDocumentCore(path, readOnly, allowExistingForCam: false);
 
     static void RequireOpenMode(IModelDoc2 doc, bool readOnly)
@@ -254,36 +221,17 @@ public sealed partial class SwWorker
         var addInWarnings = new List<string>();
         bool processReleased = false;
         int releasedPid = 0;
-        string? releaseWarning = releaseProcess && !launchedBySession ? "保留非本会话启动的 SOLIDWORKS 实例。" : null;
-        if (releaseProcess && launchedBySession && remainingDocuments == 0 && app != null)
+        string? releaseWarning = null;
+        if (releaseProcess)
         {
-            VerifyCurrentSession();
-            var swApp = app;
-            RestoreEventSounds(swApp);
-            releasedPid = Volatile.Read(ref connectedProcessId);
-            try
+            if (!launchedBySession || app == null) releaseWarning = "保留非本会话启动或已移交的 SOLIDWORKS 实例。";
+            else if (remainingDocuments != 0) releaseWarning = "仍有文档，保留进程。";
+            else
             {
-                using var proc = System.Diagnostics.Process.GetProcessById(releasedPid);
-                if (swApp.GetProcessID() != releasedPid || Items(swApp.GetDocuments()).Length != 0)
-                    throw new InvalidOperationException("进程或文档列表已变化，取消退出。");
-                StopEvents();
-                var companions = CaptureStartupBeforeExit(addInWarnings);
-                UnloadTemporaryAddIns(addInWarnings);
-                UnloadResidentBridgeOnExit(addInWarnings);
-                if (swApp.GetProcessID() != releasedPid || Items(swApp.GetDocuments()).Length != 0)
-                    throw new InvalidOperationException("卸载后进程或文档列表已变化，取消退出。");
-                VerifyCurrentSession();
-                swApp.ExitApp();
-                app = null;
-                launchedBySession = false;
-                Volatile.Write(ref connectedProcessId, 0);
-                ResetSessionState();
-                try { Marshal.FinalReleaseComObject(swApp); } catch (InvalidComObjectException) { }
-                processReleased = proc.WaitForExit(OwnedProcessExitTimeoutMs);
-                if (processReleased) RestoreStartupAfterExit(companions, addInWarnings);
-                if (!processReleased) releaseWarning = "退出请求已发送，进程仍运行。未强制终止。";
+                releasedPid = Volatile.Read(ref connectedProcessId);
+                try { processReleased = ExitOwnedInstance(addInWarnings, false, out releaseWarning); }
+                catch (Exception ex) { releaseWarning = $"未确认 PID={releasedPid} 退出，{ex.Message}"; }
             }
-            catch (Exception ex) { releaseWarning = $"未确认实例退出：{ex.Message}"; }
         }
         return new { closed = true, title, remainingDocuments, processReleased, releaseWarning, addInWarnings, camPausedForOpen, camRestoreWarning, releasedProcessId = processReleased ? releasedPid : (int?)null };
     }

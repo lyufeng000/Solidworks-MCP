@@ -13,6 +13,16 @@ public sealed partial class SwWorker
     nint connectedFrame;
     volatile bool sessionPaused;
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct LastInput { internal uint Size, Tick; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
+
+    static uint? LastInputTick()
+    {
+        var info = new LastInput { Size = (uint)Marshal.SizeOf<LastInput>() };
+        return GetLastInputInfo(ref info) ? info.Tick : null;
+    }
+
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] static extern nint GetProcessWindowStation();
     [DllImport("user32.dll")] static extern nint GetThreadDesktop(uint threadId);
@@ -116,7 +126,7 @@ public sealed partial class SwWorker
     SessionSafetyException PauseForUser()
     {
         sessionPaused = true;
-        launchedBySession = false;
+        DetachLaunch("userTakeover");
         return new SessionSafetyException($"PID={connectedProcessId} 出现任务外文档，自动化已暂停。保留文档和进程，与用户确认后指定 processId 和 targetDocument 重新连接。",
             InteractiveSessionPolicy.Paused);
     }
@@ -148,7 +158,7 @@ public sealed partial class SwWorker
             WorkingDirectory = SwCompatibility.InstallDir, UseShellExecute = false,
             WindowStyle = ProcessWindowStyle.Normal, CreateNoWindow = false
         };
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("SOLIDWORKS 启动失败。");
+        var process = LaunchTracked(start);
         var timer = Stopwatch.StartNew();
         while (!process.HasExited && timer.Elapsed < TimeSpan.FromSeconds(60))
         {

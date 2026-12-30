@@ -16,7 +16,10 @@ internal sealed partial class SwDaemonServer : IDisposable
     readonly Lazy<Task<RuntimeContext>> runtimeTask;
 
     long lastActivityTick = Environment.TickCount64;
+    readonly object admission = new();
+    readonly ProcessLedger.Report startupScan = ProcessLedger.Local.CheckOnStartup();
     int activeRequests;
+    bool stopping;
     long requestsHandled;
     string? workerError;
 
@@ -50,7 +53,7 @@ internal sealed partial class SwDaemonServer : IDisposable
     {
         SwCompatibility.VerifyInstalledInterop();
         var catalog = new ApiCatalog();
-        var worker = new SwWorker(catalog);
+        var worker = new SwWorker(catalog) { LaunchSource = "daemon" };
         try
         {
             var tools = new SwTools(worker, catalog);
@@ -133,6 +136,18 @@ internal sealed partial class SwDaemonServer : IDisposable
 
     void TouchActivity() => Volatile.Write(ref lastActivityTick, Environment.TickCount64);
 
+    // Accepting a request and deciding to stop must be mutually exclusive.
+    bool ReserveShutdown(bool idle)
+    {
+        lock (admission)
+        {
+            if (stopping || activeRequests != (idle ? 0 : 1)) return false;
+            if (idle && Environment.TickCount64 - lastActivityTick < idleTimeout.TotalMilliseconds) return false;
+            stopping = true;
+            return true;
+        }
+    }
+
     void RequestShutdown()
     {
         try { shutdownCts.Cancel(); } catch { }
@@ -160,15 +175,11 @@ internal sealed partial class SwDaemonServer : IDisposable
                     while (!ct.IsCancellationRequested)
                     {
                         await Task.Delay(5000, ct);
-                        if (Volatile.Read(ref activeRequests) == 0)
+                        if (ReserveShutdown(idle: true))
                         {
-                            long elapsedMs = Environment.TickCount64 - Volatile.Read(ref lastActivityTick);
-                            if (elapsedMs >= idleTimeout.TotalMilliseconds)
-                            {
-                                Console.Error.WriteLine($"[sw-daemon] 空闲超过 {idleTimeout.TotalMinutes:F0} 分钟，自动优雅退出。");
-                                RequestShutdown();
-                                break;
-                            }
+                            Console.Error.WriteLine($"[sw-daemon] 空闲超过 {idleTimeout.TotalMinutes:F0} 分钟，自动优雅退出。");
+                            RequestShutdown();
+                            break;
                         }
                     }
                 }
@@ -194,6 +205,15 @@ internal sealed partial class SwDaemonServer : IDisposable
                         PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
                     await pipe.WaitForConnectionAsync(ct);
+                    lock (admission)
+                    {
+                        if (stopping)
+                        {
+                            pipe.Dispose();
+                            break;
+                        }
+                        activeRequests++;
+                    }
                     var accepted = pipe;
                     pipe = null;
 
@@ -262,7 +282,6 @@ internal sealed partial class SwDaemonServer : IDisposable
 
     async Task HandleConnectionAsync(NamedPipeServerStream pipe, CancellationToken serverCt)
     {
-        Interlocked.Increment(ref activeRequests);
         TouchActivity();
         try
         {
@@ -351,6 +370,11 @@ internal sealed partial class SwDaemonServer : IDisposable
                         break;
 
                     case "shutdown":
+                        if (!ReserveShutdown(idle: false))
+                        {
+                            resp = ErrorResponse(CliExitCodes.DaemonError, "守护进程仍有其他请求，保留当前任务。");
+                            break;
+                        }
                         triggerShutdown = true;
                         resp = new IpcResponse
                         {
@@ -390,9 +414,8 @@ internal sealed partial class SwDaemonServer : IDisposable
                         break;
                 }
 
-                await WriteResponseAsync(writer, pipe, resp);
-                if (triggerShutdown)
-                    RequestShutdown();
+                try { await WriteResponseAsync(writer, pipe, resp); }
+                finally { if (triggerShutdown) RequestShutdown(); }
             }
         }
         catch (OperationCanceledException) { }
@@ -403,7 +426,7 @@ internal sealed partial class SwDaemonServer : IDisposable
         finally
         {
             TouchActivity();
-            Interlocked.Decrement(ref activeRequests);
+            lock (admission) activeRequests--;
         }
     }
 
@@ -455,6 +478,8 @@ internal sealed partial class SwDaemonServer : IDisposable
             ["idleSeconds"] = idleSec,
             ["idleTimeoutMinutes"] = idleTimeout == Timeout.InfiniteTimeSpan ? 0 : (int)idleTimeout.TotalMinutes,
             ["requestsHandled"] = Interlocked.Read(ref requestsHandled),
+            ["startupProcessReviewCount"] = startupScan.NeedsReview,
+            ["startupProcessWarningCount"] = startupScan.Warnings.Count,
             ["workerReady"] = ready,
             ["workerError"] = currentWorkerError,
             ["swSession"] = swSession

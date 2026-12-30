@@ -1,5 +1,11 @@
 # 变更记录
 
+## 2.2.6
+
+- 按任务登记 SOLIDWORKS 和发起服务的 PID、启动时间及来源。新增只读命令 `sw daemon orphans`，服务启动时检查历史记录。
+- 显式释放、切换实例和服务正常结束时统一核对归属、其他客户端及文档状态。退出超时后保留记录，继续观察原进程，不强制结束。
+- 守护进程拒绝在其他请求进行时停止。更新 [Skill](skills/solidworks/SKILL.md)、[会话说明](docs/session-monitoring.md) 和[进程生命周期专项](tests/process_lifecycle.ps1)。
+
 ## 2.2.5
 
 - SOLIDWORKS 只允许在当前用户交互式默认桌面上正常启动和连接。拒绝 `visible=false`、隐藏或透明主窗口、不可见工作文档以及独立桌面。保留正常最小化和干涉检查进度静默。

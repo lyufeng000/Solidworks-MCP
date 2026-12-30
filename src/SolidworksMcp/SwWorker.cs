@@ -26,6 +26,7 @@ public sealed partial class SwWorker : IDisposable
     int connectedProcessId;
     string? connectedRevision;
     bool launchedBySession;
+    EventWaitHandle? attachedClient;
     long operationStarted;
 
     internal sealed record SwRotInstance(
@@ -72,17 +73,56 @@ public sealed partial class SwWorker : IDisposable
         }
         finally
         {
+            try { FinishWorker(); }
+            catch (Exception e) { Console.Error.WriteLine($"[sw-worker] 退出清理未完成，{e.Message}"); }
+            finally
+            {
+                DetachLaunch("preserved");
+                attachedClient?.Dispose();
+            }
+
+            // COM wrappers can also be held by live subscriptions and other consumers.
+
+            objects.Clear();
+            owners.Clear();
+            identities.Clear();
+            temporaryAddIns.Clear();
+            companionStartup.Clear();
+            ResetResidentBridgeState();
+            app = null;
+            CoRegisterMessageFilter(old, out _);
+        }
+    }
+
+    void FinishWorker()
+    {
+        if (app == null) return;
+        using var mutex = new Mutex(false, @"Local\SolidworksMcp.ComOperation");
+        try
+        {
+            if (!mutex.WaitOne(0)) return;
+        }
+        catch (AbandonedMutexException) { }
+        try
+        {
             bool mayCleanUp = false;
             try
             {
                 if (app != null)
                 {
                     VerifyCurrentSession();
+                    if (launchedBySession && app.GetDocumentCount() == 0)
+                    {
+                        var warnings = new List<string>();
+                        if (!ExitOwnedInstance(warnings, true, out var warning)) warnings.Add(warning!);
+                        foreach (var w in warnings) Console.Error.WriteLine($"[sw-worker] {w}");
+                        return;
+                    }
                     mayCleanUp = true;
                     RestoreEventSounds(app);
                 }
             }
-            catch (Exception ex) { Console.Error.WriteLine($"退出前无法确认会话或恢复事件声音，保留现场。{ex.Message}"); }
+            catch (Exception ex) { Console.Error.WriteLine($"退出前未完成清理，保留现场。{ex.Message}"); }
             try { StopEvents(); }
             catch (Exception ex) { Console.Error.WriteLine($"[sw-worker] 退出时停止事件订阅异常: {ex.Message}"); }
 
@@ -112,18 +152,8 @@ public sealed partial class SwWorker : IDisposable
                     Console.Error.WriteLine($"[sw-worker] 退出时恢复 CAM 异常: {ex.Message}");
                 }
             }
-
-            // COM wrappers can also be held by live subscriptions and other consumers.
-
-            objects.Clear();
-            owners.Clear();
-            identities.Clear();
-            temporaryAddIns.Clear();
-            companionStartup.Clear();
-            ResetResidentBridgeState();
-            app = null;
-            CoRegisterMessageFilter(old, out _);
         }
+        finally { mutex.ReleaseMutex(); }
     }
 
     public Task<T> Run<T>(Func<SwWorker, T> action, CancellationToken ct = default, bool quietEvents = false, bool connecting = false)
@@ -152,7 +182,12 @@ public sealed partial class SwWorker : IDisposable
         return result.Task;
     }
 
-    public void Dispose() { queue.CompleteAdding(); thread.Join(2000); }
+    public void Dispose()
+    {
+        queue.CompleteAdding();
+        if (!thread.Join(OwnedProcessExitTimeoutMs + 5000))
+            Console.Error.WriteLine("[sw-worker] 清理尚未完成。请用 sw daemon orphans 核对进程。");
+    }
 
     void PrepareSessionSwitch(List<string> warnings)
     {
@@ -164,6 +199,8 @@ public sealed partial class SwWorker : IDisposable
 
     void ResetSessionState()
     {
+        attachedClient?.Dispose();
+        attachedClient = null;
         Volatile.Write(ref connectedRevision, null);
         StopEvents();
         lock (eventLog) { eventLog.Clear(); eventSessionStart = eventSequence; }
@@ -360,7 +397,7 @@ public sealed partial class SwWorker : IDisposable
             app = null;
             previousPid = 0;
             Volatile.Write(ref connectedProcessId, 0);
-            launchedBySession = false;
+            DetachLaunch("disconnected");
             ResetSessionState();
         }
         bool explicitTarget = processId.HasValue && !string.IsNullOrWhiteSpace(targetDocument);
@@ -427,12 +464,24 @@ public sealed partial class SwWorker : IDisposable
                 VerifyCurrentSession();
                 var warning = RestoreCamIfEmpty();
                 Need(!camPausedForOpen, warning ?? "请先关闭本会话打开的文档并恢复 CAM，再切换实例。");
-                if (launchedBySession) ExitEmptySessionLaunchedInstanceBeforeSwitch(previousPid, switchWarnings);
-                else PrepareSessionSwitch(switchWarnings);
-                ResetSessionState();
+                if (launchedBySession)
+                {
+                    if (!ExitOwnedInstance(switchWarnings, false, out var exitWarning))
+                        throw new SessionSafetyException(exitWarning!);
+                }
+                else
+                {
+                    PrepareSessionSwitch(switchWarnings);
+                    ResetSessionState();
+                }
             }
-            if (spawnedNew) launchedBySession = true;
-            else if (switchedInstance || app == null) launchedBySession = false;
+            if (spawnedNew)
+            {
+                launchedBySession = true;
+                ledger.Mark(launchRecord!, "connected");
+            }
+            else if (!launchedBySession)
+                attachedClient ??= AttachClient(chosenPid);
 
             app = chosenSw;
             adoptedChosen = true;
@@ -492,6 +541,7 @@ public sealed partial class SwWorker : IDisposable
                 switchedInstance,
                 addInWarnings = switchWarnings,
                 launchedBySession,
+                launchTaskId = launchRecord?.TaskId,
                 visible = true,
                 desktop = @"WinSta0\Default",
                 collaborationMode,
@@ -502,6 +552,8 @@ public sealed partial class SwWorker : IDisposable
         }
         finally
         {
+            if (!adoptedChosen && !launchedBySession && launchRecord != null)
+                DetachLaunch("startupUnconfirmed");
             foreach (var inst in instances)
             {
                 if (inst.Sw != null && !Same(inst.Sw, chosenSw) && !Same(inst.Sw, app))

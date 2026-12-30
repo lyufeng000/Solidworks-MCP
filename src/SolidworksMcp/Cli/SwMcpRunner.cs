@@ -118,6 +118,7 @@ internal static class SwMcpRunner
 
         SwCompatibility.VerifyInstalledInterop();
         using var output = OpenProtocolOutput();
+        ProcessLedger.Local.CheckOnStartup();
         var builder = Host.CreateApplicationBuilder(args);
         builder.Logging.ClearProviders();
         builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);

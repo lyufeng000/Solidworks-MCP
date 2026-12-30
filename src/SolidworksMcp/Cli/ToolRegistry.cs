@@ -47,7 +47,7 @@ internal static class ToolRegistry
 {
     public static readonly GroupInfo[] Groups =
     [
-        new("daemon", "守护进程", "管理热驻留命名管道守护进程（status / start / stop / restart / serve）"),
+        new("daemon", "守护进程", "管理热驻留命名管道守护进程（status / orphans / start / stop / restart / serve）"),
         new("doc", "会话与文档", "会话、插件、常驻桥接/撤销/追踪、文档、工程图视图和标注、事件与覆盖统计"),
         new("sketch", "草图", "二维草图与三维点线、样条曲线、几何关系、驱动尺寸与完全定义"),
         new("feature", "三维特征", "特征树、基准面、实体建模、ScanTo3D 网格重建与 FeatureWorks 特征识别"),

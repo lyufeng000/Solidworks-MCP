@@ -139,6 +139,7 @@ internal static class CliHelp
         sb.AppendLine();
         sb.AppendLine("子命令:");
         sb.AppendLine("  status                          查询守护进程运行状态、PID、空闲时长与 SW 会话（不自动启动）");
+        sb.AppendLine("  orphans [--pretty]              只读核对进程归属和退出状态，不启动守护进程、不连接或结束 SW");
         sb.AppendLine("  start   [--idle-minutes <N>]    启动后台常驻守护进程（默认空闲 30 分钟自动优雅退出）");
         sb.AppendLine("  stop                            优雅停止守护进程（不强杀已打开的 SOLIDWORKS 进程）");
         sb.AppendLine("  restart [--idle-minutes <N>]    重启守护进程");
