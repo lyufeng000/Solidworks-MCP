@@ -286,7 +286,7 @@
     },
     {
       "name": "sw_connect",
-      "description": "仅连接当前交互式默认桌面上的可见、不透明 SOLIDWORKS 实例。禁止隐藏实例和独立桌面，visible=false 会被拒绝。首次连接多个可用实例时指定 processId 或 targetDocument（路径、文件名、标题子串）。launch=true 仅在没有运行进程时正常可见启动。任务外文档出现后保留现场，与用户确认后指定原 processId 和 targetDocument 恢复。closeEmptyInstances 不关闭其他实例。",
+      "description": "仅连接当前交互式默认桌面上的可见、不透明 SOLIDWORKS 实例。禁止隐藏实例和独立桌面，visible=false 会被拒绝。首次连接多个可用实例时指定 processId 或 targetDocument（路径、文件名、标题子串）。launch=true 仅在没有运行进程时正常可见启动。指定 targetDocument 时仅授权匹配文档，不影响同实例其他文档；需要授权新目标时可再次指定 processId 和 targetDocument。closeEmptyInstances 不关闭其他实例。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -321,7 +321,7 @@
     },
     {
       "name": "sw_documents",
-      "description": "列出打开文档、可见性 visible、活动状态、修改状态、只读状态、当前选中实体数量 selectionCount、正在编辑的活动草图 activeSketch 和会话句柄。",
+      "description": "只读列出打开文档、可见性 visible、授权状态 authorized/external、当前配置 configuration、活动状态、修改状态、只读状态、当前选中实体数量 selectionCount、正在编辑的活动草图 activeSketch 和会话句柄；存在任务外文档时仍可用于诊断。",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -332,7 +332,7 @@
     },
     {
       "name": "sw_session_status",
-      "description": "独立于 COM 队列读取已连接 SW 进程、本机所有运行中 SW 实例列表 allProcesses、可见对话框及任务外文档暂停标记 automationPaused。COM 等待时仍可查询。只读，不点击、不关闭、不自动重试建模。",
+      "description": "独立于 COM 队列读取已连接 SW 进程、本机所有运行中 SW 实例列表 allProcesses、可见对话框及最近一次会话核验的文档归属与暂停状态（documentOwnershipChecked=false 表示未主动扫描 COM 文档）。COM 等待时仍可查询。只读，不点击、不关闭、不自动重试建模。",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -403,7 +403,7 @@
     },
     {
       "name": "sw_document_close",
-      "description": "关闭指定文档并释放其文件锁。默认拒绝丢失未保存更改；明确丢弃才传 discardChanges=true。确认无人接手后，releaseProcess=true 仅尝试正常退出本会话启动的空闲实例。发现任务外文档时暂停并保留进程。",
+      "description": "关闭指定文档并释放其文件锁。默认拒绝丢失未保存更改；明确丢弃才传 discardChanges=true。确认无人接手后，releaseProcess=true 仅尝试正常退出本会话启动的空闲实例。曾出现任务外文档时保留进程并拒绝操作未授权文档。",
       "inputSchema": {
         "type": "object",
         "properties": {

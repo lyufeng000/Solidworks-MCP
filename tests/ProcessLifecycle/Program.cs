@@ -7,21 +7,23 @@ namespace SolidworksMcp;
 // Tests the production lifecycle and ledger against real disposable OS processes.
 // Only the CAD/desktop boundary and input clock are simulated. No SW references.
 sealed class SessionSafetyException(string message) : InvalidOperationException(message);
+public enum SessionAccessLevel { Diagnostic, ReadOnlyTarget, Interactive, ProcessRelease }
 
 public sealed partial class SwWorker
 {
     const int OwnedProcessExitTimeoutMs = 150;
-    bool launchedBySession, sessionPaused, competingProcess, blocked, unexpected;
+    bool launchedBySession, sessionPaused, externalDocumentObserved, competingProcess, blocked, unexpected;
     int connectedProcessId;
     nint connectedFrame = 1;
     uint? input = 1;
     uint? LastInputTick() => input;
     bool OtherSwProcesses(int _) => competingProcess;
     bool IsWindowEnabled(nint _) => !blocked;
-    void VerifyCurrentSession()
+    void VerifyCurrentSession(SessionAccessLevel access = SessionAccessLevel.Interactive)
     {
-        if (unexpected)
+        if (unexpected || (access == SessionAccessLevel.ProcessRelease && externalDocumentObserved))
         {
+            externalDocumentObserved = true;
             sessionPaused = true;
             DetachLaunch("userTakeover");
             throw new SessionSafetyException("takeover");
@@ -128,6 +130,7 @@ public sealed partial class SwWorker
                     {
                         w.launchedBySession = false; w.Reject("borrowed"); w.launchedBySession = true;
                         w.sessionPaused = true; w.Reject("paused"); w.sessionPaused = false;
+                        w.externalDocumentObserved = true; w.Reject("external document observed"); w.externalDocumentObserved = false;
                         w.launchRecord = entry with { StartedUtcTicks = entry.StartedUtcTicks + 1 };
                         w.Reject("wrong birth"); w.launchRecord = entry;
                         w.input = null; w.Reject("unknown input"); w.input = 2; w.Reject("new input"); w.input = 1;

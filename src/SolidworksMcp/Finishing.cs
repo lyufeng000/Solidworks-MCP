@@ -92,7 +92,7 @@ public sealed partial class SwWorker
 
     public object ComponentEntity(string document, string component, string sourceEntity)
     {
-        Document(document, false); var c = Required<IComponent2>(Resolve(component), "组件");
+        Document(document, false, allowReferencedComponent: true); var c = Required<IComponent2>(Resolve(component), "组件");
         Need(owners[component] == document, "组件属于其他装配。");
         var source = Resolve(sourceEntity); var model = c.GetModelDoc2();
         Need(model != null, "组件未解析，先通过 API 解析轻化组件。");

@@ -110,7 +110,7 @@ public sealed partial class SwWorker : IDisposable
             {
                 if (app != null)
                 {
-                    VerifyCurrentSession();
+                    VerifyCurrentSession(SessionAccessLevel.ProcessRelease);
                     if (launchedBySession && app.GetDocumentCount() == 0)
                     {
                         var warnings = new List<string>();
@@ -156,7 +156,13 @@ public sealed partial class SwWorker : IDisposable
         finally { mutex.ReleaseMutex(); }
     }
 
-    public Task<T> Run<T>(Func<SwWorker, T> action, CancellationToken ct = default, bool quietEvents = false, bool connecting = false)
+    public Task<T> Run<T>(
+        Func<SwWorker, T> action,
+        CancellationToken ct = default,
+        bool quietEvents = false,
+        bool connecting = false,
+        SessionAccessLevel access = SessionAccessLevel.Interactive,
+        string? targetDocument = null)
     {
         var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
         queue.Add(() =>
@@ -172,7 +178,7 @@ public sealed partial class SwWorker : IDisposable
                 if (!acquired) throw new InvalidOperationException("另一 MCP 会话仍在操作 SOLIDWORKS，请稍后读取状态。");
                 if (ct.IsCancellationRequested) { result.TrySetCanceled(ct); return; }
                 Interlocked.Exchange(ref operationStarted, System.Environment.TickCount64);
-                if (app != null && !connecting) VerifyCurrentSession();
+                if (app != null && !connecting) VerifyCurrentSession(access, targetDocument);
                 result.TrySetResult(quietEvents ? WithoutEventSounds(() => action(this)) : action(this));
             }
             catch (TargetInvocationException e) { result.TrySetException(e.InnerException ?? e); }
@@ -219,8 +225,11 @@ public sealed partial class SwWorker : IDisposable
         ownedDocuments.Clear();
         sessionOpenedDocuments.Clear();
         baselineDocuments.Clear();
+        authorizedIdentities.Clear();
         connectedFrame = 0;
         sessionPaused = false;
+        externalDocumentObserved = false;
+        lastSessionObservation = null;
     }
 
     internal List<SwRotInstance> DiscoverRotInstances(IReadOnlyDictionary<int, SwProcessWindowInfo> winMap, int? requestedPid)
@@ -380,6 +389,39 @@ public sealed partial class SwWorker : IDisposable
         return best;
     }
 
+    static int MatchSingleDocumentScore(IModelDoc2 doc, string query)
+    {
+        string? fullQuery = null;
+        try { if (Path.IsPathFullyQualified(query)) fullQuery = Path.GetFullPath(query); }
+        catch { }
+
+        string path = doc.GetPathName() ?? "";
+        string title = doc.GetTitle() ?? "";
+        if (!string.IsNullOrEmpty(fullQuery))
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(path) && string.Equals(Path.GetFullPath(path), fullQuery, StringComparison.OrdinalIgnoreCase))
+                    return 4;
+            }
+            catch { }
+            return 0;
+        }
+        int score = 0;
+        if (!string.IsNullOrEmpty(path))
+        {
+            if (string.Equals(Path.GetFileName(path), query, StringComparison.OrdinalIgnoreCase))
+                score = Math.Max(score, 3);
+            else if (path.Contains(query, StringComparison.OrdinalIgnoreCase))
+                score = Math.Max(score, 2);
+        }
+        if (string.Equals(title, query, StringComparison.OrdinalIgnoreCase))
+            score = Math.Max(score, 3);
+        else if (title.Contains(query, StringComparison.OrdinalIgnoreCase))
+            score = Math.Max(score, 1);
+        return score;
+    }
+
     public ISldWorks App => app ?? throw new InvalidOperationException("尚未连接，请调用 sw_connect。");
 
     public object Connect(bool launch = false, bool visible = true, int? processId = null, string? targetDocument = null, bool closeEmptyInstances = false)
@@ -400,9 +442,7 @@ public sealed partial class SwWorker : IDisposable
             DetachLaunch("disconnected");
             ResetSessionState();
         }
-        bool explicitTarget = processId.HasValue && !string.IsNullOrWhiteSpace(targetDocument);
-        if (app != null && !sessionPaused) VerifyCurrentSession();
-        if (sessionPaused && (!explicitTarget || processId != previousPid)) throw PauseForUser();
+        if (app != null) VerifyCurrentSession(SessionAccessLevel.Diagnostic);
         var instances = DiscoverRotInstances(winMap, processId);
 
         ISldWorks? chosenSw = null;
@@ -490,16 +530,56 @@ public sealed partial class SwWorker : IDisposable
             Volatile.Write(ref connectedRevision, revision);
 
             // Repeating an unqualified connect must not absorb new user documents.
-            if (previousPid == 0 || switchedInstance || sessionPaused)
+            bool hasExplicitTarget = !string.IsNullOrWhiteSpace(targetDocument);
+            if (previousPid == 0 || switchedInstance)
             {
                 baselineDocuments.Clear();
+                authorizedIdentities.Clear();
                 // A new process must start empty. A document arriving during startup
-                // belongs to the user and must latch the same pause as a later open.
+                // belongs to the user and remains outside the authorized set.
                 if (!spawnedNew)
-                    foreach (var doc in visibleDocs) baselineDocuments.Add(Ref(doc));
+                {
+                    if (hasExplicitTarget)
+                    {
+                        var docMatches = visibleDocs
+                            .Select(doc => (Doc: doc, Score: MatchSingleDocumentScore(doc, targetDocument!)))
+                            .Where(x => x.Score > 0)
+                            .OrderByDescending(x => x.Score)
+                            .ToArray();
+                        if (docMatches.Length == 0 || (docMatches.Length > 1 && docMatches[0].Score == docMatches[1].Score))
+                            throw new SessionSafetyException("在所选实例中没有唯一匹配 targetDocument 的可见文档，请核对文档路径或标题。");
+                        var matched = docMatches[0].Doc;
+                        var matchedId = Ref(matched);
+                        baselineDocuments.Add(matchedId);
+                        TrackAuthorizedDocument(matched, matchedId);
+                    }
+                    else
+                    {
+                        foreach (var doc in visibleDocs)
+                        {
+                            var id = Ref(doc);
+                            baselineDocuments.Add(id);
+                            TrackAuthorizedDocument(doc, id);
+                        }
+                    }
+                }
                 sessionPaused = false;
             }
-            VerifyCurrentSession();
+            else if (hasExplicitTarget)
+            {
+                var docMatches = visibleDocs
+                    .Select(doc => (Doc: doc, Score: MatchSingleDocumentScore(doc, targetDocument!)))
+                    .Where(x => x.Score > 0)
+                    .OrderByDescending(x => x.Score)
+                    .ToArray();
+                if (docMatches.Length == 0 || (docMatches.Length > 1 && docMatches[0].Score == docMatches[1].Score))
+                    throw new SessionSafetyException("在所选实例中没有唯一匹配 targetDocument 的可见文档，请核对文档路径或标题。");
+                var matched = docMatches[0].Doc;
+                var matchedId = Ref(matched);
+                baselineDocuments.Add(matchedId);
+                TrackAuthorizedDocument(matched, matchedId);
+            }
+            VerifyCurrentSession(SessionAccessLevel.Diagnostic);
             var closedEmptyProcessIds = Array.Empty<int>();
             var docInfos = Documents();
             bool hasUserOpenedDocs = visibleDocs.Any(doc =>
@@ -614,6 +694,11 @@ public sealed partial class SwWorker : IDisposable
         }
         catch { }
 
+        var workingDocs = TryGetWorkingDocuments();
+        bool isTopLevel = workingDocs.Any(w => Same(w, doc));
+        bool authorized = IsAuthorizedDocument(docId, doc, workingDocs, allowReferencedComponent: true);
+        bool external = isTopLevel && !IsAuthorizedTopLevelId(docId);
+
         return new
         {
             document = docId,
@@ -626,17 +711,29 @@ public sealed partial class SwWorker : IDisposable
             visible = doc.Visible,
             createdBySession = ownedDocuments.Contains(docId),
             openedBySession = sessionOpenedDocuments.Contains(docId),
+            authorized,
+            external,
+            configuration = TryReadConfigurationName(doc),
             readOnly,
             selectionCount,
             activeSketch
         };
     }
 
-    public IModelDoc2 Document(string id, bool active = true)
+    public IModelDoc2 Document(string id, bool active = true, bool allowReferencedComponent = false)
     {
         var doc = Resolve(id) as IModelDoc2 ?? throw new ArgumentException("document 必须是 IModelDoc2 句柄。");
-        if (!Items(App.GetDocuments()).Any(o => Same(o, doc))) throw new InvalidOperationException("文档已关闭，句柄失效。");
-        RequireVisibleDocument(doc);
+        if (!Items(App.GetDocuments()).Any(o => Same(o, doc)))
+        {
+            ForgetDocumentHandles(id);
+            throw new InvalidOperationException("文档已关闭，句柄失效。");
+        }
+        var workingDocs = TryGetWorkingDocuments();
+        bool isTopLevel = workingDocs.Any(w => Same(w, doc));
+        if (!IsAuthorizedDocument(id, doc, workingDocs, allowReferencedComponent))
+            throw DenyUnauthorizedDocument(doc.GetTitle());
+        if (!allowReferencedComponent || isTopLevel)
+            RequireVisibleDocument(doc);
         if (active && !Same(doc, App.ActiveDoc)) throw new InvalidOperationException("目标文档当前未激活；先调用 sw_document_activate，防止修改错误文档。");
         return doc;
     }
@@ -711,7 +808,7 @@ public sealed partial class SwWorker : IDisposable
             y = Marshal.GetIUnknownForObject(b);
             return x == y;
         }
-        catch (InvalidComObjectException) { return false; }
+        catch (Exception ex) when (ex is InvalidComObjectException or COMException) { return false; }
         finally
         {
             if (x != 0) Marshal.Release(x);
@@ -724,8 +821,9 @@ public sealed partial class SwWorker : IDisposable
     {
         if (ApiInvocationPolicy.Blocked(interfaceName, member, operation))
             throw new ArgumentException(ApiInvocationPolicy.Reason);
+        bool safeReadOnly = ApiInvocationPolicy.IsSafeReadOnlyCall(interfaceName, member, operation);
         var obj = Resolve(handle);
-        if (owners[handle] is { } documentOwner) Document(documentOwner, false);
+        if (owners[handle] is { } documentOwner) Document(documentOwner, false, allowReferencedComponent: safeReadOnly);
         var t = catalog.Interface(interfaceName);
         if (ApiCatalog.MetadataOnly(t.Assembly)) throw new ArgumentException("此库仅供查询元数据，不支持直接调用。");
         if (!t.IsInstanceOfType(obj)) throw new ArgumentException($"对象不支持 {interfaceName}。");
@@ -733,7 +831,7 @@ public sealed partial class SwWorker : IDisposable
         if (operation != "get")
         {
             if (expectedDocument == null) throw new ArgumentException("call/set 必须提供 expectedDocument；无文档的应用级调用使用 session。");
-            if (expectedDocument != "session") Document(expectedDocument);
+            if (expectedDocument != "session") Document(expectedDocument, active: !safeReadOnly, allowReferencedComponent: safeReadOnly);
             else if (owners[handle] != null) throw new ArgumentException("文档对象必须提供实际 expectedDocument，不能使用 session。");
             if (owners[handle] is { } owner && expectedDocument != owner) throw new ArgumentException("对象属于其他文档。");
         }
@@ -755,7 +853,7 @@ public sealed partial class SwWorker : IDisposable
                 string.Equals(x.Name, p.Name, StringComparison.OrdinalIgnoreCase) || (operation == "set" && i == pars.Length - 1 && x.Name.Equals("value", StringComparison.OrdinalIgnoreCase))).ToArray() : [];
             if (matches.Length > 1) throw new ArgumentException($"参数 {p.Name} 重复；属性赋值统一使用 value。");
             var found = matches.FirstOrDefault();
-            if (found.Value.ValueKind != JsonValueKind.Undefined) values[i] = Decode(found.Value, pt);
+            if (found.Value.ValueKind != JsonValueKind.Undefined) values[i] = Decode(found.Value, pt, safeReadOnly);
             else if (p.IsOut && !p.IsIn) values[i] = pt.IsValueType ? Activator.CreateInstance(pt) : null;
             else if (p.IsOptional) values[i] = Type.Missing;
             else throw new ArgumentException($"缺少参数 {p.Name} ({ApiCatalog.TypeName(pt)})。");
@@ -767,7 +865,7 @@ public sealed partial class SwWorker : IDisposable
         return new { value = Pack(result, ownerId), outParameters = outputs, note = "返回值仅表示 API 调用结果；建模完成后必须 sw_validate。" };
     }
 
-    object? Decode(JsonElement e, Type type)
+    object? Decode(JsonElement e, Type type, bool allowReferencedComponent = false)
     {
         if (e.ValueKind == JsonValueKind.Null)
         {
@@ -780,7 +878,7 @@ public sealed partial class SwWorker : IDisposable
             {
                 var id = reference.GetString()!;
                 var resolved = Resolve(id);
-                if (owners[id] is { } owner) Document(owner, false);
+                if (owners[id] is { } owner) Document(owner, false, allowReferencedComponent: allowReferencedComponent);
                 return resolved;
             }
             if (e.TryGetProperty("$enum", out var en))
@@ -797,7 +895,7 @@ public sealed partial class SwWorker : IDisposable
                 var element = at.GetString() switch { "Double" => typeof(double), "Single" => typeof(float), "Boolean" => typeof(bool), "Int16" => typeof(short), "Int64" => typeof(long), "Int32" => typeof(int), "String" => typeof(string), "Object" => typeof(object), "Dispatch" => typeof(DispatchWrapper), "Byte" => typeof(byte), _ => throw new ArgumentException("$array 支持 Double/Single/Boolean/Int16/Int32/Int64/String/Object/Dispatch/Byte。") };
                 var items = e.GetProperty("items").EnumerateArray().ToArray();
                 var a = Array.CreateInstance(element, items.Length);
-                for (int i = 0; i < items.Length; i++) a.SetValue(element == typeof(DispatchWrapper) ? new DispatchWrapper(Decode(items[i], typeof(object))) : Decode(items[i], element), i);
+                for (int i = 0; i < items.Length; i++) a.SetValue(element == typeof(DispatchWrapper) ? new DispatchWrapper(Decode(items[i], typeof(object), allowReferencedComponent)) : Decode(items[i], element, allowReferencedComponent), i);
                 return a;
             }
             throw new ArgumentException("COM 对象请使用 {$ref:句柄}，数组使用 {$array:类型,items:[]}。");
@@ -806,7 +904,7 @@ public sealed partial class SwWorker : IDisposable
         {
             var element = type.IsArray ? type.GetElementType()! : typeof(object);
             var items = e.EnumerateArray().ToArray(); var array = Array.CreateInstance(element, items.Length);
-            for (int i = 0; i < items.Length; i++) array.SetValue(Decode(items[i], element), i);
+            for (int i = 0; i < items.Length; i++) array.SetValue(Decode(items[i], element, allowReferencedComponent), i);
             return array;
         }
         if (type == typeof(object)) return e.ValueKind switch { JsonValueKind.String => e.GetString(), JsonValueKind.True => true, JsonValueKind.False => false, JsonValueKind.Number => e.TryGetInt32(out var n) ? (object)n : e.GetDouble(), _ => throw new ArgumentException("不支持的 JSON 值。") };

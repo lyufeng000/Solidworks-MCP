@@ -20,7 +20,7 @@
 
 ### 旧安装缺少受管清单时
 
-在 PowerShell 7 x64 中使用来自可信 2.2.6 发行包或新版 Skill 的 `update.ps1`。先运行 `pwsh -NoProfile -File .\update.ps1 status`。只有旧版安装脚本标记、启动器副本、程序集、内置 Skill 和 SW 2026 目标一致，才会返回 `confirm_migration`。这些证据只能识别目录布局。请独立确认该命令入口来自可信安装。
+在 PowerShell 7 x64 中使用来自可信 2.2.7 发行包或新版 Skill 的 `update.ps1`。先运行 `pwsh -NoProfile -File .\update.ps1 status`。只有旧版安装脚本标记、启动器副本、程序集、内置 Skill 和 SW 2026 目标一致，才会返回 `confirm_migration`。这些证据只能识别目录布局。请独立确认该命令入口来自可信安装。
 
 获准后运行 `pwsh -NoProfile -File .\update.ps1 apply -Migrate`。旧版保留在原目录，原固定入口仅替换 `sw.cfg`。使用 `sw update rollback` 可切回旧版。老版本没有更新命令时，继续用独立脚本。自定义入口加 `-BinDir`。参见[更新与恢复](../skills/solidworks/references/installation.md#更新与恢复)。
 
@@ -29,8 +29,8 @@
 在源码根目录用 PowerShell 7 执行以下示例。它不会替换旧命令入口或全局 Skill。通过绝对路径调用新版本可避免 PATH 顺序造成混淆。
 
 ```powershell
-$app = Join-Path $env:LOCALAPPDATA 'SolidworksCli\2.2.6\app'
-$bin = Join-Path $env:LOCALAPPDATA 'SolidworksCli\2.2.6\commands'
+$app = Join-Path $env:LOCALAPPDATA 'SolidworksCli\2.2.7\app'
+$bin = Join-Path $env:LOCALAPPDATA 'SolidworksCli\2.2.7\commands'
 .\scripts\install-cli.ps1 -TargetYear 2026 -AppDir $app -BinDir $bin -SkipSkillSync -SkipPathUpdate
 & (Join-Path $bin 'sw.exe') doctor
 ```

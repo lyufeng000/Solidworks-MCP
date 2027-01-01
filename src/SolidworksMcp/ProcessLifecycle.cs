@@ -61,11 +61,11 @@ public sealed partial class SwWorker
     // Never infer ownership from a PID file, an empty frame, or a prior worker.
     void RequireOwnedIdle(bool automatic)
     {
-        if (!launchedBySession || sessionPaused || launchRecord is not { } entry || ownedProcess is not { } process ||
+        if (!launchedBySession || sessionPaused || externalDocumentObserved || launchRecord is not { } entry || ownedProcess is not { } process ||
             connectedProcessId != entry.ProcessId || process.Id != entry.ProcessId || process.HasExited ||
             ProcessLedger.Birth(process) != entry.StartedUtcTicks || HasOtherClient(entry))
             throw new SessionSafetyException("无法确认独占本会话启动的实例，保留进程。");
-        VerifyCurrentSession();
+        VerifyCurrentSession(SessionAccessLevel.ProcessRelease);
         if (!IsWindowEnabled(connectedFrame) || App.GetDocumentCount() != 0 || App.ActiveDoc != null ||
             Items(App.GetDocuments()).Length != 0)
             throw new SessionSafetyException("实例有文档、弹窗或正在处理命令，保留进程。");

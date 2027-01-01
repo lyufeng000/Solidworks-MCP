@@ -4,7 +4,10 @@
 
 | 字段 | 含义 |
 |---|---|
-| `automationPaused` | 本会话已检测到任务外文档，暂停后续操作。不会主动扫描文档或中断正在执行的原厂调用 |
+| `automationPaused` | 最近一次 COM 核验时，当前活动窗口是否位于任务外文档（仅暂停变更与激活，用户切回已授权文档后自动清除） |
+| `documentOwnershipChecked` | 固定为 `false`，明确提示 `sw_session_status` 不扫描 COM 文档；实时文档归属请调用 `sw_documents` |
+| `externalDocumentObserved` / `unexpectedDocuments` / `authorizedDocuments` | 本会话是否观测过任务外文档（为 `true` 时永不自动退出进程），以及最近一次核验记录的任务外与已授权文档摘要 |
+| `pauseReason` / `lastSessionCheckUtc` | 最近一次暂停原因与 COM 会话核验时间（ISO-8601 UTC） |
 | `processAlive` | 已连接的进程当前是否存在 |
 | `comOperationRunning` / `operationElapsedMs` | 本服务是否正在执行 COM 操作，以及已用时间 |
 | `potentiallyBlocked` | 检测到真正阻塞主窗口或所属窗口的模态弹窗（`blockedOwner=true`、无主对话窗伴随主窗口被禁用、或顶层带标题主窗口被禁用）；非模态信息/介绍窗不会触发此标记，不等同于进程崩溃 |
@@ -24,10 +27,10 @@
 
 自 2.2.5 起，所有 Agent 和子代理禁止使用隐藏实例和独立桌面。CLI、MCP、COM、脚本、宏和实机测试遵守同一规则。只允许当前用户交互式默认桌面 `WinSta0\Default` 上可见、不透明的主窗口。正常最小化本任务窗口不影响连接。不得通过隐藏工作文档、透明化、移出屏幕或切换桌面规避检查。
 
-1. 先查 `sw doc status`。`allProcesses` 只表示进程存在。检测到进程但无法确认可用主窗口时不重复启动。没有进程时可用 `sw doc connect --launch true` 正常启动，服务仅等待本次启动的 PID。
-2. 多个可用实例首次连接时，指定 `--process-id` 或 `--target-document`。已连接时默认保留当前进程。文件在其他实例打开时，核实归属后才可显式切换。
+1. 先查 `sw doc status`。`allProcesses` 只表示进程存在，`documentOwnershipChecked=false` 表示尚未扫描 COM 文档。检测到进程但无法确认可用主窗口时不重复启动。没有进程时可用 `sw doc connect --launch true` 正常启动，服务仅等待本次启动的 PID。
+2. 多个可用实例首次连接时，指定 `--process-id` 或 `--target-document`。指定 `--target-document` 时仅授权匹配的可见文档，不吞并同实例其他文档。已连接时默认保留当前进程；文件在其他实例打开时，核实归属后才可显式切换。
 3. 收到 `SW_INTERACTIVE_SESSION_REQUIRED`，停止操作并核对桌面、窗口和文档。服务不会强制显示用户的窗口。`visible=false` 会在连接前被拒绝。
-4. 收到 `SW_SESSION_PAUSED` 或发现用户接手，保留文档和进程。禁止自动重试、保存、关闭、切换或结束进程。与用户确认后，用 `sw doc connect --process-id <原PID> --target-document <确认的文档路径或标题>` 恢复，再执行 `sw doc list` 核实当前文档。该进程不再由服务自动退出。
+4. 同实例出现任务外文档后，服务立即解除自动退进程权限并按文档级边界处理：`sw doc list` 与对已授权文档（及其引用子模型）的无副作用只读查询继续放行；若当前活动窗口位于任务外文档，变更、重建、激活或截图操作返回 `SW_SESSION_PAUSED` 以避免抢占焦点，用户切回已授权文档后自动恢复，无需重复重连。禁止操作、保存或关闭未授权文档，装配体保存前亦会拦截与任务外文档共享的未保存修改零件；如需授权新目标文档，与用户确认后执行 `sw doc connect --process-id <原PID> --target-document <确认的文档路径或标题>`。
 
 服务在连接及每个排队的 SOLIDWORKS 操作前检查主窗口和工作文档，在关闭与退出前再次核对。工作文档按[模型窗口](https://help.solidworks.com/2025/English/api/sldworksapi/SolidWorks.Interop.sldworks~SolidWorks.Interop.sldworks.IFrame~ModelWindows.html)区分，不把装配体隐式加载的零件视为用户另开的文档。新建和打开前检查[文档可见性设置](https://help.solidworks.com/2013/English/Api/sldworksapi/SolidWorks.Interop.sldworks~SolidWorks.Interop.sldworks.ISldWorks~GetDocumentVisible.html)。保护按操作边界生效，无法强行中断已进入 SOLIDWORKS 的调用，亦不能识别同一窗口内所有人工操作。外部脚本须自行遵守规则。
 

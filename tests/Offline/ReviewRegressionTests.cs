@@ -136,6 +136,50 @@ static class ReviewRegressionTests
         foreach (string id in new[] { "existing", "new", "opened", "unexpected" })
             if (InteractiveSessionPolicy.IsUnexpected(id, ["existing"], ["new"], ["opened"]) != (id == "unexpected"))
                 throw new Exception("document ownership " + id);
+        // Document-scoped collaboration policy matrix (Scheme 1)
+        foreach (bool hasUnexpected in new[] { false, true })
+        foreach (bool everObserved in new[] { false, true })
+        foreach (bool activeUnexpected in new[] { false, true })
+        foreach (bool targetAuthorized in new[] { false, true })
+        {
+            if (InteractiveSessionPolicy.EvaluateAccess(SessionAccessLevel.Diagnostic, hasUnexpected, everObserved, activeUnexpected, targetAuthorized)
+                != SessionDecisionKind.Allow)
+                throw new Exception("diagnostic must always be allowed on a valid interactive frame");
+
+            var ro = InteractiveSessionPolicy.EvaluateAccess(SessionAccessLevel.ReadOnlyTarget, hasUnexpected, everObserved, activeUnexpected, targetAuthorized);
+            if (ro != (targetAuthorized ? SessionDecisionKind.Allow : SessionDecisionKind.DenyUnauthorizedDocument))
+                throw new Exception($"readonly policy mismatch: targetAuthorized={targetAuthorized}, got={ro}");
+
+            var interactive = InteractiveSessionPolicy.EvaluateAccess(SessionAccessLevel.Interactive, hasUnexpected, everObserved, activeUnexpected, targetAuthorized);
+            var expectedInteractive = !targetAuthorized
+                ? SessionDecisionKind.DenyUnauthorizedDocument
+                : activeUnexpected
+                    ? SessionDecisionKind.PauseExternalActive
+                    : SessionDecisionKind.Allow;
+            if (interactive != expectedInteractive)
+                throw new Exception($"interactive policy mismatch: expected={expectedInteractive}, got={interactive}");
+
+            var release = InteractiveSessionPolicy.EvaluateAccess(SessionAccessLevel.ProcessRelease, hasUnexpected, everObserved, activeUnexpected, targetAuthorized);
+            var expectedRelease = hasUnexpected || everObserved
+                ? SessionDecisionKind.DenyProcessRelease
+                : SessionDecisionKind.Allow;
+            if (release != expectedRelease)
+                throw new Exception($"process release policy mismatch: expected={expectedRelease}, got={release}");
+        }
+        // Safe read-only COM invocation allowlist vs blocked / mutating calls
+        if (!ApiInvocationPolicy.IsSafeReadOnlyCall("IModelDocExtension", "CreateMassProperty2", "call") ||
+            !ApiInvocationPolicy.IsSafeReadOnlyCall("IModelDocExtension", "GetMassProperties2", "call") ||
+            !ApiInvocationPolicy.IsSafeReadOnlyCall("IMassProperty2", "CenterOfMass", "get") ||
+            !ApiInvocationPolicy.IsSafeReadOnlyCall("IMassProperty2", "Mass", "get") ||
+            !ApiInvocationPolicy.IsSafeReadOnlyCall("IComponent2", "GetModelDoc2", "call") ||
+            !ApiInvocationPolicy.IsSafeReadOnlyCall("ICustomPropertyManager", "Get6", "call") ||
+            ApiInvocationPolicy.IsSafeReadOnlyCall("IModelDoc2", "ForceRebuild3", "call") ||
+            ApiInvocationPolicy.IsSafeReadOnlyCall("IModelDoc2", "ClearSelection2", "call") ||
+            ApiInvocationPolicy.IsSafeReadOnlyCall("ISldWorks", "ActivateDoc3", "call") ||
+            ApiInvocationPolicy.IsSafeReadOnlyCall("ISldWorks", "Visible", "set") ||
+            ApiInvocationPolicy.IsSafeReadOnlyCall("IMassProperty2", "UseSystemUnits", "set") ||
+            ApiInvocationPolicy.IsSafeReadOnlyCall("IModelDoc2", "Save3", "call"))
+            throw new Exception("safe read-only COM allowlist policy");
         var hidden = ActionSupport.CheckArguments("sw_connect", new() { ["visible"] = false, ["launch"] = true });
         if (hidden?["errorCode"]?.ToString() != "SW_INTERACTIVE_SESSION_REQUIRED" ||
             hidden["sideEffects"]?.GetValue<bool>() != false ||

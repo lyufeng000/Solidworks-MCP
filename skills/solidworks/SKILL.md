@@ -4,7 +4,7 @@ description: 使用本机 `sw` CLI（极速薄客户端 + 热命名管道守护�
 metadata:
   compatibility: Windows x64, SOLIDWORKS 2026 and matching sw CLI. Use PowerShell 7 x64 for updates.
   author: lyufeng000
-  version: "2.2.6"
+  version: "2.2.7"
 ---
 
 # SOLIDWORKS 建模与工程分析（CLI 工作流）
@@ -104,8 +104,11 @@ sw batch --json '[{"id":"c","cmd":"doc capabilities"}]'
 
 **所有 Agent 和子代理禁止使用隐藏实例和独立桌面。** 本规则适用于 CLI、MCP、COM、宏、自编脚本、批处理、调试和验收，包括已在运行的旧版。只能在用户当前交互式默认桌面使用可见、不透明的 SOLIDWORKS 主窗口和工作文档。禁止隐藏启动、`Visible=false`、`DocumentVisible(false, …)`、`KeepInvisible`、透明化、移出屏幕或切换桌面。仅可正常最小化本任务的窗口。不得强制显示或改变用户窗口。正常的零部件透明度、后台 CLI 守护进程、无须启动 SW 的计算及干涉进度静默不受影响。
 
-1. 先执行 `sw doc status`。核对进程和用户指定的文件。多实例时指定 `sw doc connect --process-id <PID>` 或 `--target-document <绝对路径>`。只有确认没有运行进程后才能用 `sw doc connect --launch true` 正常启动。再执行 `sw doc list`，核对活动文档和修改状态。
-2. 遇到 `SW_INTERACTIVE_SESSION_REQUIRED`、`SW_SESSION_PAUSED`、窗口状态不明、用户打开图纸或接手时停止后续操作。不得换桌面或用原始 API 绕过。不得自动重试、代为保存、关闭文档或退出进程。先与用户确认，再执行 `sw doc connect --process-id <原PID> --target-document <已确认的文档>`，重新核对句柄。
+1. 先执行 `sw doc status`。`status` 不访问 COM（`documentOwnershipChecked=false`），只核对进程和窗口弹窗；多实例时指定 `sw doc connect --process-id <PID>` 或 `--target-document <绝对路径>`（指定 `--target-document` 时仅授权匹配文档，不影响同实例其他文档）。确认没有运行进程后才能用 `sw doc connect --launch true` 正常启动。再执行 `sw doc list`，核对 `authorized`、`external`、`configuration`、活动文档和修改状态。
+2. 同实例多文档协同时按文档级边界区分处理：
+   - **安全放行**：即使用户在同一实例打开了任务外参考图，仍可直接执行 `sw doc list` 诊断，并对**已授权目标文档**（及其装配引用子模型）执行不切窗口、不改选择集、不重建的只读查询（如 `sw asm list`、`sw feature list`、`sw view geometry`、`sw select --read-only true` 及安全只读 `sw select api-invoke` 质量/重心读取），无需反复确认重连。
+   - **自动暂停（不抢焦点）**：如果当前活动窗口位于任务外文档，变更、重建、激活或截图操作会返回 `SW_SESSION_PAUSED`；用户切回已授权文档后即可直接继续，无需重新连接，不得自动重放失败的写请求。
+   - **严格阻断**：遇到 `SW_INTERACTIVE_SESSION_REQUIRED`、窗口状态不明、目标句柄已失效（关闭重开或路径变化）、装配体存在与任务外文档共享的未保存修改零件，或试图操作未授权文档时，立即停止后续写操作，不得换桌面、不得代为保存/关闭未授权文档或退出共享进程；需要新增授权目标时，经用户确认后执行 `sw doc connect --process-id <原PID> --target-document <已确认的文档>`。
 3. 协同时核对 `runningCommand`、`activeSketch` 和 `selectionCount`。用 `sw select --document <doc> --read-only true` 读取用户选择。仅在获授权后原地保存，保持用户的文档和窗口打开。
 4. 单独处理文件时，先核验模型并完成保存和截图。只清理本任务文档。确认无人接手后在原会话执行 `sw doc close --document <doc> --release-process true`。只有 `processReleased=true`、`releasedProcessId` 与本次启动 PID 一致且 `releaseWarning` 为空时，才报告成功释放。
 5. 2.2.6 起，用 `sw daemon orphans --pretty` 只读巡检。对照连接时的 `launchTaskId`、进程 PID 和启动时间。`possibleOrphan`、`preserved`、`unconfirmed` 和 `unknown` 都须保留并报告。`untrackedProcessIds` 包括用户和外部脚本实例。服务启动巡检不会接管旧实例。正常停服只尝试退出无人操作、独占、无文档的本会话实例。不要依赖停服代替显式释放。

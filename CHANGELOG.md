@@ -1,5 +1,12 @@
 # 变更记录
 
+## 2.2.7
+
+- 多文档可见会话保护由整实例暂停升级为文档级安全边界：同实例出现任务外文档时保留用户文档和进程（解除自动退进程权），继续放行 `sw doc list` 诊断与对已授权文档（含装配引用子模型）的无副作用只读查询（含组件树、特征树、几何与安全只读 `sw select api-invoke` 质量/重心读取）。
+- 变更、重建、激活与截图仅在当前活动窗口位于任务外文档时返回 `SW_SESSION_PAUSED` 以避免抢占焦点，用户切回已授权文档后自动恢复，无需重复重连；禁止操作、保存或关闭未授权文档，装配体原生保存前拦截与任务外文档共享的未保存修改零件。
+- `sw doc status` 新增 `documentOwnershipChecked: false` 与最近一次会话核验摘要；`sw doc connect --target-document` 改为仅授权匹配文档；修复外部关闭文档后旧句柄在核验路径提前触发 `RPC_E_DISCONNECTED` 的问题。
+- 更新 [Skill](skills/solidworks/SKILL.md)、[会话说明](docs/session-monitoring.md)、[工具契约](docs/tool-schema.json)，并新增[多文档协同实机回归](tests/collab_multidoc.py)与离线策略矩阵单测。
+
 ## 2.2.6
 
 - 按任务登记 SOLIDWORKS 和发起服务的 PID、启动时间及来源。新增只读命令 `sw daemon orphans`，服务启动时检查历史记录。

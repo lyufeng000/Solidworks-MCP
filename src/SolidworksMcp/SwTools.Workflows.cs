@@ -35,7 +35,9 @@ public sealed partial class SwTools
     [McpServerTool(Name = "sw_featureworks"), Description("read 读取零件 document 的实体指标、导入节点和已有特征。reconstruct 以 SOLIDWORKS B-Rep 独立重建 X/Y/Z 直拉伸、通孔、平底盲孔与连续单轮廓台阶（最多 16 层），单层矩形可还原平行于拉伸方向的等距 45° 倒角与圆角。支持完整同轴阶梯轴、锥轴和套筒回转，以及多边形直板最多 16 个独立同向孔轴的沉头、台阶沉孔和直孔组合。document 或本地 Parasolid path 二选一，需 confirm=true。在新零件生成可编辑特征并核验交集、面积和尺寸，不保存。原厂 FeatureWorks 的 recognize 自动识别未实现，返回 FEATURE_NOT_IMPLEMENTED。")]
     public Task<CallToolResult> FeatureWorks(string action = "read", string? document = null, string? path = null,
         bool confirm = false, int timeoutSeconds = 120, CancellationToken ct = default) =>
-        DoAction("sw_featureworks", action, w => w.FeatureWorks(action, document, path, confirm), ct, quietEvents: action == "reconstruct");
+        DoAction("sw_featureworks", action, w => w.FeatureWorks(action, document, path, confirm), ct, quietEvents: action == "reconstruct",
+            access: string.Equals(action?.Trim(), "read", StringComparison.OrdinalIgnoreCase) ? SessionAccessLevel.ReadOnlyTarget : SessionAccessLevel.Interactive,
+            targetDocument: document);
 
     [McpServerTool(Name = "sw_scanto3d"), Description("SOLIDWORKS 2026 ScanTo3D。空实例 load。file 检查 STL、三角面 PLY 或 OBJ，region 从 1 开始。import 读网格并创建零件，mmPerUnit 默认 1。活动零件用 read 读网格数与插件状态，mesh 读点和三角面（mesh 从 1、offset 和索引从 0）。export 通过进程内接口读取网格，写入新文件（STL/OBJ/XYZ/WRL/3DS，WRL 用米，其余用毫米，XYZ 仅点集）。surface 在矩形投影的单片开口网格上自动拟合双三次 B 样条曲面（可指定 axis 投影法向及 facetIndices，16 个以上顶点，最多 100000 面，不调用向导，不传 detail）。给定 toleranceMm 且单片超差时，规则行列网格可自动分区为最多 256 个连续曲面片，以单个曲面体写入。默认 output=report，写入需 output=surface、confirm=true 和正数 toleranceMm，误差上界须在公差内。fit 用网格或 facetIndices 拟合 plane/sphere/cylinder/cone，可给 axis。output=report 只分析，surface 或 solid 需给 toleranceMm，生成规则曲面或实体。导入、导出及写入需 confirm=true。")]
     public Task<CallToolResult> ScanTo3D(string action = "read", string? document = null, string? path = null,
@@ -106,12 +108,16 @@ public sealed partial class SwTools
     public Task<CallToolResult> DfmXpress(string action = "status", string? document = null, string process = "current",
         bool confirm = false, CancellationToken ct = default) => DoAction("sw_dfmxpress", action, w =>
             action == "drill" ? w.CheckDrilling(document,process) : w.DfmXpress(action), ct,
-            quietEvents: action == "load");
+            quietEvents: action == "load",
+            access: string.Equals(action?.Trim(), "status", StringComparison.OrdinalIgnoreCase) ? SessionAccessLevel.Diagnostic : SessionAccessLevel.Interactive,
+            targetDocument: document);
 
     [McpServerTool(Name = "sw_events"), Description("通过 COM 连接点订阅应用、文档及可选活动视图事件。start 可指定 document、trackAddIns=true（查询时采样插件回调变化）、trackIdle=true（>=1000ms 节流空闲事件）和 trackView=true（需指定 document，订阅活动视图显示模式/选集清除/销毁及 >=500ms 节流视图变换，不订阅每帧重绘）。read 读取 after 序号之后的记录（可用 limit 限制单次返回条数），stop 取消全部订阅。最多保留 512 条，重启清空。")]
     public Task<CallToolResult> Events(string action = "read", string? document = null, long after = 0, int limit = 100, bool trackAddIns = false,
         bool trackIdle = false, bool trackView = false, CancellationToken ct = default) =>
-        Do(w => w.Events(action, document, after, limit, trackAddIns, trackIdle, trackView), ct);
+        Do(w => w.Events(action, document, after, limit, trackAddIns, trackIdle, trackView), ct,
+            access: string.Equals(action?.Trim(), "read", StringComparison.OrdinalIgnoreCase) ? SessionAccessLevel.Diagnostic : SessionAccessLevel.Interactive,
+            targetDocument: document);
 
     [McpServerTool(Name = "sw_docmgr"), Description("SwDocumentMgr 无头文档读写服务（独立于 SwWorker COM 队列，不启动 SLDWORKS.exe）。仅从环境变量 SW_DM_LICENSE_KEY 读取用户自带授权密钥。action=status（默认）查询注册、Interop 与密钥状态；read（需 path，可选 configuration、includeReferences、includeComponents、includeTables）无头读取文件版本/摘要、自定义属性、配置、质量属性、切割清单、外部引用、组件树与 BOM 表格；set_property/delete_property（需 path、propertyName、confirm=true 及可选 configuration、propertyValue、propertyType=text/number/yesno/date/equation）无头修改属性并保存；thumbnail（需 path、outputPath，拒绝覆盖）导出预览 PNG 缩略图。")]
     public Task<CallToolResult> DocMgr(string action = "status", string? path = null, string? configuration = null,
@@ -129,7 +135,11 @@ public sealed partial class SwTools
         CancellationToken ct = default) =>
         Do(w => w.Bridge(action, document, load, name, steps, entity, trackingId, topoType, after, limit, clear, confirm),
             ct,
-            quietEvents: action?.Trim().ToLowerInvariant() is not ("status" or "undo_events" or "brep_summary" or "assembly_transforms" or "track_get" or "track_find"));
+            quietEvents: action?.Trim().ToLowerInvariant() is not ("status" or "undo_events" or "brep_summary" or "assembly_transforms" or "track_get" or "track_find"),
+            access: (action?.Trim().ToLowerInvariant() == "status" && !load) || (action?.Trim().ToLowerInvariant() == "undo_events" && !clear)
+                ? SessionAccessLevel.Diagnostic
+                : SessionAccessLevel.Interactive,
+            targetDocument: document);
 
     [McpServerTool(Name = "sw_flow_project"), Description("常规启动的 Flow 原生工程。read 列出文件、网格、特征、引用和参数。clone 从活动的 source 工程派生 projectName，template 用绝对路径 template 创建。set 更新边界常量，要求 uuid、feature、parameter、expected、value。set-mesh 需 uuid、confirm、parameter=7（网格等级）或 8（间隙 m）、expected、value。rebuild 以 uuid、confirm 重建工程并允许重置计算域及网格。build-mesh 用 uuid、confirm 给已保存的工程生成网格，可能使现有结果失效。export 用 uuid 和新 outputPath 导出参数 XML。修改后须另行保存并求解。")]
     public Task<CallToolResult> FlowProject(string document, string action = "read", string? projectName = null, string? source = null,

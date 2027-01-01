@@ -224,11 +224,22 @@ public sealed partial class SwWorker
             })
             .ToArray();
 
+        var observation = lastSessionObservation;
+
         return new
         {
             processId = pid,
             connected = pid != 0,
             automationPaused = sessionPaused,
+            documentOwnershipChecked = false,
+            documentOwnershipCheckHint = "sw_session_status 独立于 COM 队列，不主动扫描打开文档；请调用 sw_documents 获取实时文档清单与授权归属。",
+            externalDocumentObserved,
+            lastSessionCheckUtc = observation?.CheckedUtc.ToString("O"),
+            pauseReason = observation?.PauseReason,
+            activeDocumentTitle = observation?.ActiveDocumentTitle,
+            activeDocumentAuthorized = observation?.ActiveDocumentAuthorized,
+            authorizedDocuments = observation?.AuthorizedDocuments ?? Array.Empty<ObservedDocumentSummary>(),
+            unexpectedDocuments = observation?.UnexpectedDocuments ?? Array.Empty<ObservedDocumentSummary>(),
             processAlive = alive,
             eventSoundScopeActive = Volatile.Read(ref eventSoundsSuppressed) != 0,
             comOperationRunning = started != 0,
@@ -241,7 +252,7 @@ public sealed partial class SwWorker
             textTruncated = current?.TextTruncated ?? false,
             windows = current?.Windows ?? Array.Empty<object>(),
             allProcesses,
-            recovery = "发现阻塞对话框时保留诊断信息并停止后续操作，不自动确认。当前 COM 请求结束前不要重试写操作。若 automationPaused=true，保留进程并与用户确认后指定 processId 和 targetDocument 重新连接。"
+            recovery = "发现阻塞对话框时保留诊断信息并停止后续操作，不自动确认。当前 COM 请求结束前不要重试写操作。出现任务外文档时，sw_documents 与对已授权文档的无副作用只读查询不受阻断；若 automationPaused=true（活动窗口位于任务外文档），切回已授权文档即可继续变更或激活操作，或指定 processId 和 targetDocument 显式授权新目标。"
         };
     }
 

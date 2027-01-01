@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/.NET-10%20Desktop-512BD4?style=flat-square" alt=".NET 10 Desktop" />
   <img src="https://img.shields.io/badge/Tools-91%20Commands%20%C2%B7%2010%20Groups-0F766E?style=flat-square" alt="91 Tools" />
   <img src="https://img.shields.io/badge/COM%20Catalog-Local%20Interop%20%2B%20TLB-1E293B?style=flat-square" alt="Local COM catalog" />
-  <img src="https://img.shields.io/badge/Version-2.2.6-315B8A?style=flat-square" alt="Version 2.2.6" />
+  <img src="https://img.shields.io/badge/Version-2.2.7-315B8A?style=flat-square" alt="Version 2.2.7" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-B91C1C?style=flat-square" alt="MITNC-1.0 License" /></a>
 </p>
 
@@ -37,14 +37,14 @@
 
 ## 实验性功能
 
-**2.2.6**面向 Windows x64 和已授权的 **SOLIDWORKS 2026**。保留 91 项工具，新增进程归属登记、退出确认和只读巡检。升级前请检查原生插件动作。依赖鼠标、键盘或控件操作的旧路径已经移除。
+**2.2.7** 面向 Windows x64 和已授权的 **SOLIDWORKS 2026**。保留 91 项工具，将多文档可见会话保护升级为文档级安全边界：出现任务外文档时继续保留进程，同时放行 `sw doc list` 诊断与对已授权文档（及其装配引用子模型）的无副作用只读查询；仅在活动窗口位于任务外文档时暂停变更与激活，切回已授权文档后自动恢复。升级前请检查原生插件动作。依赖鼠标、键盘或控件操作的旧路径已经移除。
 
 | 标记 | 使用建议 |
 |---|---|
 | 缺许可时不可用 | **Document Manager** 需要独立的 API 许可。用 `sw doc headless --action status` 检查。若 `available=false`，跳过无头读写与缩略图导出。常规打开和保存不受影响。 |
 | 实验性 | **Sustainability** 可用内置引擎估算环境影响。检查 `engine`，区分 `lca_native` 内置估算和 `sustainability_addin` 原厂结果。 |
 | 部分实验性 | 标记只覆盖[具体动作或场景](docs/tools.md#实验性功能)。例如工程图的自动出图待复验，常规视图与标注保持原有用法。 |
-| 实验性 · 未实现 | 2.2.6 有 9 个动作暂不可用，较 2.1.0 减少 2 个。调用会在操作文档前返回 `FEATURE_NOT_IMPLEMENTED`，不会转为界面操作。 |
+| 实验性 · 未实现 | 2.2.7 有 9 个动作暂不可用，较 2.1.0 减少 2 个。调用会在操作文档前返回 `FEATURE_NOT_IMPLEMENTED`，不会转为界面操作。 |
 
 **2.2.6 新增进程巡检。** 运行 `sw daemon orphans --pretty` 核对 MCP 启动的 SOLIDWORKS 进程、任务标识和退出状态。此命令不启动守护进程，不连接或结束 SOLIDWORKS。`possibleOrphan` 表示原服务已退出或其 PID 已复用，仍需人工核对。`untrackedProcessIds` 包括用户和外部脚本打开的实例，不能据此清理。
 
@@ -54,7 +54,7 @@
 **自 2.2.5 起禁止隐藏实例和独立桌面。** 所有 Agent 和子代理，包括通过 CLI、MCP、COM、宏、临时脚本或测试启动 SOLIDWORKS 的任务，都必须使用当前用户默认桌面上可见、不透明的主窗口和工作文档。允许正常最小化本任务的窗口。禁止透明化、移出屏幕或强制显示用户窗口。模型零部件的透明度不受影响。
 
 - `visible=false` 会被拒绝。首次连接有多个可用实例时，指定 `--process-id` 或 `--target-document`。文件已在另一实例打开时不会自动切换。
-- 发现任务外的文档窗口后，自动化会在下一次检查时暂停。保留文档和进程，与用户确认后用原进程 ID 和目标文档重新连接。详见[会话保护和恢复](docs/session-monitoring.md)。
+- 发现任务外的文档窗口后，保留文档和进程（不再自动退出）；自 2.2.7 起按文档级边界处理：允许 `sw doc list` 与已授权文档的无副作用只读查询，仅在活动窗口位于任务外文档时暂停变更与激活，切回已授权文档后自动恢复。详见[会话保护和恢复](docs/session-monitoring.md)。
 - CLI 守护进程可以在后台运行。无需启动 SOLIDWORKS 的离线计算和 Document Manager 仍可使用。
 
 **从 2.2.4 起默认静默装配干涉检查的进度窗口。** `sw asm interference` 和 `sw_interference` 会临时关闭 SOLIDWORKS 的干涉进度提示，结束时恢复原设置。无需增加参数。计算期间无法通过该窗口取消。详见[使用说明](skills/solidworks/references/assemblies.md#3-全装配干涉与接触检查)和[干涉专项记录](https://github.com/lyufeng000/Solidworks-MCP/releases/tag/v2.2.4)。
@@ -77,13 +77,13 @@
 
 [输入约束和验收指标](docs/tools.md#原生专项验收)适用于当前源码。以上操作不会启动交互向导。`solve` 仅计算直接标注的平面尺寸公差，不计形位公差、浮动或孔阵列。
 
-2.2.6 仍禁用 Plastics 的算例准备、网格、运行与收尾，DFMXpress 的启动、运行、取结果与关闭，以及 FeatureWorks 原厂自动识别。
+2.2.7 仍禁用 Plastics 的算例准备、网格、运行与收尾，DFMXpress 的启动、运行、取结果与关闭，以及 FeatureWorks 原厂自动识别。
 
 使用 `sw doc capabilities` 查看 `data.experimental`，用 `data.actionSupport` 核对支持的动作。MCP 客户端可调用 `sw_capabilities` 或查看 `tools/list` 的说明。
 
 ## 快速安装
 
-**2.2.6 源码安装**需要 PowerShell 7 和 .NET 10 SDK。如需保留现有版本，先按[并行安装说明](docs/compatibility.md)指定独立目录。仅在确实要安装到默认位置时，才在仓库根目录运行 `pwsh -NoProfile -File .\scripts\install-cli.ps1 -TargetYear 2026`。在线安装以 [Releases](https://github.com/lyufeng000/Solidworks-MCP/releases) 中实际提供的包为准。下文固定版本的命令以 2.2.6 为例。
+**2.2.7 源码安装**需要 PowerShell 7 和 .NET 10 SDK。如需保留现有版本，先按[并行安装说明](docs/compatibility.md)指定独立目录。仅在确实要安装到默认位置时，才在仓库根目录运行 `pwsh -NoProfile -File .\scripts\install-cli.ps1 -TargetYear 2026`。在线安装以 [Releases](https://github.com/lyufeng000/Solidworks-MCP/releases) 中实际提供的包为准。下文固定版本的命令以 2.2.7 为例。
 
 **只选一种方式。** 已装过 `sw` 的用户先运行 `sw doctor` 和 `sw skill status`。旧安装如果缺少文件归属清单，请先查阅[升级说明](docs/compatibility.md)。仅在对应年份的发行包可用时使用在线安装，源码构建不依赖该发行包。
 
@@ -124,7 +124,7 @@ sw update plan
 sw update apply
 ```
 
-- **选择版本**　默认检查 GitHub Releases 的 `stable` 渠道，只选 SW 2026 包。本机有 .NET 10 Desktop x64 时优先 `lite`，否则使用 `standalone`。支持 `--version v2.2.6`。无匹配包时保留现有版本。
+- **选择版本**　默认检查 GitHub Releases 的 `stable` 渠道，只选 SW 2026 包。本机有 .NET 10 Desktop x64 时优先 `lite`，否则使用 `standalone`。支持 `--version v2.2.7`。无匹配包时保留现有版本。
 - **保护会话**　发现目标目录的 MCP、Daemon 或 CLI 仍在运行时，返回 `wait_until_idle`。在工作结束、宿主断开旧会话后重试。更新器不会关闭 SOLIDWORKS、重写 PATH 或编辑宿主配置。
 - **切换与回滚**　新版本单独安装。通过文件、运行时、Skill 和 MCP 握手及工具清单检查后，原子替换固定启动器的 `sw.cfg`。切换后自检失败会恢复原配置和本次同步的受管 Skill。使用 `sw update rollback` 手动回退，`sw update history` 查看记录。回退后更新策略转为 `manual`。
 - **重新连接**　让宿主使用固定 `sw.exe` 和参数 `mcp`，切换后重新连接。直接指定旧 DLL 的配置会继续使用旧版。外部插件、链接目录和本地修改的 Skill 保持原样。
@@ -132,7 +132,7 @@ sw update apply
 
 **从 2.0.0 或更早版本升级**　从可信的 [Releases](https://github.com/lyufeng000/Solidworks-MCP/releases) 获取 2.1.0 或更高版本的 `update.ps1` 并校验摘要，也可用新版 Skill 中的同名脚本。先执行 `pwsh -NoProfile -File .\update.ps1 status`。受管安装可执行 `pwsh -NoProfile -File .\update.ps1 apply`。缺少清单时先核对[迁移条件](docs/compatibility.md#旧安装缺少受管清单时)，确认来源可信后才加 `-Migrate`。
 
-**离线更新**　保留发行包原文件名和同目录的 `.zip.sha256`，再用 `sw update apply --from-zip .\SolidworksCli-v2.2.6-sw2026-win-x64-lite.zip`。可用 `--expected-sha256` 指定从独立可信渠道核对过的摘要。相同下载渠道的哈希仅用于完整性校验。更多信息见[更新、修复与恢复](skills/solidworks/references/installation.md#更新与恢复)。
+**离线更新**　保留发行包原文件名和同目录的 `.zip.sha256`，再用 `sw update apply --from-zip .\SolidworksCli-v2.2.7-sw2026-win-x64-lite.zip`。可用 `--expected-sha256` 指定从独立可信渠道核对过的摘要。相同下载渠道的哈希仅用于完整性校验。更多信息见[更新、修复与恢复](skills/solidworks/references/installation.md#更新与恢复)。
 
 ### 更新外部 Skill 与其他安装方式
 
@@ -145,7 +145,7 @@ sw update apply
 初次安装时，从 [Releases](https://github.com/lyufeng000/Solidworks-MCP/releases) 取得 `install-remote.ps1`。核对来源和 SHA-256 后，在下载目录运行下列命令。
 
 ```powershell
-pwsh -NoProfile -File .\install-remote.ps1 -Version v2.2.6
+pwsh -NoProfile -File .\install-remote.ps1 -Version v2.2.7
 ```
 
 **离线安装**时，从 [Releases](https://github.com/lyufeng000/Solidworks-MCP/releases) 下载 `standalone` 包，核对校验值后解压。双击 `install.cmd` 安装，双击 `uninstall.cmd` 卸载。已装 .NET 10 Desktop Runtime 的电脑也可选 `lite`。

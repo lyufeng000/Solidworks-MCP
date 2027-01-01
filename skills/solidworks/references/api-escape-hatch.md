@@ -68,8 +68,8 @@ sw select api-invoke --json '{
 
 ## 3. 弹窗监控、进程状态与故障恢复
 
-- **无阻塞状态探针**：当操作耗时偏长怀疑出现 SOLIDWORKS 模态弹窗时，可独立执行 `sw doc status`（绕过 COM 队列，只读检查 `processAlive`、`comOperationRunning`、`operationElapsedMs`、`potentiallyBlocked`、`blockingDialogCount` / `nonBlockingDialogCount`、窗口正文与 `allProcesses` 全实例列表；非模态信息/介绍窗计入 `nonBlockingDialogCount` 且不误报 `potentiallyBlocked`）。
-- **多实例处理**：多 SW 进程共存时通过 `allProcesses` 识别活动实例，用 `sw doc connect` 按 `--process-id` / `--target-document` 切换；旧参数 `--close-empty-instances true` 仅返回保留提示，不再关闭其他空白实例。检测到未知弹窗切勿自动点“是”。
+- **无阻塞状态探针**：当操作耗时偏长怀疑出现 SOLIDWORKS 模态弹窗时，可独立执行 `sw doc status`（绕过 COM 队列，只读检查 `processAlive`、`comOperationRunning`、`operationElapsedMs`、`potentiallyBlocked`、`blockingDialogCount` / `nonBlockingDialogCount`、窗口正文、`documentOwnershipChecked=false`、最近一次会话核验摘要与 `allProcesses` 全实例列表；非模态信息/介绍窗计入 `nonBlockingDialogCount` 且不误报 `potentiallyBlocked`）。实时文档归属与焦点状态直接通过 `sw doc list` 核对。
+- **多实例处理**：多 SW 进程共存时通过 `allProcesses` 识别活动实例，用 `sw doc connect` 按 `--process-id` / `--target-document` 切换或增量授权目标文档；旧参数 `--close-empty-instances true` 仅返回保留提示，不再关闭其他空白实例。检测到未知弹窗切勿自动点“是”。
 - **事件声音**：建模操作会自动临时静音 SW 事件提示音并恢复原值，不能靠有无提示音判断成败。
 
 ### 常见故障恢复决策表
@@ -78,6 +78,7 @@ sw select api-invoke --json '{
 |---|---|---|
 | 退出码 `2`（参数错误） | 跑 `sw <group> <action> --help` / `sw schema` | 按真实 kebab-case flag 名与类型修正，不臆造参数 |
 | 退出码 `3`（Daemon/连接错误） | 跑 `sw daemon status` 与 `sw doc status` | 必要时 `sw daemon restart` 并重新 `sw doc connect` |
+| `SW_SESSION_PAUSED` | 跑 `sw doc list` 核对活动窗口与 `authorized`/`external` | 只读查询已授权文档可直接执行；若焦点在任务外文档，切回已授权文档即可继续变更，或显式 `connect --target-document` 授权新目标，不盲目重放写操作 |
 | 尺寸/特征/批处理中途报错 | 查 `sw feature list`、`sw doc list` 与 `results` | 区分已部分建成与未执行步骤，**禁止原样盲目重发** |
 | 文档未激活或 `needsRebuild=true` | `sw doc activate` → `sw view validate` | 重建后再测几何或读尺寸，不直接信过期数据 |
 | 面/边句柄失效 | `sw select ref-resolve` 或重新 `sw view geometry` | 多候选有歧义时核对法向/坐标/尺寸，不猜索引 |

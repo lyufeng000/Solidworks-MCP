@@ -58,6 +58,22 @@ internal static class ComArrayPacking
     }
 }
 
+public enum SessionAccessLevel
+{
+    Diagnostic,
+    ReadOnlyTarget,
+    Interactive,
+    ProcessRelease
+}
+
+internal enum SessionDecisionKind
+{
+    Allow,
+    PauseExternalActive,
+    DenyUnauthorizedDocument,
+    DenyProcessRelease
+}
+
 internal sealed class SessionSafetyException(string message, string code = "SW_INTERACTIVE_SESSION_REQUIRED")
     : InvalidOperationException(message)
 {
@@ -79,6 +95,30 @@ internal static class InteractiveSessionPolicy
 
     internal static bool IsUnexpected(string id, HashSet<string> baseline, HashSet<string> created, HashSet<string> opened) =>
         !baseline.Contains(id) && !created.Contains(id) && !opened.Contains(id);
+
+    internal static SessionDecisionKind EvaluateAccess(
+        SessionAccessLevel access,
+        bool hasUnexpectedDocuments,
+        bool externalDocumentEverObserved,
+        bool activeDocumentIsUnexpected,
+        bool targetDocumentAuthorized = true) =>
+        access switch
+        {
+            SessionAccessLevel.ProcessRelease =>
+                hasUnexpectedDocuments || externalDocumentEverObserved
+                    ? SessionDecisionKind.DenyProcessRelease
+                    : SessionDecisionKind.Allow,
+            SessionAccessLevel.Diagnostic => SessionDecisionKind.Allow,
+            SessionAccessLevel.ReadOnlyTarget =>
+                targetDocumentAuthorized
+                    ? SessionDecisionKind.Allow
+                    : SessionDecisionKind.DenyUnauthorizedDocument,
+            SessionAccessLevel.Interactive =>
+                !targetDocumentAuthorized ? SessionDecisionKind.DenyUnauthorizedDocument :
+                activeDocumentIsUnexpected ? SessionDecisionKind.PauseExternalActive :
+                SessionDecisionKind.Allow,
+            _ => SessionDecisionKind.PauseExternalActive
+        };
 }
 
 internal static class ApiInvocationPolicy
@@ -124,6 +164,39 @@ internal static class ApiInvocationPolicy
         member is "LoadAddIn" or "UnloadAddIn" or "CopyDocument" or "MoveDocument" or "ReplaceReferencedDocument"
             or "CloseAndReopen" or "CloseAndReopen2" or "SendMsgToUser" or "SendMsgToUser2"
             or "CallBack" or "RecordLine" or "RecordLineCSharp" or "RecordLineVBnet";
+
+    internal static bool IsSafeReadOnlyCall(string interfaceName, string member, string? operation)
+    {
+        if (Blocked(interfaceName, member, operation)) return false;
+        if (string.Equals(operation, "get", StringComparison.OrdinalIgnoreCase)) return true;
+        if (!string.Equals(operation, "call", StringComparison.OrdinalIgnoreCase)) return false;
+
+        return (interfaceName, member) switch
+        {
+            ("IModelDocExtension", "CreateMassProperty" or "CreateMassProperty2" or "GetMassProperties" or "GetMassProperties2"
+                or "GetPersistReferenceCount3" or "GetPersistReference3" or "GetObjectByPersistReference3" or "get_CustomPropertyManager") => true,
+            ("IMassProperty" or "IMassProperty2", "GetMomentOfInertia" or "Recalculate") => true,
+            ("IModelDoc2", "GetTitle" or "GetPathName" or "GetType" or "GetSaveFlag" or "IsOpenedReadOnly"
+                or "GetConfigurationNames" or "GetConfigurationCount" or "GetConfigurationByName" or "GetActiveConfiguration"
+                or "GetCustomInfoNames" or "GetCustomInfoValue" or "GetSummaryInfo" or "FirstFeature" or "GetFeatureCount"
+                or "GetBox" or "GetMaterialPropertyName2") => true,
+            ("IAssemblyDoc", "GetComponents" or "GetComponentCount" or "GetComponentByName" or "GetBox") => true,
+            ("IPartDoc", "GetBodies2" or "GetMaterialPropertyName2" or "GetPartBox") => true,
+            ("IComponent2", "GetModelDoc2" or "GetChildren" or "GetPathName" or "GetSuppression2" or "IsSuppressed"
+                or "IsFixed" or "GetConstrainedStatus" or "GetBox" or "GetBodies3" or "GetBody"
+                or "GetCorrespondingEntity" or "GetCorresponding" or "GetSelectByIDString") => true,
+            ("ICustomPropertyManager", "GetNames" or "GetAll3" or "Get6" or "Get5" or "Get4") => true,
+            ("IConfiguration", "GetChildren" or "GetParent" or "GetRootComponent3" or "GetParameters") => true,
+            ("IBody2", "GetMassProperties" or "GetBodyBox" or "GetExtremePoint" or "GetFaces" or "GetEdges"
+                or "GetVertices" or "GetFaceCount" or "GetEdgeCount" or "GetType" or "IsSheetBody" or "IsTemporaryBody") => true,
+            ("IFace2", "GetArea" or "GetBox" or "GetSurface" or "GetEdges" or "GetEdgeCount" or "GetLoops") => true,
+            ("IEdge", "GetCurve" or "GetCurveParams3" or "GetStartVertex" or "GetEndVertex" or "GetTwoAdjacentFaces2") => true,
+            ("IVertex", "GetPoint") => true,
+            ("ISurface", "Evaluate" or "EvaluateAtPoint" or "GetClosestPointOn" or "FindMinimumRadius" or "IsPlane" or "IsCylinder" or "IsSphere" or "IsCone" or "IsTorus") => true,
+            ("ICurve", "Evaluate2" or "GetEndParams" or "GetClosestPointOn" or "GetLength3" or "IsCircle" or "IsLine" or "IsEllipse" or "IsBcurve") => true,
+            _ => false
+        };
+    }
 }
 
 internal enum BridgeRegistrationAction

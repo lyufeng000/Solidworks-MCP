@@ -300,7 +300,7 @@ public sealed partial class SwWorker
 
     public object CurveCheck(string document, string[] sketches, double toleranceMm, int samplesPerSegment, string target)
     {
-        var d = Document(document, false); var part = Required<IPartDoc>(d, "实体零件");
+        var d = Document(document, false, allowReferencedComponent: true); var part = Required<IPartDoc>(d, "实体零件");
         Need(sketches.Length is > 0 and <= 20 && sketches.Distinct().Count() == sketches.Length, "需要 1..20 个不重复草图特征。");
         Need(double.IsFinite(toleranceMm) && toleranceMm > 0, "toleranceMm 必须为正有限值。");
         Need(samplesPerSegment is >= 3 and <= 257, "samplesPerSegment=3..257。");

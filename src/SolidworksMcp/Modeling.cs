@@ -30,7 +30,9 @@ public sealed partial class SwWorker
         {
             var doc = Required<IModelDoc2>(App.NewDocument(template, 0, 0, 0), "新建文档");
             RequireVisibleDocument(doc);
-            ownedDocuments.Add(Ref(doc));
+            var id = Ref(doc);
+            ownedDocuments.Add(id);
+            TrackAuthorizedDocument(doc, id);
             VerifyCurrentSession();
             return DocInfo(doc);
         }, keepCam, allowExisting: kind != "assembly");
@@ -105,7 +107,12 @@ public sealed partial class SwWorker
         if (old != null)
         {
             VerifyCurrentSession();
-            RequireVisibleDocument(old);
+            var oldId = Ref(old);
+            var workingDocs = TryGetWorkingDocuments();
+            if (!IsAuthorizedDocument(oldId, old, workingDocs, allowReferencedComponent: true))
+                throw DenyUnauthorizedDocument(old.GetTitle());
+            if (workingDocs.Any(w => Same(w, old)))
+                RequireVisibleDocument(old);
             RequireOpenMode(old, readOnly);
             return new { reused = true, document = DocInfo(old) };
         }
@@ -152,7 +159,9 @@ public sealed partial class SwWorker
                 }
                 throw new InvalidOperationException($"文档读写模式不匹配，要求 readOnly={readOnly}。已有或已修改的文档将保留。");
             }
-            sessionOpenedDocuments.Add(Ref(doc));
+            var openedId = Ref(doc);
+            sessionOpenedDocuments.Add(openedId);
+            TrackAuthorizedDocument(doc, openedId);
             return new { document = DocInfo(doc), errors, warnings, camPausedForOpen };
         }, allowExisting: allowExistingForCam);
     }
@@ -174,6 +183,7 @@ public sealed partial class SwWorker
         ownedDocuments.Remove(document);
         sessionOpenedDocuments.Remove(document);
         baselineDocuments.Remove(document);
+        authorizedIdentities.Remove(document);
     }
 
     public object Activate(string document)
@@ -264,6 +274,14 @@ public sealed partial class SwWorker
                 _ => null
             };
             Need(expectedExt != null && extension == expectedExt, "原生文件扩展名与文档类型不一致。");
+            if (extension == ".sldasm")
+            {
+                var sharedDirty = FindSharedDirtyComponentsWithUnexpected(d);
+                if (sharedDirty.Length > 0)
+                    throw new SessionSafetyException(
+                        $"目标装配体与任务外文档共享未保存的修改零件（{string.Join("、", sharedDirty)}），已阻止保存以防误写外部编辑内容。",
+                        InteractiveSessionPolicy.Paused);
+            }
         }
         if (TwistText(d).Length > 0)
         { d.ForceRebuild3(false); var checks = CheckTwistContracts(d); Need(checks.All(x => x.Valid), "扭转输入失效，拒绝保存：" + string.Join("；", checks.Where(x => !x.Valid).Select(x => x.Error))); }
@@ -291,6 +309,8 @@ public sealed partial class SwWorker
             : d.Extension.SaveAs3(path, (int)swSaveAsVersion_e.swSaveAsCurrentVersion,
                 (int)swSaveAsOptions_e.swSaveAsOptions_Silent, null, null, ref e, ref w);
         Need(ok && e == 0 && File.Exists(path) && new FileInfo(path).Length > 0, $"保存失败：ok={ok}, errors={e}, warnings={w}。");
+        if (extension.StartsWith(".sld") && IsAuthorizedTopLevelId(document))
+            TrackAuthorizedDocument(d, document);
         return new { path, bytes = new FileInfo(path).Length, errors = e, warnings = w, inPlace = isInPlaceNative,
             precision = new { applied = false, method = isInPlaceNative ? "in_place_save3" : "native_export", requested = precise }, document = DocInfo(d) };
     }
@@ -317,7 +337,7 @@ public sealed partial class SwWorker
 
     public object FeatureTree(string document)
     {
-        var d = Document(document, false);
+        var d = Document(document, false, allowReferencedComponent: true);
         return Features(d).Select(f =>
         {
             bool warning; var error = f.GetErrorCode2(out warning);
@@ -349,7 +369,7 @@ public sealed partial class SwWorker
     {
         if (readOnly)
         {
-            var dRead = Document(document, false);
+            var dRead = Document(document, false, allowReferencedComponent: true);
             var selMgr = (ISelectionMgr)dRead.SelectionManager;
             int queryMark = mark == 0 ? -1 : mark;
             int count = selMgr.GetSelectedObjectCount2(queryMark);
@@ -456,7 +476,7 @@ public sealed partial class SwWorker
 
     public object Persistent(string document, string handle)
     {
-        var d = Document(document, false); var obj = Resolve(handle);
+        var d = Document(document, false, allowReferencedComponent: true); var obj = Resolve(handle);
         Need(owners[handle] is null || owners[handle] == document, "对象属于其他文档。");
         var bytes = d.Extension.GetPersistReference3(obj) as byte[];
         Need(bytes is { Length: > 0 }, "此对象不支持持久引用。");
@@ -465,7 +485,7 @@ public sealed partial class SwWorker
 
     public object ResolvePersistent(string document, string base64)
     {
-        var d = Document(document, false); int error;
+        var d = Document(document, false, allowReferencedComponent: true); int error;
         var obj = d.Extension.GetObjectByPersistReference3(Convert.FromBase64String(base64), out error);
         Need(error == 0 && obj != null, $"持久引用无法解析，error={error}；拓扑可能已变化，请重新查询。");
         return new { entity = Pack(obj, document), error };
@@ -825,7 +845,7 @@ public sealed partial class SwWorker
 
     public object Geometry(string document, string kind, int offset, int limit)
     {
-        var d = Document(document, false); Need(d is IPartDoc, "sw_geometry 用于零件；装配零件通过 component/model 及对应实体 API 查询。");
+        var d = Document(document, false, allowReferencedComponent: true); Need(d is IPartDoc, "sw_geometry 用于零件；装配零件通过 component/model 及对应实体 API 查询。");
         Need(offset >= 0 && limit is > 0 and <= 200, "offset >= 0，limit 1..200。");
         if (kind is not ("bodies" or "faces" or "edges"))
             throw new ArgumentException("kind=bodies/faces/edges。");
@@ -1069,7 +1089,7 @@ public sealed partial class SwWorker
 
     public object Components(string document)
     {
-        var d = Document(document, false); var a = Required<IAssemblyDoc>(d, "装配文档");
+        var d = Document(document, false, allowReferencedComponent: true); var a = Required<IAssemblyDoc>(d, "装配文档");
         return ComponentStates(a, document);
     }
 

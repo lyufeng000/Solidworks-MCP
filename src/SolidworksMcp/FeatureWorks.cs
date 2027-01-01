@@ -34,7 +34,7 @@ public sealed partial class SwWorker
     {
         if (action == "reconstruct") return ReconstructExtrusion(document,path,confirm);
         Need(action == "read" && document != null && path == null, "read 需要 document。");
-        var part = Document(document!, false);
+        var part = Document(document!, false, allowReferencedComponent: true);
         Need(part is IPartDoc, "需要零件文档。");
         return new
         {
